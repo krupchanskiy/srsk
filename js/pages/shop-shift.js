@@ -279,6 +279,21 @@ const ShopShift = (() => {
         const поле = document.querySelector('[data-take-check="INR"]');
         return поле?.dataset.cashFloatCur === 'INR' ? Number(поле.dataset.cashFloatLeft) || 0 : 0;
     }
+    // Принять можно, только когда казначей пересчитал каждую валюту и сошлось:
+    // 27.11 выручку провели одним кликом при пустых полях «Пересчитал»
+    function пересчётСошёлся() {
+        const поля = [...document.querySelectorAll('[data-take-check]')];
+        return поля.length > 0 && поля.every(п => п.value.trim() !== ''
+            && Math.round((Number(п.value.replace(',', '.').replace(/[^\d.]/g, '')) - (Number(п.dataset.expected) || 0)) * 100) === 0);
+    }
+    function обновитьКнопкуПриёма() {
+        const кнопка = $('#acceptHandover');
+        if (!кнопка) return;
+        const можно = пересчётСошёлся();
+        кнопка.disabled = !можно;
+        const н = $('#acceptHint');
+        if (н) н.textContent = можно ? '' : 'Сначала пересчитайте каждую валюту — кнопка откроется, когда всё сойдётся';
+    }
     function описаниеОставленного(размен, оставить) {
         const разница = Math.round((размен - оставить) * 100) / 100;
         return `${тр('shop_float_left', 'Остаётся в ящике на сдачу')} ${деньги(оставить)}`
@@ -356,9 +371,10 @@ const ShopShift = (() => {
                         </label>`).join('')}</div>
                     <div class="grid gap-3 md:grid-cols-3">${выборСчетов}</div>
                     <div class="flex flex-wrap gap-2">
-                        <button class="btn btn-sm btn-success" id="acceptHandover">${t('shop_accept_revenue')}</button>
+                        <button class="btn btn-sm btn-success" id="acceptHandover" disabled>${t('shop_accept_revenue')}</button>
                         <button class="btn btn-sm btn-outline btn-error" id="returnHandover">Вернуть продавцу</button>
-                    </div>`
+                    </div>
+                    <div class="text-xs" id="acceptHint">Сначала пересчитайте каждую валюту — кнопка откроется, когда всё сойдётся</div>`
                 : `<div class="text-sm opacity-60">${t('shop_treasurer_note')}</div>`}`;
             return;
         }
@@ -393,7 +409,7 @@ const ShopShift = (() => {
                 e(возврат.return_reason)}</b>. Исправьте пересчёт и сдайте заново.</span></div>` : ''}
             ${сменыСПересчётом}
             ${админФинансов()
-                ? `<div><button class="btn btn-sm btn-success" id="prepareHandover">${тр('shop_take_revenue', 'Принять выручку')}</button></div>`
+                ? `<div><button class="btn btn-sm btn-success" id="prepareHandover">${тр('shop_start_take', 'Начать приём выручки')}</button></div>`
                 : `<div class="text-sm opacity-60">${тр('shop_handover_seller_note',
                     'Отдайте деньги казначею — он примет их здесь же. Пока не принял, пересчёт можно поправить.')}</div>`}`;
     }
@@ -537,6 +553,7 @@ const ShopShift = (() => {
             }
 
             if (b.id === 'acceptHandover') {
+                if (!пересчётСошёлся()) return обновитьКнопкуПриёма();
                 const accounts = {};
                 document.querySelectorAll('[data-account]').forEach(s => {
                     if (s.value) accounts[s.dataset.account] = s.value;
@@ -655,6 +672,7 @@ const ShopShift = (() => {
             const el = ev.target;
             // казначей пересчитывает принятые деньги: только подсказка, нигде не хранится
             if (el.dataset.takeCheck !== undefined) {
+                обновитьКнопкуПриёма();
                 if (el.dataset.takeCheck === 'INR') {
                     const м = document.querySelector('[data-take-left]');
                     const о = оставленоНаСдачу();
