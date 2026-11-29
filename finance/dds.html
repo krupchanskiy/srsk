@@ -256,6 +256,18 @@
                 </div>
             </div>
             <div id="expRows"></div>
+            <!-- «Оплата труда»: кому и за какие месяцы (ВГ 29.11) -->
+            <div id="expPayBlock" class="hidden border border-base-300 rounded-lg p-3 mb-2">
+                <div class="form-control mb-2">
+                    <label class="label py-0"><span class="label-text">Кому (оплата труда)</span></label>
+                    <select id="expPayPerson" class="select select-bordered select-sm"></select>
+                    <div id="expPayHint" class="text-xs mt-1"></div>
+                </div>
+                <div class="form-control hidden" id="expPayMonthsWrap">
+                    <label class="label py-0"><span class="label-text">За какой месяц</span></label>
+                    <div id="expPayMonths"></div>
+                </div>
+            </div>
             <button type="button" class="btn btn-ghost btn-sm mb-3" onclick="FinDds.addExpenseRow()">+ <span data-i18n="fin_add">Добавить</span></button>
             <div class="form-control mb-3">
                 <span class="label-text mb-1" data-i18n="fin_attachments">Вложения</span>
@@ -636,7 +648,7 @@
 <script src="../js/fin-utils.js?v=25"></script>
 <script src="../js/shop-treasurer-banner.js?v=1"></script>
 <script src="../js/cash-calc.js?v=4"></script>
-<script src="../js/pages/fin-dds.js?v=68"></script>
+<script src="../js/pages/fin-dds.js?v=69"></script>
 
 </body>
 </html>

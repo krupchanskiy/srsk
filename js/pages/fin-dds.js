@@ -546,6 +546,7 @@ async function repeatOperation(opId) {
             row.querySelector('.exp-channel').value = каналСчёта(p.account_id);
         });
         updateExpenseRecap();
+        syncExpensePay();
     } else {
         // приход / пожертвование — одна нога прихода
         let ins = (data || []).filter(x => Number(x.signed_amount) > 0);
@@ -893,6 +894,7 @@ function expenseRowHtml(idx) {
 function addExpenseRow() {
     expenseRowSeq++;
     document.getElementById('expRows').insertAdjacentHTML('beforeend', expenseRowHtml(expenseRowSeq));
+    syncExpensePay();
 }
 
 // Ретрит для трат кафе подсказываем по дате — счёт кафе выдаёт саму принадлежность
@@ -911,7 +913,11 @@ function openExpense() {
     document.getElementById('expFiles').value = '';
     document.getElementById('expFilesList').textContent = '';
     document.getElementById('expRows').innerHTML = expenseRowHtml(0);
+    document.getElementById('expPayPerson').value = '';
+    expPay.key = '';
     updateExpenseRecap();
+    syncExpensePay();
+    loadPayPositions().then(() => { expPay.key = ''; syncExpensePay(); });
     document.getElementById('expenseModal').showModal();
 }
 
@@ -929,25 +935,29 @@ async function submitExpense(ev) {
     }));
 
     const opId = requestIds.expense;
+    // «Оплата труда» с человеком / разовая — своим путём (ВГ 29.11)
+    if (await submitExpensePay(opId)) return;
     const res = await FinUtils.rpc('fin_create_expense', {
         request_id: opId,
         occurred_on: document.getElementById('expDate').value,
         comment: document.getElementById('expComment').value || null,
         rows
     });
-    if (FinUtils.handleResult(res)) {
-        requestIds.expense = null;
-        // чеки: операция уже создана — привязываем файлы (upload-flow ТЗ 4.13)
-        const files = [...document.getElementById('expFiles').files];
-        for (const f of files) {
-            const attRes = await FinUtils.uploadAndAttach(f, opId);
-            if (!attRes?.ok) Layout.showNotification(`${f.name}: ${attRes?.error?.message || 'ошибка загрузки'}`, 'warning');
-        }
-        document.getElementById('expenseModal').close();
-        highlightNext = true;
-        await FinUtils.reloadAccounts();
-        await loadTable();
+    if (FinUtils.handleResult(res)) await finishExpense(opId);
+}
+
+async function finishExpense(opId) {
+    requestIds.expense = null;
+    // чеки: операция уже создана — привязываем файлы (upload-flow ТЗ 4.13)
+    const files = opId ? [...document.getElementById('expFiles').files] : [];
+    for (const f of files) {
+        const attRes = await FinUtils.uploadAndAttach(f, opId);
+        if (!attRes?.ok) Layout.showNotification(`${f.name}: ${attRes?.error?.message || 'ошибка загрузки'}`, 'warning');
     }
+    document.getElementById('expenseModal').close();
+    highlightNext = true;
+    await FinUtils.reloadAccounts();
+    await loadTable();
 }
 
 // Живое резюме расхода: суммы строк по валютам счетов
@@ -962,6 +972,266 @@ function updateExpenseRecap() {
     });
     const parts = Object.entries(totals).map(([cur, sum]) => FinUtils.fmtMoney(sum, cur));
     el.textContent = parts.length ? `${t('fin_total')}: ${parts.join(' · ')}` : '';
+}
+
+// ---------- «Оплата труда» в окне «Расход»: кому и за какие месяцы (ВГ 29.11) ----------
+// Как в окне перевода (833): человек из ведомости → fin_pay_payroll с этого счёта
+// (перевод счёт → департамент + расход + месяцы, выплата видна в Зарплате);
+// «Разовая» → простой расход «… — за <месяц>», по расходу на каждый месяц.
+// Строка «Оплата труда» в окне должна быть одна.
+let expPay = { key: '', rows: [], people: [], person: null, amountAuto: false };
+
+function expLaborRows() {
+    return [...document.querySelectorAll('#expRows .exp-row')].filter(row =>
+        FinUtils.refs.categories.find(c => c.id === row.querySelector('.exp-category').value)?.code === 'dept_labor');
+}
+
+const expPayRow = () => expLaborRows()[0] || null;
+const expRowCurrency = row => row?.querySelector('.exp-account').selectedOptions[0]?.dataset?.currency || '';
+const expPayTotal = () => Math.round(Number(expPayRow()?.querySelector('.exp-amount').value || 0) * 100) / 100;
+
+// Сотрудники ведомости в валюте счёта: строка на человека + департамент
+function expPayPeople(cur) {
+    const by = new Map();
+    for (const p of payPositions || []) {
+        if (p.currency_code !== cur) continue;
+        const k = `${p.vaishnava_id}|${p.department_id}`;
+        const x = by.get(k) || { key: k, vaishnava_id: p.vaishnava_id, name: `${p.employee_name} (${p.department_name})`, positions: [] };
+        x.positions.push(p);
+        by.set(k, x);
+    }
+    return [...by.values()].map(x => {
+        x.positions.sort((a, b) => (a.effective_from || '').localeCompare(b.effective_from || ''));
+        x.payPosition = x.positions.find(p => p.is_current) || x.positions[x.positions.length - 1];
+        x.start = x.positions[0].effective_from;
+        return x;
+    }).sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+}
+
+function expPayOneOff() {
+    return !!expPayRow() && document.getElementById('expPayPerson').value === PAY_ONE_OFF;
+}
+
+function expPayPerson() {
+    if (!expPayRow()) return null;
+    const k = document.getElementById('expPayPerson').value;
+    return expPay.people.find(x => x.key === k) || null;
+}
+
+function syncExpensePay() {
+    const row = expPayRow();
+    const block = document.getElementById('expPayBlock');
+    const sel = document.getElementById('expPayPerson');
+    block.classList.toggle('hidden', !row);
+    sel.required = !!row;
+    if (!row) { expPay.key = ''; return; }
+    const cur = expRowCurrency(row);
+    if (expPay.key !== cur) {
+        const prev = sel.value;
+        expPay = { key: cur, rows: [], people: expPayPeople(cur), person: null, amountAuto: false };
+        sel.innerHTML = `<option value="">— выберите —</option>`
+            + expPay.people.map(x => `<option value="${e(x.key)}">${e(x.name)}</option>`).join('')
+            + `<option value="${PAY_ONE_OFF}">Разовая — вне ведомости (волонтёру, премия)</option>`;
+        if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+    }
+    const hint = document.getElementById('expPayHint');
+    hint.className = 'text-xs mt-1 opacity-60';
+    if (expLaborRows().length > 1 || document.querySelectorAll('#expRows .exp-row').length > 1) {
+        hint.className = 'text-xs mt-1 text-warning';
+        hint.textContent = '⚠ Оплату труда проводите отдельным расходом — одной строкой.';
+    } else if (sel.value === PAY_ONE_OFF) {
+        hint.textContent = 'Пройдёт простым расходом, в ведомость не попадёт. Кому — напишите в комментарии, месяц — в строках ниже (не в комментарии).';
+    } else if (sel.value) {
+        hint.textContent = 'Встанет в ведомость: перевод со счёта на департамент и расход «Оплата труда».';
+    } else {
+        hint.textContent = expPay.people.length ? '' : 'В ведомости нет никого в валюте этого счёта — только «Разовая».';
+    }
+    onExpensePayPerson();
+}
+
+async function onExpensePayPerson() {
+    const wrap = document.getElementById('expPayMonthsWrap');
+    const sel = document.getElementById('expPayPerson').value;
+    wrap.classList.toggle('hidden', !sel);
+    if (!sel) { expPay.rows = []; expPay.person = null; return; }
+    if (expPay.person === sel && expPay.rows.length) { renderExpPayMonths(); return; }
+    expPay.person = sel;
+    const date = document.getElementById('expDate').value || FinUtils.todayISO();
+    const person = expPayPerson();
+    const month = person ? await oldestUnpaidMonth(person, date) : date.slice(0, 7);
+    if (expPay.person !== sel) return;
+    expPay.rows = [{ month, amount: expPayTotal() || null }];
+    renderExpPayMonths();
+}
+
+function expPayMonthOptions(selected) {
+    if (expPayOneOff()) return monthOptionsHtml(laborMonthKeys(document.getElementById('expDate').value), selected);
+    const now = new Date();
+    const start = expPayPerson()?.start ? DateUtils.parseDate(expPayPerson().start)
+        : new Date(now.getFullYear(), now.getMonth() - 12, 1);
+    const keys = [];
+    for (let d = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+         d >= new Date(start.getFullYear(), start.getMonth(), 1) && keys.length < 36;
+         d = new Date(d.getFullYear(), d.getMonth() - 1, 1)) {
+        keys.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+    }
+    if (selected && !keys.includes(selected)) keys.push(selected);
+    return monthOptionsHtml(keys, selected);
+}
+
+function renderExpPayMonths() {
+    const box = document.getElementById('expPayMonths');
+    box.innerHTML = expPay.rows.map((r, i) => `
+        <div class="flex gap-2 mb-1" data-em-row="${i}">
+            <select class="select select-bordered select-sm flex-1 min-w-0" data-em="month">${expPayMonthOptions(r.month)}</select>
+            <input type="number" class="input input-bordered input-sm w-28" min="0" step="0.01" data-em="amount" value="${r.amount ?? ''}">
+            ${expPay.rows.length > 1 ? `<button type="button" class="btn btn-ghost btn-sm px-2" data-em="del" title="${e(t('delete'))}">✕</button>` : ''}
+        </div>`).join('')
+        + `<button type="button" class="link link-primary text-sm" data-em="add">+ Добавить месяц</button>
+           <div class="text-xs mt-1" data-em="status"></div>`;
+    updateExpPayStatus();
+}
+
+function readExpPayMonths() {
+    document.querySelectorAll('#expPayMonths [data-em-row]').forEach(row => {
+        const r = expPay.rows[Number(row.dataset.emRow)];
+        r.month = row.querySelector('[data-em="month"]').value;
+        const v = row.querySelector('[data-em="amount"]').value;
+        r.amount = v === '' ? null : Math.round(Number(v) * 100) / 100;
+    });
+}
+
+function expPayMonthsError() {
+    const rows = expPay.rows;
+    if (!rows.length || rows.some(r => !r.month || !(r.amount > 0))) return 'У каждого месяца нужна сумма';
+    if (new Set(rows.map(r => r.month)).size !== rows.length) return 'Один и тот же месяц указан дважды';
+    const sum = Math.round(rows.reduce((s, r) => s + r.amount, 0) * 100) / 100;
+    const total = expPayTotal();
+    if (Math.abs(sum - total) > 0.005) {
+        const c = expRowCurrency(expPayRow());
+        return `По месяцам ${FinUtils.fmtMoney(sum, c)}, а выплата ${FinUtils.fmtMoney(total, c)}`;
+    }
+    return null;
+}
+
+function updateExpPayStatus() {
+    const box = document.querySelector('#expPayMonths [data-em="status"]');
+    if (!box) return;
+    const err = expPayMonthsError();
+    box.innerHTML = err ? `<div class="text-error">⚠ ${e(err)}</div>` : '';
+}
+
+// Сумма строки поменялась — один месяц идёт за ней сам
+function syncExpPayAmount(ev) {
+    if (!ev.target.classList?.contains('exp-amount')) return;
+    if (ev.target.closest('.exp-row') !== expPayRow()) return;
+    expPay.amountAuto = false;
+    if (expPay.rows.length !== 1) { updateExpPayStatus(); return; }
+    expPay.rows[0].amount = expPayTotal() || null;
+    const inp = document.querySelector('#expPayMonths [data-em="amount"]');
+    if (inp) inp.value = expPay.rows[0].amount ?? '';
+    updateExpPayStatus();
+}
+
+// Сумму строки не ввели (или её ставило окно) — она равна сумме по месяцам
+function autoFillExpAmount() {
+    const field = expPayRow()?.querySelector('.exp-amount');
+    if (!field || (field.value !== '' && !expPay.amountAuto)) return;
+    const sum = Math.round(expPay.rows.reduce((s, r) => s + (r.amount || 0), 0) * 100) / 100;
+    field.value = sum > 0 ? sum : '';
+    expPay.amountAuto = true;
+    updateExpenseRecap();
+}
+
+function bindExpPayMonths() {
+    const box = document.getElementById('expPayMonths');
+    const onEdit = ev => { ev.stopPropagation(); readExpPayMonths(); autoFillExpAmount(); updateExpPayStatus(); };
+    box.addEventListener('input', onEdit);
+    box.addEventListener('change', onEdit);
+    box.addEventListener('click', ev => {
+        const btn = ev.target.closest('button[data-em]');
+        if (!btn) return;
+        readExpPayMonths();
+        if (btn.dataset.em === 'add') {
+            const last = expPay.rows[expPay.rows.length - 1]?.month || FinUtils.todayISO().slice(0, 7);
+            const d = DateUtils.parseDate(`${last}-01`);
+            const next = DateUtils.toISO(new Date(d.getFullYear(), d.getMonth() + 1, 1)).slice(0, 7);
+            const left = Math.round((expPayTotal() - expPay.rows.reduce((s, r) => s + (r.amount || 0), 0)) * 100) / 100;
+            expPay.rows.push({ month: next, amount: left > 0 ? left : null });
+        } else if (btn.dataset.em === 'del') {
+            expPay.rows.splice(Number(btn.closest('[data-em-row]').dataset.emRow), 1);
+        }
+        autoFillExpAmount();
+        renderExpPayMonths();
+    });
+    document.getElementById('expPayPerson').addEventListener('change', ev => { ev.stopPropagation(); syncExpensePay(); });
+    document.getElementById('expRows').addEventListener('input', syncExpPayAmount);
+    document.getElementById('expRows').addEventListener('change', ev => {
+        if (ev.target.classList.contains('exp-category') || ev.target.classList.contains('exp-account')) syncExpensePay();
+    });
+}
+
+// Проведение строки «Оплата труда»: true — проведено (или отказ показан), false — не наш случай
+async function submitExpensePay(opId) {
+    const row = expPayRow();
+    if (!row) return false;
+    if (document.querySelectorAll('#expRows .exp-row').length > 1) {
+        Layout.showNotification('Оплату труда проводите отдельным расходом — уберите другие строки.', 'error');
+        return true;
+    }
+    readExpPayMonths();
+    const perr = expPayMonthsError();
+    if (perr) { Layout.showNotification(perr, 'error'); return true; }
+    const дата = document.getElementById('expDate').value;
+    const комментарий = document.getElementById('expComment').value || null;
+    const accountId = row.querySelector('.exp-account').value;
+    const objectId = row.querySelector('.exp-object').value || null;
+    let attachTo = null;
+
+    const person = expPayPerson();
+    if (person) {
+        const res = await FinUtils.rpc('fin_pay_payroll', {
+            position_id: person.payPosition.id,
+            amount: expPayTotal(),
+            withhold_amount: null,
+            occurred_on: дата,
+            comment: комментарий,
+            periods: expPay.rows.map(r => ({ period: `${r.month}-01`, amount: r.amount })),
+            source_account_id: accountId,
+            category_code: 'dept_labor',
+            object_id: objectId
+        });
+        if (!FinUtils.handleResult(res)) return true;
+        attachTo = res.result?.operation_id || null;
+    } else {
+        // Разовая: по расходу на каждый месяц «<комментарий> — за октябрь 2026»
+        for (const [i, r] of expPay.rows.entries()) {
+            const id = i === 0 ? opId : FinUtils.newRequestId();
+            const res = await FinUtils.rpc('fin_create_expense', {
+                request_id: id,
+                occurred_on: дата,
+                comment: (комментарий ? `${комментарий} — ` : '') + trPayMonthText(r.month),
+                rows: [{
+                    id: FinUtils.newRequestId(),
+                    account_id: accountId,
+                    amount: r.amount,
+                    category_id: row.querySelector('.exp-category').value,
+                    cost_center_id: row.querySelector('.exp-cc').value || null,
+                    object_id: objectId,
+                    contractor_id: row.querySelector('.exp-contractor').value || null,
+                    payment_channel: row.querySelector('.exp-channel').value || null
+                }]
+            });
+            if (!FinUtils.handleResult(res)) {
+                if (i > 0) Layout.showNotification('Часть месяцев проведена — проверьте ДДС, прежде чем сохранять снова.', 'warning');
+                if (i === 0) return true;
+                break;
+            }
+            if (i === 0) attachTo = id;
+        }
+    }
+    await finishExpense(attachTo);
+    return true;
 }
 
 // ==================== ФОРМА: ПРИХОД / ПОЖЕРТВОВАНИЕ ====================
@@ -1667,7 +1937,7 @@ let trPay = { key: '', rows: [], people: [] };
 async function loadPayPositions() {
     if (payPositions) return;
     const { data, error } = await Layout.db.from('fin_v_payroll_positions')
-        .select('id, vaishnava_id, employee_name, department_id, currency_code, effective_from, is_current');
+        .select('id, vaishnava_id, employee_name, department_id, department_name, currency_code, effective_from, is_current');
     payPositions = error ? [] : (data || []);
 }
 
@@ -2140,6 +2410,7 @@ async function init() {
     document.getElementById('trAmount').addEventListener('input', syncTrPayAmount);
     document.getElementById('trTargetAmount').addEventListener('input', syncTrPayAmount);
     bindTrPayMonths();
+    bindExpPayMonths();
     document.getElementById('expenseModal').addEventListener('input', updateExpenseRecap);
     document.getElementById('expenseModal').addEventListener('change', updateExpenseRecap);
     // Сменили счёт в строке расхода — канал этой строки встаёт по счёту
@@ -2233,6 +2504,6 @@ window.CashCalc = Object.assign(window.CashCalc || {}, {
     }
 });
 
-window.FinDds = { openLaborMonth, openExpense, openIncome, openTransfer, addExpenseRow, addIncomeRow,addPayeeRow, openReversal, openRealloc, addReallocRow, openAnalytics, attachFile, updateRecap: updateExpenseRecap, repeatOperation };
+window.FinDds = { openLaborMonth, openExpense, openIncome, openTransfer, addExpenseRow, addIncomeRow,addPayeeRow, openReversal, openRealloc, addReallocRow, openAnalytics, attachFile, updateRecap: () => { updateExpenseRecap(); syncExpensePay(); }, repeatOperation };
 init();
 })();
