@@ -2965,14 +2965,14 @@ async function checkoutResident() {
 
     // Иностранец: без времени и «куда едет» выписку на портале FRRO сделать нельзя — спрашиваем, но не держим
     const foreign = isForeign(res);
-    const nextDest = foreign ? (document.getElementById('checkoutNextDestination').value.trim() || null) : undefined;
+    const nextDest = askDestination(res) ? (document.getElementById('checkoutNextDestination').value.trim() || null) : undefined;
     if (foreign && (!dep.time || !nextDest)) {
         const miss = [!dep.time && tf('timeline_frro_no_time', 'время отъезда'), !nextDest && tf('timeline_frro_no_dest', 'куда едет')].filter(Boolean).join(', ');
         if (!confirm(tf('timeline_frro_missing', 'Иностранец: не указано — %s. Без этого его не выписать на портале FRRO (срок — сутки после отъезда). Выселить всё равно?').replace('%s', miss))) return;
     }
 
     const upd = { check_out: checkoutDate, departure_time: dep.time, late_checkout: dep.legacy, status: 'checked_out' };
-    if (foreign) upd.next_destination = nextDest;
+    if (nextDest !== undefined) upd.next_destination = nextDest;
     const { error } = await Layout.db
         .from('residents')
         .update(upd)
@@ -3508,9 +3508,10 @@ function showCheckoutScreen() {
     ArrivalTime.set(document.getElementById('checkoutDepartureTime'), { time: res.departure_time, legacy: !!res.late_checkout });
 
     // Иностранец: «куда едет» и время — для выписки на портале FRRO (Form III, ВГ 17.11, мигр. 788)
+    // гражданство не указано — тоже спрашиваем «куда едет» (может оказаться иностранцем, ВГ 29.11)
     const foreign = isForeign(res);
     const block = document.getElementById('checkoutFrroBlock');
-    block.classList.toggle('hidden', !foreign);
+    block.classList.toggle('hidden', !askDestination(res));
     document.getElementById('checkoutNextDestination').value = res.next_destination || '';
     const mates = foreign ? frroGroupMates(res) : [];
     document.getElementById('checkoutFrroGroupRow').classList.toggle('hidden', !mates.length);
@@ -3523,6 +3524,11 @@ function showCheckoutScreen() {
 function isForeign(res) {
     const c = res?.vaishnavas?.citizenship;
     return !!c && c !== 'IND';
+}
+
+// «Куда едет» в окне выселения: иностранцам и тем, у кого гражданство не указано
+function askDestination(res) {
+    return isForeign(res) || !res?.vaishnavas?.citizenship;
 }
 
 // Иностранцы той же брони с тем же днём выезда (кроме самого человека) — им то же время и направление
