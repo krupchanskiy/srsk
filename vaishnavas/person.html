@@ -616,7 +616,7 @@
                 <div class="section-card" id="familySection">
                     <div class="flex items-center justify-between mb-4">
                         <h3 class="font-semibold" data-i18n="family_block_title">Семья</h3>
-                        <button class="btn btn-sm btn-outline gap-1" data-action="open-add-family-modal" data-permission="edit_vaishnava">
+                        <button class="btn btn-sm btn-outline gap-1 hidden" id="familyAddBtn" data-action="open-add-family-modal">
                             <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
                             </svg>
@@ -1015,6 +1015,19 @@
         <form method="dialog" class="modal-backdrop"><button>close</button></form>
     </dialog>
 
+    <!-- «Разные люди» на общем входе: чей вход — у второго он отвяжется (vaishnava_split_login) -->
+    <dialog id="splitLoginModal" class="modal">
+        <div class="modal-box">
+            <h3 class="font-bold text-lg mb-2" data-i18n="person_split_title">Чей это вход?</h3>
+            <p class="text-sm mb-4" data-i18n="person_split_hint">У этих людей один вход в портал гостя. Выберите, чья это почта, — вход останется у него, у второго отвяжется. Брони, оплаты и данные обоих не меняются.</p>
+            <div id="splitLoginChoices" class="flex flex-col gap-2"></div>
+            <div class="modal-action">
+                <button type="button" class="btn btn-ghost" onclick="splitLoginModal.close()" data-i18n="cancel">Отмена</button>
+            </div>
+        </div>
+        <form method="dialog" class="modal-backdrop"><button>close</button></form>
+    </dialog>
+
     <div id="footer-placeholder"></div>
 
     <script src="../js/config.js?v=5"></script>
@@ -1028,6 +1041,6 @@
     <script src="../js/date-utils.js?v=5"></script>
     <script src="../js/layout.js?v=136"></script>
     <script src="../js/vaishnavas-utils.js?v=4"></script>
-    <script src="../js/pages/person.js?v=36"></script>
+    <script src="../js/pages/person.js?v=37"></script>
 </body>
 </html>

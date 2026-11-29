@@ -2914,10 +2914,16 @@ async function loadFamily(personId) {
     renderFamily();
 }
 
+// Дубли и семья: edit_vaishnava или узкое право менеджера CRM manage_duplicates (мигр. 840)
+function canManageDuplicates() {
+    return !!(window.hasPermission?.('edit_vaishnava') || window.hasPermission?.('manage_duplicates'));
+}
+
 function renderFamily() {
     const list = document.getElementById('familyList');
     const empty = document.getElementById('emptyFamily');
-    const canEdit = window.hasPermission && window.hasPermission('edit_vaishnava');
+    const canEdit = canManageDuplicates();
+    document.getElementById('familyAddBtn')?.classList.toggle('hidden', !canEdit);
     empty.classList.toggle('hidden', familyLinks.length > 0);
     list.innerHTML = familyLinks.map(l => `
         <div class="flex items-center justify-between border border-base-300 rounded-lg px-3 py-2">
@@ -2980,7 +2986,7 @@ async function saveFamilyLink() {
     if (error) { Layout.handleError(error, 'Семья'); return; }
     document.getElementById('addFamilyModal').close();
     Layout.showNotification(t('saved'), 'success');
-    await loadFamily(person.id);
+    await Promise.all([loadFamily(person.id), loadDuplicates(person.id)]);   // семья — уже не «возможно, одно лицо»
 }
 
 async function removeFamilyLink(linkId) {
@@ -3053,8 +3059,9 @@ function renderDuplicatesBanner() {
     const banner = document.getElementById('duplicatesBanner');
     banner.classList.toggle('hidden', duplicates.length === 0);
     if (!duplicates.length) return;
-    const canMerge = !!window.hasPermission?.('edit_vaishnava');
+    const canMerge = canManageDuplicates();
     const reasons = {
+        login: tr('person_dup_reason_login', 'один вход в портал'),
         name: tr('person_dup_reason_name', 'похожее имя'),
         phone: tr('person_dup_reason_phone', 'тот же телефон'),
         email: tr('person_dup_reason_email', 'та же почта')
@@ -3063,9 +3070,13 @@ function renderDuplicatesBanner() {
         const created = formatDate(d.person.created_at.slice(0, 10));
         const meta = [reasons[d.reason], d.signedIn ? tr('person_dup_has_login', 'входил на сайт') : null, created]
             .filter(Boolean).join(' · ');
-        const buttons = canMerge ? `
+        // Общий вход: один человек → слить, семья → связь, разные → разделить вход
+        const buttons = !canMerge ? '' : d.reason === 'login' ? `
+            <button type="button" class="btn btn-xs btn-primary" data-action="merge-dup" data-id="${d.id}">${e(tr('person_same_merge', 'Один человек — слить'))}</button>
+            <button type="button" class="btn btn-xs btn-outline" data-action="family-dup" data-id="${d.id}">${e(tr('person_dup_family', 'Семья…'))}</button>
+            <button type="button" class="btn btn-xs btn-ghost" data-action="split-login" data-id="${d.id}">${e(tr('person_not_same', 'Это разные люди'))}</button>` : `
             <button type="button" class="btn btn-xs btn-primary" data-action="merge-dup" data-id="${d.id}">${e(tr('person_merge', 'Слить'))}</button>
-            <button type="button" class="btn btn-xs btn-ghost" data-action="not-dup" data-id="${d.id}">${e(tr('person_not_same', 'Это разные люди'))}</button>` : '';
+            <button type="button" class="btn btn-xs btn-ghost" data-action="not-dup" data-id="${d.id}">${e(tr('person_not_same', 'Это разные люди'))}</button>`;
         return `<div class="flex flex-wrap items-center gap-2">
             <a class="link font-medium" href="person.html?id=${d.id}">${e(getVaishnavName(d.person))}</a>
             <span class="text-xs opacity-70">${e(meta)}</span>${buttons}
@@ -3088,6 +3099,35 @@ async function mergeDuplicate(otherId) {
     // осталась вторая карточка (с неё входили на сайт) — переходим на неё
     if (data.main !== person.id) window.location.href = `person.html?id=${data.main}`;
     else window.location.reload();
+}
+
+// Общий вход, но это семья: открыть «Добавить в семью» уже с этим человеком
+function familyFromDuplicate(otherId) {
+    const dup = duplicates.find(d => d.id === otherId);
+    if (!dup) return;
+    openAddFamilyModal();
+    document.getElementById('familySearch').value = getVaishnavName(dup.person);
+    document.getElementById('familyRelativeId').value = dup.id;
+}
+
+// Общий вход, разные люди: спросить, чей вход, второго отвязать (vaishnava_split_login)
+function openSplitLogin(otherId) {
+    const dup = duplicates.find(d => d.id === otherId);
+    if (!dup) return;
+    const choice = (id, name) =>
+        `<button type="button" class="btn btn-outline justify-start" data-action="split-login-keep" data-keep="${id}" data-other="${id === person.id ? dup.id : person.id}">${e(tr('person_split_keep', 'Вход — у {name}').replace('{name}', name))}</button>`;
+    document.getElementById('splitLoginChoices').innerHTML =
+        choice(person.id, getVaishnavName(person)) + choice(dup.id, getVaishnavName(dup.person));
+    document.getElementById('splitLoginModal').showModal();
+}
+
+async function splitLogin(keepId, otherId) {
+    const { data, error } = await Layout.db.rpc('vaishnava_split_login', { p_keep: keepId, p_other: otherId });
+    if (error) { Layout.handleError(error, tr('person_not_same', 'Это разные люди')); return; }
+    if (!data?.ok) { Layout.showNotification(data?.error || t('error_saving'), 'error'); return; }
+    document.getElementById('splitLoginModal').close();
+    Layout.showNotification(tr('person_split_done', 'Вход разделён'), 'success');
+    await loadDuplicates(person.id);
 }
 
 async function markNotDuplicate(otherId) {
@@ -3166,6 +3206,9 @@ document.addEventListener('click', ev => {
         case 'fill-missing': fillMissing(el.dataset.field); break;
         case 'merge-dup': mergeDuplicate(el.dataset.id); break;
         case 'not-dup': markNotDuplicate(el.dataset.id); break;
+        case 'family-dup': familyFromDuplicate(el.dataset.id); break;
+        case 'split-login': openSplitLogin(el.dataset.id); break;
+        case 'split-login-keep': splitLogin(el.dataset.keep, el.dataset.other); break;
         case 'toggle-stay-history': stayHistoryExpanded = !stayHistoryExpanded; renderStayHistory(); break;
         case 'make-independent': makeIndependent(); break;
         case 'open-add-family-modal': openAddFamilyModal(); break;

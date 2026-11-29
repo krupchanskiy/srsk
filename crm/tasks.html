@@ -447,7 +447,7 @@ function renderTaskCard(task) {
                             </span>
                         </div>
 
-                        ${task.description ? `<div class="text-sm text-base-content/60 mt-1">${e(task.description)}</div>` : ''}
+                        ${task.description ? `<div class="text-sm text-base-content/60 mt-1 whitespace-pre-line">${e(task.description)}</div>` : ''}
 
                         <div class="flex flex-wrap items-center gap-3 mt-2 text-xs">
                             ${task.due_date ? `
