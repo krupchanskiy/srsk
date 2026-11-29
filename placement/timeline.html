@@ -1294,18 +1294,36 @@
                     <span id="editDatesGuestName" class="font-medium"></span>
                 </div>
 
+                <!-- У кого менять: человек / номер целиком / группа (мигр. 843) -->
+                <div id="editDatesScope" class="hidden mb-4 space-y-1"></div>
+
                 <div class="grid grid-cols-2 gap-4 mb-4">
                     <div class="form-control">
-                        <label class="label"><span class="label-text" data-i18n="check_in">Заезд</span></label>
+                        <div class="label">
+                            <span class="label-text" data-i18n="check_in">Заезд</span>
+                            <label class="edit-dates-apply hidden flex items-center gap-1 cursor-pointer">
+                                <input type="checkbox" id="editInApply" class="checkbox checkbox-xs checkbox-primary">
+                                <span class="label-text-alt" data-i18n="timeline_dates_apply">менять</span>
+                            </label>
+                        </div>
                         <input type="date" id="editCheckIn" class="input input-bordered">
                         <div id="editArrivalTime" data-arrival-time="in" data-date-input="editCheckIn" class="mt-1"></div>
                     </div>
                     <div class="form-control">
-                        <label class="label"><span class="label-text" data-i18n="check_out">Выезд</span></label>
+                        <div class="label">
+                            <span class="label-text" data-i18n="check_out">Выезд</span>
+                            <label class="edit-dates-apply hidden flex items-center gap-1 cursor-pointer">
+                                <input type="checkbox" id="editOutApply" class="checkbox checkbox-xs checkbox-primary">
+                                <span class="label-text-alt" data-i18n="timeline_dates_apply">менять</span>
+                            </label>
+                        </div>
                         <input type="date" id="editCheckOut" class="input input-bordered">
                         <div id="editDepartureTime" data-arrival-time="out" class="mt-1"></div>
                     </div>
                 </div>
+
+                <!-- Кого двигаем: галочки, «было → станет» -->
+                <div id="editDatesPeople" class="hidden mb-2"></div>
 
                 <div class="modal-action">
                     <button class="btn btn-ghost" onclick="showResidentInfoScreen()" data-i18n="cancel">Отмена</button>
@@ -1441,7 +1459,7 @@
     <script src="../js/house-guard.js?v=5"></script>
     <script src="../js/arrival-time.js?v=2"></script>
     <script src="../js/group-booking.js?v=21"></script>
-    <script src="../js/pages/timeline.js?v=115"></script>
+    <script src="../js/pages/timeline.js?v=117"></script>
 
 </body>
 </html>

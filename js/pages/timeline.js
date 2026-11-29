@@ -3576,12 +3576,245 @@ function showEditDatesScreen() {
     document.getElementById('editCheckIn').value = res.check_in || '';
     document.getElementById('editCheckOut').value = res.check_out || '';
     ArrivalTime.fromPlace(document.getElementById('editArrivalTime'), document.getElementById('editDepartureTime'), res);
+    loadDatesScope(res);
+}
+
+// ── Даты у нескольких сразу: человек / номер целиком / группа (ВГ 29.11.2026, мигр. 843) ──
+// Номер целиком — люди этого номера с теми же заездом и выездом (едут вместе).
+// Группа — места этой брони и броней с тем же названием группы, пересекающихся по датам.
+// Даты и время вводятся точно и ставятся отмеченным галочкой. Отмечены сразу те, у кого
+// даты как у выбранного; у кого свои — видны в списке, отмечаются вручную.
+// Заехавшим заезд не меняется (только выезд), выехавшие не меняются.
+let datesScope = { kind: 'one', room: [], group: [], groupName: '' };
+
+const DATES_COLS = 'id, room_id, booking_id, retreat_id, status, arrived_at, check_in, check_out, arrival_time, departure_time, guest_name, rooms(number), vaishnavas(first_name, last_name, spiritual_name), bookings(name)';
+
+function datesRow(r, base) {
+    const name = (r.vaishnavas ? getVaishnavFullName(r.vaishnavas, '') : '') || r.guest_name || '';
+    return {
+        id: r.id, name, group: r.bookings?.name || '', room: r.rooms?.number || '', room_id: r.room_id, retreat_id: r.retreat_id,
+        check_in: r.check_in, check_out: r.check_out, arrival_time: r.arrival_time, departure_time: r.departure_time,
+        checkedOut: r.status === 'checked_out', arrived: !!r.arrived_at && r.status !== 'checked_out',
+        checked: r.status !== 'checked_out' && r.check_in === base.check_in && r.check_out === base.check_out
+    };
+}
+
+// Места без человека — «Группа · место k», как в блоке самостоятельного проживания
+function sortDatesRows(rows, baseId) {
+    rows.sort((a, b) => (a.id === baseId ? -1 : b.id === baseId ? 1 : 0)
+        || String(a.room).localeCompare(String(b.room), 'ru', { numeric: true }) || a.name.localeCompare(b.name, 'ru'));
+    let k = 0;
+    rows.forEach(r => { if (!r.name) r.name = `${r.group || '—'} · ${tf('timeline_seat', 'место')} ${++k}`; });
+    return rows;
+}
+
+async function loadDatesScope(res) {
+    datesScope = { kind: 'one', room: [], group: [], groupName: '' };
+    renderDatesScope();
+    if (!canEditTimeline()) return;
+    const tasks = [];
+    if (res.room_id) {
+        let q = Layout.db.from('residents').select(DATES_COLS)
+            .eq('room_id', res.room_id).eq('check_in', res.check_in).neq('status', 'cancelled');
+        q = res.check_out ? q.eq('check_out', res.check_out) : q.is('check_out', null);
+        tasks.push(q.then(({ data, error }) => {
+            if (error) { console.error('dates scope room:', error); return; }
+            if ((data || []).length > 1) datesScope.room = sortDatesRows(data.map(r => datesRow(r, res)), res.id);
+        }));
+    }
+    if (res.booking_id) {
+        tasks.push((async () => {
+            const { data: bk } = await Layout.db.from('bookings').select('id, name, check_in, check_out').eq('id', res.booking_id).single();
+            let ids = [res.booking_id];
+            const name = (bk?.name || '').trim();
+            if (name && bk.check_in) {
+                const pattern = name.replace(/[\\%_]/g, c => '\\' + c);
+                const { data: same } = await Layout.db.from('bookings').select('id')
+                    .ilike('name', pattern).in('status', ['active', 'confirmed'])
+                    .lte('check_in', bk.check_out || bk.check_in).gte('check_out', bk.check_in);
+                ids = [...new Set([...ids, ...(same || []).map(b => b.id)])];
+            }
+            const { data, error } = await Layout.db.from('residents').select(DATES_COLS)
+                .in('booking_id', ids).neq('status', 'cancelled');
+            if (error) { console.error('dates scope group:', error); return; }
+            if ((data || []).length > 1) {
+                datesScope.group = sortDatesRows(data.map(r => datesRow(r, res)), res.id);
+                datesScope.groupName = name;
+            }
+        })());
+    }
+    await Promise.all(tasks);
+    // Окно уже закрыли или открыли другого человека
+    if (currentResident?.rawData?.id !== res.id) return;
+    renderDatesScope();
+}
+
+function datesScopeRows() {
+    return datesScope.kind === 'room' ? datesScope.room : datesScope.kind === 'group' ? datesScope.group : [];
+}
+
+function renderDatesScope() {
+    const wrap = document.getElementById('editDatesScope');
+    const multi = datesScope.room.length || datesScope.group.length;
+    wrap.classList.toggle('hidden', !multi);
+    const radio = (kind, text) => `<label class="flex items-center gap-2 cursor-pointer text-sm">
+        <input type="radio" name="editDatesKind" value="${kind}" class="radio radio-sm radio-primary"${datesScope.kind === kind ? ' checked' : ''}>
+        <span>${e(text)}</span></label>`;
+    const ppl = n => Layout.pluralize(n, { ru: ['человек', 'человека', 'человек'], en: ['person', 'people'], hi: 'लोग' });
+    wrap.innerHTML = !multi ? '' : `<div class="text-sm font-medium" data-i18n="timeline_dates_scope">${e(tf('timeline_dates_scope', 'У кого менять'))}</div>`
+        + radio('one', `${tf('timeline_dates_scope_one', 'Только')} ${currentResident?.name || ''}`)
+        + (datesScope.room.length ? radio('room', `${tf('timeline_dates_scope_room', 'Номер целиком — едут вместе')} (№${datesScope.room[0].room}, ${ppl(datesScope.room.length)})`) : '')
+        + (datesScope.group.length ? radio('group', `${tf('timeline_dates_scope_group', 'Вся группа')}${datesScope.groupName ? ` «${datesScope.groupName}»` : ''} (${ppl(datesScope.group.length)})`) : '');
+    if (!wrap._delegated) {
+        wrap._delegated = true;
+        wrap.addEventListener('change', ev => {
+            if (ev.target.name !== 'editDatesKind') return;
+            datesScope.kind = ev.target.value;
+            renderDatesPeople();
+        });
+        // Тронули дату или время — галочка «менять» у этой стороны ставится сама
+        const screen = document.getElementById('editDatesScreen');
+        screen.addEventListener('input', datesFieldTouched);
+        screen.addEventListener('change', datesFieldTouched);
+        document.getElementById('editDatesPeople').addEventListener('change', ev => {
+            const id = ev.target.dataset.dp;
+            if (!id) return;
+            const row = datesScopeRows().find(r => r.id === id);
+            if (row) row.checked = ev.target.checked;
+            renderDatesPeople();
+        });
+    }
+    document.getElementById('editInApply').checked = false;
+    document.getElementById('editOutApply').checked = false;
+    renderDatesPeople();
+}
+
+function datesFieldTouched(ev) {
+    if (datesScope.kind === 'one') return;
+    const t = ev.target;
+    if (t.id === 'editInApply' || t.id === 'editOutApply') { renderDatesPeople(); return; }
+    if (t.id === 'editCheckIn' || t.closest?.('#editArrivalTime')) document.getElementById('editInApply').checked = true;
+    else if (t.id === 'editCheckOut' || t.closest?.('#editDepartureTime')) document.getElementById('editOutApply').checked = true;
+    else return;
+    renderDatesPeople();
+}
+
+// Что станет у строки: null — не меняется
+function datesNewFor(row) {
+    if (!row.checked || row.checkedOut) return null;
+    const inApply = document.getElementById('editInApply').checked && !row.arrived;
+    const outApply = document.getElementById('editOutApply').checked;
+    if (!inApply && !outApply) return null;
+    const times = ArrivalTime.toPlace(document.getElementById('editArrivalTime'), document.getElementById('editDepartureTime'));
+    const item = { id: row.id };
+    if (inApply) Object.assign(item, { check_in: document.getElementById('editCheckIn').value,
+        arrival_time: times.arrival_time, keep_arrival_meal: times.keep_arrival_meal, early_checkin: times.early_checkin });
+    if (outApply) Object.assign(item, { check_out: document.getElementById('editCheckOut').value || null,
+        departure_time: times.departure_time, late_checkout: times.late_checkout });
+    const nIn = inApply ? item.check_in : row.check_in;
+    const nOut = outApply ? item.check_out : row.check_out;
+    const tIn = inApply ? item.arrival_time : row.arrival_time;
+    const tOut = outApply ? item.departure_time : row.departure_time;
+    if (nIn === row.check_in && nOut === row.check_out && (tIn || null) === (row.arrival_time || null)
+        && (tOut || null) === (row.departure_time || null)) return null;
+    return { item, check_in: nIn, check_out: nOut, arrival_time: tIn, departure_time: tOut };
+}
+
+function datesLabel(ci, ti, co, to) {
+    const d = x => x ? `${x.slice(8, 10)}.${x.slice(5, 7)}` : '—';
+    const tm = x => x ? ` ~${x.slice(0, 5)}` : '';
+    return `${d(ci)}${tm(ti)} – ${d(co)}${tm(to)}`;
+}
+
+function renderDatesPeople() {
+    const box = document.getElementById('editDatesPeople');
+    const multi = datesScope.kind !== 'one';
+    document.querySelectorAll('#editDatesScreen .edit-dates-apply').forEach(el => el.classList.toggle('hidden', !multi));
+    box.classList.toggle('hidden', !multi);
+    if (!multi) { box.innerHTML = ''; return; }
+    const rows = datesScopeRows();
+    const inApply = document.getElementById('editInApply').checked;
+    const arrivedSkip = rows.filter(r => r.checked && r.arrived && inApply);
+    const outSkip = rows.filter(r => r.checkedOut);
+    const changes = rows.filter(r => datesNewFor(r)).length;
+    // Имена — первые пять, остальные видны в списке с пометкой
+    const names = list => list.slice(0, 5).map(r => r.name).join(', ')
+        + (list.length > 5 ? ` ${tf('timeline_and_more', 'и ещё')} ${list.length - 5}` : '');
+    const warn = [];
+    if (arrivedSkip.length) warn.push(`${arrivedSkip.length} ${tf('timeline_dates_arrived_skip', 'уже заехали — заезд у них не меняется, только выезд')}: ${names(arrivedSkip)}`);
+    if (outSkip.length) warn.push(`${outSkip.length} ${tf('timeline_dates_out_skip', 'уже выехали — не меняются')}: ${names(outSkip)}`);
+    const all = rows.filter(r => !r.checkedOut);
+    box.innerHTML = `
+        ${warn.length ? `<div class="alert alert-warning text-sm py-2 mb-2 block">⚠ ${warn.map(e).join('<br>⚠ ')}</div>` : ''}
+        <div class="flex items-center justify-between text-sm mb-1">
+            <span class="font-medium">${e(tf('timeline_dates_who', 'Кого двигаем'))}: ${rows.filter(r => r.checked && !r.checkedOut).length} / ${all.length}</span>
+            <span class="text-gray-600">${e(tf('timeline_dates_changes', 'изменится мест'))}: ${changes}</span>
+        </div>
+        <div class="max-h-72 overflow-y-auto border rounded-lg divide-y">
+        ${rows.map(r => {
+            const nw = datesNewFor(r);
+            const was = datesLabel(r.check_in, r.arrival_time, r.check_out, r.departure_time);
+            const note = r.checkedOut ? tf('timeline_dates_note_out', 'выехал')
+                : r.arrived ? tf('timeline_dates_note_arrived', 'заехал — только выезд') : '';
+            return `<label class="flex items-start gap-2 px-2 py-1.5 ${r.checkedOut ? 'opacity-60' : 'cursor-pointer'}">
+                <input type="checkbox" data-dp="${e(r.id)}" class="checkbox checkbox-sm checkbox-primary mt-0.5"${r.checked && !r.checkedOut ? ' checked' : ''}${r.checkedOut ? ' disabled' : ''}>
+                <div class="flex-1 min-w-0 text-sm">
+                    <div><span class="font-medium">${e(r.name)}</span>${r.room ? ` <span class="text-gray-600">· №${e(r.room)}</span>` : ''}${note ? ` <span class="badge badge-ghost badge-sm">${e(note)}</span>` : ''}</div>
+                    <div class="text-xs">${nw
+                        ? `<span class="line-through text-gray-600">${e(was)}</span> → <span class="font-medium text-primary">${e(datesLabel(nw.check_in, nw.arrival_time, nw.check_out, nw.departure_time))}</span>`
+                        : `<span class="text-gray-600">${e(was)}</span>`}</div>
+                </div>
+            </label>`;
+        }).join('')}
+        </div>`;
+}
+
+async function saveDatesBulk() {
+    const rows = datesScopeRows();
+    const inApply = document.getElementById('editInApply').checked;
+    if (inApply && !document.getElementById('editCheckIn').value) { alert(Layout.t('specify_checkin_date')); return; }
+    const changed = rows.map(r => ({ r, nw: datesNewFor(r) })).filter(x => x.nw);
+    if (!changed.length) {
+        Layout.showNotification(tf('timeline_dates_nothing', 'Ничего не меняется: отметьте людей и поставьте галочку «менять» у заезда или выезда'), 'warning');
+        return;
+    }
+    const bad = changed.filter(x => x.nw.check_out && x.nw.check_out < x.nw.check_in);
+    if (bad.length) {
+        alert(`${tf('timeline_checkout_before_checkin', 'Выезд не может быть раньше заезда')}: ${bad.map(x => x.r.name).join(', ')}`);
+        return;
+    }
+    // Новые даты не пересекаются с ретритом — один вопрос на всех: снять ретрит или не сохранять
+    const off = changed.filter(x => retreatDatesMismatch(x.r.retreat_id, x.nw.check_in, x.nw.check_out || x.nw.check_in));
+    if (off.length) {
+        const names = [...new Set(off.map(x => Layout.getName(allRetreats.find(t => t.id === x.r.retreat_id))))].join(', ');
+        const text = tf('timeline_dates_retreat_clear_bulk', 'У {n} мест новые даты не пересекаются с ретритом ({retreat}): {names}. Снять ретрит с этих мест?')
+            .replace('{n}', off.length).replace('{retreat}', names).replace('{names}', off.map(x => x.r.name).join(', '));
+        if (!confirm(text)) return;
+        off.forEach(x => { x.nw.item.clear_retreat = true; });
+    }
+    // Ночи ретрита «весь Гостевой дом» — осознанное подтверждение (668), одно окно на всех
+    const houseRows = changed.filter(x => x.r.room_id).map(x => ({ room_id: x.r.room_id, check_in: x.nw.check_in,
+        check_out: x.nw.check_out, retreat_id: x.nw.item.clear_retreat ? null : x.r.retreat_id }));
+    if (houseRows.length && !(await HouseGuard.confirmSave(houseRows))) return;
+
+    // Одна транзакция: не хватило мест где-то — не сохранится ни у кого (проверка 655)
+    const { error } = await Layout.db.rpc('residents_set_dates', { p_items: changed.map(x => x.nw.item) });
+    if (error) { alert(Layout.t('error') + ': ' + error.message); return; }
+    Layout.showNotification(`${tf('timeline_dates_saved', 'Даты изменены')}: ${changed.length}`, 'success');
+    const outside = changed.find(x => !x.nw.item.clear_retreat && outsideRetreat(x.r.retreat_id, x.nw.check_in, x.nw.check_out));
+    if (outside) warnOutsideRetreat(outside.r.retreat_id, outside.nw.check_in, outside.nw.check_out);
+
+    document.getElementById('residentModal').close();
+    await loadTimelineData();
+    renderTable();
+    loadStayAlerts();
 }
 
 // Сохранить изменённые даты
 async function saveDates() {
     if (!currentResident) return;
     if (!canEditTimeline()) return;
+    if (datesScope.kind !== 'one') return saveDatesBulk();
 
     const checkIn = document.getElementById('editCheckIn').value;
     const checkOut = document.getElementById('editCheckOut').value;
