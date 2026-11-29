@@ -381,7 +381,12 @@ function depositRowHtml(r) {
                 ? `<select class="select select-bordered select-xs" data-dep-retreat>${ретриты}</select>
                    <button class="btn btn-xs" data-dep-act="apply" ${attrs}>Зачесть</button>`
                 : `<span class="text-xs opacity-60">не записан ни на один ретрит — зачесть пока некуда</span>`}
-            ${счета
+            ${r.source_account_id
+                // Деньги лежат там, куда пришли (ВГ, 29.11): возврат — с этого же счёта, без выбора
+                ? `<span class="text-xs opacity-60">лежат на: ${e(r.source_account_name)}</span>
+                   <input type="hidden" data-dep-account value="${e(r.source_account_id)}" data-name="${e(r.source_account_name)}">
+                   <button class="btn btn-xs btn-ghost" data-dep-act="refund" ${attrs}>Вернуть</button>`
+                : счета
                 ? `<select class="select select-bordered select-xs" data-dep-account>${счета}</select>
                    <button class="btn btn-xs btn-ghost" data-dep-act="refund" ${attrs}>Вернуть</button>`
                 : `<span class="text-xs opacity-60">нет счёта в ${e(r.currency)} для возврата</span>`}
@@ -406,7 +411,8 @@ async function onDepositAction(ev) {
         payload = { request_id: FinUtils.newRequestId(), participant_id: b.dataset.pid, retreat_id: sel.value, amount: сумма };
     } else {
         const sel = row.querySelector('[data-dep-account]');
-        const дата = prompt(`Вернуть ${FinUtils.fmtMoney(сумма, b.dataset.cur)} ${кто} со счёта «${sel.selectedOptions[0].text}». Дата возврата:`, FinUtils.todayISO());
+        const счёт = sel.dataset.name || sel.selectedOptions[0].text;
+        const дата = prompt(`Вернуть ${FinUtils.fmtMoney(сумма, b.dataset.cur)} ${кто} со счёта «${счёт}». Дата возврата:`, FinUtils.todayISO());
         if (дата === null) return;
         rpc = 'fin_deposit_refund';
         payload = { request_id: FinUtils.newRequestId(), participant_id: b.dataset.pid, account_id: sel.value,
