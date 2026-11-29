@@ -1007,7 +1007,7 @@ function toggleBookingChoice() {
 // Окно «Регистрация группы» (js/group-booking.js): даты с экрана действия, этот номер уже отмечен
 function openGroupBooking(bookingId = null) {
     if (!canEditTimeline()) return;
-    const opts = { onSaved: async () => { await loadTimelineData(); renderTable(); } };
+    const opts = { onSaved: async () => { await loadTimelineData(); renderTable(); loadStayAlerts(); } };
     if (bookingId) opts.bookingId = bookingId;
     else Object.assign(opts, {
         checkIn: document.getElementById('modalCheckIn').value,
@@ -1398,6 +1398,7 @@ async function saveBookingEdit(form) {
     showActionScreen();
     await loadTimelineData();
     renderTable();
+    loadStayAlerts();
 }
 
 // ===== Поиск вайшнавов =====
@@ -1603,6 +1604,7 @@ async function splitOffRetreat(side) {
     document.getElementById('residentModal').close();
     await loadTimelineData();
     renderTable();
+    loadStayAlerts();
 }
 
 // Следующий внутренний ретрит, на начало которого заходит проживание по внутреннему ретриту
@@ -1647,6 +1649,7 @@ async function moveToNextRetreat(nextId) {
     document.getElementById('residentModal').close();
     await loadTimelineData();
     renderTable();
+    loadStayAlerts();
 }
 
 function fillRetreatSelect(selectedId) {
@@ -2225,6 +2228,7 @@ async function saveCheckin(e) {
     showActionScreen();
     await loadTimelineData();
     renderTable();
+    loadStayAlerts();
 }
 
 // Сохранение бронирования
@@ -2408,6 +2412,7 @@ async function saveBooking(e) {
     showActionScreen();
     await loadTimelineData();
     renderTable();
+    loadStayAlerts();
 }
 
 // Обработчик других действий
@@ -2434,6 +2439,7 @@ async function handleAction(action) {
         document.getElementById('actionModal').close();
         await loadTimelineData();
         renderTable();
+        loadStayAlerts();
         return;
     }
 
@@ -2929,6 +2935,7 @@ async function pastStayCheckout() {
     document.getElementById('residentModal').close();
     await loadTimelineData();
     renderTable();
+    loadStayAlerts();
 }
 
 // Выселить резидента — читает дату и поздний выезд из формы checkoutScreen
@@ -2996,6 +3003,7 @@ async function checkoutResident() {
     document.getElementById('residentModal').close();
     await loadTimelineData();
     renderTable();
+    loadStayAlerts();
 }
 
 // Удалить резидента
@@ -3017,6 +3025,7 @@ async function deleteResident() {
     document.getElementById('residentModal').close();
     await loadTimelineData();
     renderTable();
+    loadStayAlerts();
 }
 
 // Сменить департамент места прямо из окна проживания (ВГ 02.10).
@@ -3045,6 +3054,7 @@ async function setResidentDepartment(sel) {
     Layout.showNotification(tf('timeline_department_saved', 'Департамент изменён'), 'success');
     await loadTimelineData();
     renderTable();
+    loadStayAlerts();
 }
 
 // Сменить ретрит брони прямо из окна проживания
@@ -3068,6 +3078,7 @@ async function setResidentWholeRoom(box) {
     Layout.showNotification(tf('saved', 'Сохранено'), 'success');
     await loadTimelineData();
     renderTable();
+    loadStayAlerts();
 }
 
 async function setResidentRetreat(sel) {
@@ -3095,6 +3106,7 @@ async function setResidentRetreat(sel) {
     Layout.showNotification(msg === 'timeline_retreat_saved' ? 'Ретрит брони изменён' : msg, 'success');
     await loadTimelineData();
     renderTable();
+    loadStayAlerts();
 }
 
 // «Не приехал / отказ»: экран с тем, что произойдёт, причиной и комментарием.
@@ -3485,6 +3497,7 @@ async function saveMealDays(btn) {
     document.getElementById('residentModal').close();
     await loadTimelineData();
     renderTable();
+    loadStayAlerts();
 }
 
 // Показать экран выселения
@@ -3620,6 +3633,7 @@ async function saveDates() {
     document.getElementById('residentModal').close();
     await loadTimelineData();
     renderTable();
+    loadStayAlerts();
 }
 
 // Показать экран выбора номера для перемещения
@@ -3778,6 +3792,7 @@ async function moveToRoom(newRoomId) {
     document.getElementById('residentModal').close();
     await loadTimelineData();
     renderTable();
+    loadStayAlerts();
 }
 
 // === Модалка управления уборкой ===
@@ -3831,6 +3846,7 @@ async function completeCleaning() {
         document.getElementById('cleaningModal').close();
         await loadTimelineData();
         renderTable();
+        loadStayAlerts();
         return;
     }
 
@@ -3848,6 +3864,7 @@ async function completeCleaning() {
     document.getElementById('cleaningModal').close();
     await loadTimelineData();
     renderTable();
+    loadStayAlerts();
 }
 
 // Продлить уборку — обновляем дату окончания (ручная) или создаём новую запись (авто)
@@ -3893,6 +3910,7 @@ async function extendCleaning() {
     document.getElementById('cleaningModal').close();
     await loadTimelineData();
     renderTable();
+    loadStayAlerts();
 }
 
 // Удалить уборку (скрыть совсем, в отличие от "Выполнена" которая делает зелёной)
@@ -3915,6 +3933,7 @@ async function deleteCleaning() {
         document.getElementById('cleaningModal').close();
         await loadTimelineData();
         renderTable();
+        loadStayAlerts();
         return;
     }
 
@@ -3932,6 +3951,7 @@ async function deleteCleaning() {
     document.getElementById('cleaningModal').close();
     await loadTimelineData();
     renderTable();
+    loadStayAlerts();
 }
 
 // Превратить бронирование в заселение
@@ -3961,6 +3981,7 @@ async function convertToCheckin() {
         document.getElementById('residentModal').close();
         await loadTimelineData();
         renderTable();
+        loadStayAlerts();
         return;
     }
 
@@ -4939,7 +4960,7 @@ function openSelfMealRequest() {
         byDay: true,
         defaults: { start_date: document.getElementById('modalCheckIn').value,
             end_date: document.getElementById('modalCheckOut').value },
-        onSaved: async () => { await loadTimelineData(); renderTable(); }
+        onSaved: async () => { await loadTimelineData(); renderTable(); loadStayAlerts(); }
     });
 }
 
@@ -4958,7 +4979,7 @@ function openMealGroup(id, bar, ev, day = null) {
     }
     MealGroupEditor.open(g, {
         focusDate,
-        onSaved: async () => { await loadTimelineData(); renderTable(); }
+        onSaved: async () => { await loadTimelineData(); renderTable(); loadStayAlerts(); }
     });
 }
 
@@ -4997,6 +5018,7 @@ async function markSelfGroupArrived(bookingId) {
     if (error) { Layout.handleError(error, tf('timeline_self_group_arrived', 'Группа приехала')); return; }
     await loadTimelineData();
     renderTable();
+    loadStayAlerts();
 }
 
 // Гость прилетает раньше начала брони или улетает позже её конца — в эти ночи ему
