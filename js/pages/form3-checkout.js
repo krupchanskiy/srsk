@@ -131,7 +131,8 @@ const Form3Checkout = (() => {
     const marked = it => !!it.entry?.checkout_marked_at;
     // В очереди — иностранцы (гражданство не IND) и все, у кого есть анкета; без гражданства и анкеты — только сверка
     // Брони «на имя» — тоже в очереди: гражданство неизвестно, сверка с порталом по имени из брони
-    const inQueue = it => it.ended && !marked(it) && (it.known || it.byName || !!it.entry?.form3_id);
+    // + нашлись на портале по имени (гражданство в ШРСК не указано — Вриндарани, 30.11)
+    const inQueue = it => it.ended && !marked(it) && (it.known || it.byName || !!it.entry?.form3_id || links.some(l => l.it === it));
     // Минуты на циферблате портала — шаг 5, округляем вниз (не позже фактического отъезда)
     const portalTime = t => { const [h, m] = t.split(':').map(Number); return `${String(h).padStart(2, '0')}:${String(m - m % 5).padStart(2, '0')}`; };
 
@@ -139,7 +140,10 @@ const Form3Checkout = (() => {
         const out = [];
         if (!it.time) out.push('впишите время отъезда');
         if (!it.dest) out.push('впишите, куда едет');
-        if (!it.entry?.form3_id) out.push('нет номера анкеты — сверит закладка');
+        if (!it.entry?.form3_id) {
+            const l = links.find(x => x.it === it);
+            out.push(l ? `на портале нашлась ${l.row.id} (${l.row.name}) — подтвердите «Да, это он(а)»` : 'нет номера анкеты — сверит закладка');
+        }
         return out;
     }
     const ready = it => inQueue(it) && !issuesOf(it).length && it.moment.getTime() <= Date.now();
