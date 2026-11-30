@@ -122,6 +122,11 @@ const Form3Checkout = (() => {
 
     // ==================== ПРАВИЛА ====================
     const nameOf = v => v.spiritual_name || `${v.first_name || ''} ${v.last_name || ''}`.trim() || '—';
+    // «Духовное (Имя Фамилия)» — по одному духовному имени человека не узнать (ВГ 30.11)
+    const labelOf = v => {
+        const civil = `${v.first_name || ''} ${v.last_name || ''}`.trim();
+        return v.spiritual_name && civil && !v.spiritual_name.includes(civil) ? `${v.spiritual_name} (${civil})` : nameOf(v);
+    };
     const latinOf = it => [it.doc?.passport_given_name, it.doc?.passport_surname].filter(Boolean).join(' ');
     const marked = it => !!it.entry?.checkout_marked_at;
     // В очереди — иностранцы (гражданство не IND) и все, у кого есть анкета; без гражданства и анкеты — только сверка
@@ -232,7 +237,7 @@ const Form3Checkout = (() => {
         if (it.notOut) iss.push('в шахматке не выселен');
         return `<tr>
             <td>${it.byName ? `<span class="font-medium">${e(nameOf(it.v))}</span>`
-                : `<a class="link font-medium" href="../vaishnavas/person.html?id=${e(it.v.id)}" target="_blank">${e(nameOf(it.v))}</a>`}
+                : `<a class="link font-medium" href="../vaishnavas/person.html?id=${e(it.v.id)}" target="_blank">${e(labelOf(it.v))}</a>`}
                 <div class="text-xs opacity-70">${it.byName ? 'бронь на имя, без карточки' : `${e(latinOf(it))}${latinOf(it) ? ' · ' : ''}${e(it.v.citizenship)}`} · ${e(placeOf(it))}</div>
                 ${it.entry?.form3_id ? `<div class="text-xs font-mono opacity-70">${e(it.entry.form3_id)}</div>` : ''}</td>
             <td class="whitespace-nowrap">${fmtDate(it.stay.check_in)} → ${fmtDate(it.date)}</td>
@@ -267,7 +272,7 @@ const Form3Checkout = (() => {
         const full = portal.total == null || portal.rows.length >= portal.total;
         const linkRows = links.map((l, k) => `<tr>
             <td><input type="checkbox" class="checkbox checkbox-sm" data-co-link="${k}" ${l.sure ? 'checked' : ''}></td>
-            <td>${e(nameOf(l.it.v))}<div class="text-xs opacity-70">${e(latinOf(l.it))} · заезд ${fmtDate(l.it.stay.check_in)}</div></td>
+            <td>${e(labelOf(l.it.v))}<div class="text-xs opacity-70">${e(latinOf(l.it))} · заезд ${fmtDate(l.it.stay.check_in)}</div></td>
             <td><span class="font-mono">${e(l.row.id)}</span><div class="text-xs opacity-70">${e(l.row.name)} · ${e(l.row.nationality || '')} · заезд ${fmtDate(l.row.arrival)}</div>
                 ${l.it.known || l.it.byName ? '' : `<div class="text-xs">гражданство в ШРСК не указано → ${e(isoOf(l.row.nationality) || 'выбрать вручную')}</div>`}</td>
             <td class="text-xs">${e(l.why)}${l.sure ? '' : ' <span class="text-warning">⚠ проверьте</span>'}</td></tr>`).join('');
@@ -368,7 +373,7 @@ const Form3Checkout = (() => {
             onResult(m);
         } else if (m.type === 'link') {
             // подтвердили связку на панели портала
-            const l = links.find(x => x.row.id === m.form3_id && nameOf(x.it.v) === m.srsk);
+            const l = links.find(x => x.row.id === m.form3_id && labelOf(x.it.v) === m.srsk);
             if (!l) return;
             linkList([l], true).then(() => askDetails([l])).then(load).then(() => {
                 log.push({ ok: true, text: `Связано на портале: ${m.srsk} → ${m.form3_id}` });
@@ -387,7 +392,7 @@ const Form3Checkout = (() => {
     function askDetails(chosen) {
         if (!portal?.source || portal.source.closed) return;
         for (const l of chosen) cardJobs.set(l.row.id, {
-            resId: l.it.last.id, guest: l.it.byName ? l.it.v.spiritual_name : null, who: nameOf(l.it.v)
+            resId: l.it.last.id, guest: l.it.byName ? l.it.v.spiritual_name : null, who: labelOf(l.it.v)
         });
         if (chosen.length) portal.source.postMessage({ srskFrro: 1, type: 'details', ids: chosen.map(l => l.row.id) }, PORTAL);
     }
@@ -478,7 +483,7 @@ const Form3Checkout = (() => {
         const waiting = items.filter(it => inQueue(it) && !ready(it)).length;
         // неуверенные связки по имени — подтвердить можно прямо на панели портала
         const ask = links.filter(l => !l.sure).map(l => ({
-            form3_id: l.row.id, srsk: nameOf(l.it.v), srsk_in: l.it.stay.check_in,
+            form3_id: l.row.id, srsk: labelOf(l.it.v), srsk_in: l.it.stay.check_in,
             name: l.row.name, nationality: l.row.nationality || '', arrival: l.row.arrival, why: l.why
         }));
         if (!list.length && !ask.length && !dupes.length && !auto) return;
