@@ -1178,6 +1178,7 @@ async function save() {
 
     btn.disabled = true;
     try {
+        if (!(await ensureDraftCards())) return;
         const ok = S.booking ? await saveEdit(head, from, to, retreatId) : await saveNew(head, from, to, retreat);
         if (!ok) return;
         await fillCards();
@@ -1220,6 +1221,7 @@ async function savePerson() {
     if (!(await HouseGuard.confirmSave(houseRows(from, to, retreatId)))) return;
     btn.disabled = true;
     try {
+        if (!(await ensureDraftCards())) return;
         const booking = await saveNew(head, from, to, retreat);
         if (!booking) return;
         if (S.crmDealId) {
@@ -1253,12 +1255,28 @@ function seatRow(base, roomId) {
         has_meals: roomId === SELF ? (base.breakfast || base.lunch) : null };
 }
 
-// Человек из списка на месте: карточка из справочника или имя без карточки, свои даты
+// Новые имена из списка — черновые карточки (842); телефон и телеграм — в карточку,
+// почта остаётся на месте (guest_email): с почтой база сама завела бы вход в портал.
+// false — какую-то карточку завести не вышло, сохранение останавливается.
+async function ensureDraftCards() {
+    for (const p of S.assign || []) {
+        if (p.vid || !p.name?.trim()) continue;
+        const v = await DraftCard.create(p.name.trim(), {
+            ...(p.phone ? { phone: p.phone } : {}), ...(p.tg ? { telegram: p.tg } : {}) });
+        if (!v) return false;
+        p.vid = v.id;
+        p.draft = true;
+        S.people?.push({ ...v, keys: [] });
+    }
+    return true;
+}
+
+// Человек из списка на месте: карточка из справочника (или черновая), свои даты
 // Контакты из списка: без карточки — на месте (guest_*, мигр. 728); с карточкой — в справочник (fillCards)
 const personFields = p => ({ vaishnava_id: p.vid || null, guest_name: p.vid ? null : p.name,
     check_in: p.in, check_out: p.out,
     ...(!p.vid && p.phone ? { guest_phone: p.phone } : {}),
-    ...(!p.vid && p.email ? { guest_email: p.email } : {}),
+    ...((!p.vid || p.draft) && p.email ? { guest_email: p.email } : {}),
     ...(!p.vid && p.tg ? { guest_telegram: p.tg } : {}),
     // Своё время из списка сильнее времени брони (идёт после timeFields)
     ...(p.inTime ? { arrival_time: p.inTime, keep_arrival_meal: false } : {}),
@@ -1435,4 +1453,41 @@ async function saveEdit(head, from, to, retreatId) {
 }
 
 return { open };
+})();
+
+// Черновая карточка (842): каждый, кто у нас живёт, — карточка в справочнике, а не «имя без
+// карточки». Имя из брони/списка раскладывается по полям: «Духовное (Фамилия Имя Отчество)»,
+// латиница в скобках — «Имя Фамилия»; без скобок — ФИО (отчество на -вич/-вна) или латинские
+// «Имя Фамилия», иначе всё имя — духовное. Если разложили — исходная строка в примечании.
+const DraftCard = (() => {
+    const cyr = s => /[а-яё]/i.test(s);
+    const patronymic = w => /(вич|вна|ична|оглы|кызы)$/i.test(w || '');
+    function splitFio(text) {
+        const w = text.trim().split(/\s+/);
+        if (w.length < 2 || w.length > 3) return null;
+        if (!cyr(text)) return w.length === 2 ? { first_name: w[0], last_name: w[1] } : null;
+        if (w.length === 3 && !patronymic(w[2])) return null;
+        return { last_name: w[0], first_name: w[1] };   // Фамилия Имя [Отчество]
+    }
+    function fields(raw) {
+        const name = (raw || '').trim().replace(/\s+/g, ' ');
+        const note = { notes: `Из брони: «${name}»` };
+        const m = name.match(/^(.+?)\s*\(([^)]+)\)$/);
+        if (m) {
+            const fio = splitFio(m[2]);
+            return fio ? { spiritual_name: m[1].trim(), ...fio, ...note } : { spiritual_name: name };
+        }
+        const w = name.split(' ');
+        const fio = (w.length === 3 && patronymic(w[2])) || !cyr(name) ? splitFio(name) : null;
+        return fio ? { ...fio, ...note } : { spiritual_name: name };
+    }
+    // Завести черновую карточку гостя; extra — телефон/телеграм из списка. null — не вышло
+    async function create(raw, extra = {}) {
+        const { data, error } = await Layout.db.from('vaishnavas')
+            .insert({ ...fields(raw), ...extra, status: 'guest', is_draft: true })
+            .select('id, spiritual_name, first_name, last_name, phone, email, telegram').single();
+        if (error) { Layout.showNotification(`${raw}: ${error.message}`, 'error'); return null; }
+        return data;
+    }
+    return { fields, create };
 })();

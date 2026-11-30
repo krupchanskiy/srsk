@@ -79,6 +79,13 @@
             </div>
         </div>
 
+        <!-- Полные / черновые карточки (842) -->
+        <div role="tablist" class="tabs tabs-boxed bg-base-100 w-fit mb-4" id="draftTabs">
+            <button role="tab" class="tab tab-active" data-draft="all"><span data-i18n="vaishnavas_cards_all">Все</span>&nbsp;<span class="opacity-60" data-count="all"></span></button>
+            <button role="tab" class="tab" data-draft="full"><span data-i18n="vaishnavas_cards_full">Полные карточки</span>&nbsp;<span class="opacity-60" data-count="full"></span></button>
+            <button role="tab" class="tab" data-draft="draft"><span data-i18n="vaishnavas_cards_draft">Черновые карточки</span>&nbsp;<span class="opacity-60" data-count="draft"></span></button>
+        </div>
+
         <!-- People Table -->
         <div class="bg-base-100 rounded-xl shadow overflow-x-auto">
             <table class="table table-zebra table-fixed w-full">
@@ -208,12 +215,12 @@
     <script src="../js/translit.js"></script>
     <script src="../js/auto-translate.js"></script>
     <script src="../js/layout.js?v=136"></script>
-    <script src="../js/vaishnavas-utils.js?v=4"></script>
+    <script src="../js/vaishnavas-utils.js?v=5"></script>
     <script>
         const V = VaishnavasUtils;
         let people = [];
         let totalCount = 0;
-        const state = { searchQuery: '', sortField: 'name', sortDirection: 'asc', currentPage: 1 };
+        const state = { searchQuery: '', sortField: 'name', sortDirection: 'asc', currentPage: 1, draft: 'all' };
 
         async function init() {
             await Layout.init({ module: 'housing', menuId: 'vaishnavas', itemId: 'vaishnavas_guests' });
@@ -224,14 +231,38 @@
 
             V.setupSearch(state, loadPeople);
             V.updateSortIcons(state);
+
+            document.getElementById('draftTabs').addEventListener('click', ev => {
+                const tab = ev.target.closest('[data-draft]');
+                if (!tab) return;
+                state.draft = tab.dataset.draft;
+                state.currentPage = 1;
+                document.querySelectorAll('#draftTabs [data-draft]').forEach(b => b.classList.toggle('tab-active', b === tab));
+                loadPeople();
+            });
+        }
+
+        // Счётчики вкладок — по тому же поиску
+        async function loadDraftCounts() {
+            const base = () => V.applyServerSearch(Layout.db.from('vaishnavas')
+                .select('id', { count: 'exact', head: true })
+                .eq('is_deleted', false).eq('status', 'guest'), state.searchQuery);
+            const [all, draft] = await Promise.all([base(), base().eq('is_draft', true)]);
+            if (all.error || draft.error) return;
+            const set = (k, n) => { document.querySelector(`#draftTabs [data-count="${k}"]`).textContent = n; };
+            set('all', all.count || 0);
+            set('draft', draft.count || 0);
+            set('full', (all.count || 0) - (draft.count || 0));
         }
 
         async function loadPeople() {
             let query = Layout.db
                 .from('vaishnavas')
-                .select('id, first_name, last_name, spiritual_name, phone, email, country, spiritual_teacher, is_team_member, photo_url', { count: 'exact' })
+                .select('id, first_name, last_name, spiritual_name, phone, email, country, spiritual_teacher, is_team_member, photo_url, is_draft', { count: 'exact' })
                 .eq('is_deleted', false)
                 .eq('status', 'guest');
+            if (state.draft !== 'all') query = query.eq('is_draft', state.draft === 'draft');
+            loadDraftCounts();
 
             query = V.applyServerSearch(query, state.searchQuery);
             query = V.applyServerSort(query, state);

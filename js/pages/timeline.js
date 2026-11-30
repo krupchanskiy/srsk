@@ -1203,10 +1203,9 @@ function warnNoServes(categoryId, ids) {
 function updateBookingNewPersonHint() {
     const hint = document.getElementById('bookingNewPersonHint');
     if (!hint) return;
-    const staff = isStaffCategory(document.getElementById('bookingCategory')?.value);
     const chosen = document.getElementById('bookingVaishnavId')?.value;
     const typed = document.getElementById('bookingVaishnavSearch')?.value.trim();
-    hint.textContent = staff && !chosen && typed
+    hint.textContent = !chosen && typed
         ? tf('timeline_new_person_hint', 'Нет в справочнике — при сохранении будет заведена черновая карточка «{name}»').replace('{name}', typed)
         : '';
     hint.classList.toggle('hidden', !hint.textContent);
@@ -1338,8 +1337,9 @@ async function saveBookingEdit(form) {
     const houseRow = { room_id: res.room_id, check_in: checkIn, check_out: checkOut, retreat_id: retreatId };
     if (HouseGuard.changed(houseRow, res) && !(await HouseGuard.confirmSave([houseRow]))) return;
 
-    if (staff) {
-        vaishnavaId = await ensureStaffPerson(vaishnavaId, typedName, service, categoryId);
+    // Любой вписанный человек без карточки — черновая карточка (842), не «имя без карточки»
+    if (staff || (!vaishnavaId && typedName)) {
+        vaishnavaId = await ensurePerson(vaishnavaId, typedName, service, categoryId);
         if (!vaishnavaId) return;
     }
     const breakfast = form.breakfast.checked;
@@ -2197,9 +2197,17 @@ async function saveCheckin(e) {
             return;
         }
     }
-
     // Ночи ретрита «весь Гостевой дом» — осознанное подтверждение (668)
     if (!(await HouseGuard.confirmSave([data]))) return;
+
+    // Новое имя — черновая карточка (842), телефон — в неё
+    if (!data.vaishnava_id) {
+        data.vaishnava_id = await ensurePerson(null, data.guest_name.trim(), null, data.category_id,
+            data.guest_phone ? { phone: data.guest_phone } : {});
+        if (!data.vaishnava_id) return;
+        data.guest_name = null;
+        data.guest_phone = null;
+    }
 
     let error;
 
@@ -2232,10 +2240,11 @@ async function saveCheckin(e) {
 }
 
 // Сохранение бронирования
-// Волонтёр или команда: человек есть — дописываем служение, если в карточке пусто;
-// нет — заводим черновую карточку со статусом по категории брони (поле статуса —
-// «Вайшнавы 1», мигр. 619; is_team_member синхронизирует триггер). null — не вышло.
-async function ensureStaffPerson(vaishnavaId, typedName, service, categoryId) {
+// Человек есть — волонтёру/команде дописываем служение, если в карточке пусто;
+// нет — заводим черновую карточку (842) со статусом по категории брони: команда,
+// волонтёр или гость (поле статуса — «Вайшнавы 1», мигр. 619; is_team_member
+// синхронизирует триггер). null — не вышло.
+async function ensurePerson(vaishnavaId, typedName, service, categoryId, extra = {}) {
     if (vaishnavaId) {
         if (service) {
             const { error } = await Layout.db.from('vaishnavas').update({ service })
@@ -2244,9 +2253,10 @@ async function ensureStaffPerson(vaishnavaId, typedName, service, categoryId) {
         }
         return vaishnavaId;
     }
-    const status = categories.find(c => c.id === categoryId)?.slug === 'team' ? 'team' : 'volunteer';
+    const status = !isStaffCategory(categoryId) ? 'guest'
+        : categories.find(c => c.id === categoryId)?.slug === 'team' ? 'team' : 'volunteer';
     const { data: draft, error } = await Layout.db.from('vaishnavas')
-        .insert({ spiritual_name: typedName, service, status })
+        .insert({ ...DraftCard.fields(typedName), ...extra, service, status, is_draft: true })
         .select('id, spiritual_name, first_name, last_name, gender, phone, birth_date, status')
         .single();
     if (error) { Layout.handleError(error, tf('timeline_draft_card', 'Черновая карточка')); return null; }
@@ -2314,21 +2324,21 @@ async function saveBooking(e) {
     }
     const servesIds = bookingServesIds();
     warnNoServes(bookingCategoryId, servesIds);
-    // Команда и волонтёры — у каждого вписанного имени черновая карточка; гость — имя в месте
-    if (staff) {
-        for (const p of people) {
-            if (!p.id && !p.name) continue;   // безымянное место со своими датами — карточка не нужна
-            p.id = await ensureStaffPerson(p.id, p.name, service, bookingCategoryId);
-            if (!p.id) return;
-        }
-    }
-    const bookingVaishnavaId = people[0].id;
 
     // Ночи ретрита «весь Гостевой дом» — осознанное подтверждение (668); у людей могут быть свои даты
     const houseRows = [{ check_in: form.check_in.value, check_out: form.check_out.value }, ...people]
         .filter(p => p.check_in)
         .map(p => ({ room_id: modalContext.roomId, check_in: p.check_in, check_out: p.check_out || form.check_out.value, retreat_id: bookingRetreatId }));
     if (!(await HouseGuard.confirmSave(houseRows))) return;
+
+    // У каждого вписанного имени — черновая карточка (842): и у команды, и у гостя
+    for (const p of people) {
+        if (!p.id && !p.name) continue;   // безымянное место со своими датами — карточка не нужна
+        if (!staff && p.id) continue;
+        p.id = await ensurePerson(p.id, p.name, service, bookingCategoryId);
+        if (!p.id) return;
+    }
+    const bookingVaishnavaId = people[0].id;
 
     const bookingData = {
         name: bookingName,

@@ -389,6 +389,12 @@ function renderPerson() {
         document.getElementById('viewName').textContent = fullName;
         document.getElementById('viewSecondaryName').textContent = '';
     }
+    // Черновая карточка (842) — пометка у имени, пока нет паспорта и гражданства
+    if (person.is_draft) {
+        const tt = (k, f) => { const v = t(k); return !v || v === k ? f : v; };
+        document.getElementById('viewName').insertAdjacentHTML('beforeend',
+            ` <span class="badge badge-ghost align-middle" title="${Layout.escapeHtml(tt('vaishnavas_draft_hint', ''))}">${Layout.escapeHtml(tt('vaishnavas_draft_badge', 'черновая'))}</span>`);
+    }
 
     // Edit mode - Name
     document.getElementById('editFirstName').value = person.first_name || '';

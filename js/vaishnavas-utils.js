@@ -225,6 +225,11 @@ function renderPersonRow(person, opts = {}) {
     if (present) {
         badgeHtml += '<span class="badge badge-success badge-xs ml-1">Здесь</span>';
     }
+    // Черновая карточка (842): заведена из брони или списка группы, нет паспорта/гражданства
+    if (person.is_draft) {
+        const t = (k, f) => { const v = Layout.t(k); return !v || v === k ? f : v; };
+        badgeHtml += `<span class="badge badge-ghost badge-xs ml-1" title="${e(t('vaishnavas_draft_hint', 'Черновая карточка'))}">${e(t('vaishnavas_draft_badge', 'черновая'))}</span>`;
+    }
 
     // Аватар: фото или инициалы
     const photoUrl = person.photo_url;
