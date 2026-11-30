@@ -47,7 +47,19 @@ const Form3Checkout = (() => {
             .is('vaishnava_id', null).not('guest_name', 'is', null).neq('status', 'cancelled')
             .lte('check_in', today).gte('check_out', nameFrom);
         if (bnErr) { Layout.handleError(bnErr, 'Выписка'); return; }
-        const bnRows = (byName || []).filter(r => r.has_housing !== false && r.guest_name.trim());
+        // + брони «на имя» с уже найденной анкетой — при любой дате выезда (30.11: Saulius, выезд передвинули на 26.11)
+        const { data: openEn, error: oeErr } = await Layout.db.from('form3_entries').select('resident_id')
+            .is('vaishnava_id', null).is('checkout_marked_at', null).not('resident_id', 'is', null);
+        if (oeErr) { Layout.handleError(oeErr, 'Выписка'); return; }
+        const extraIds = (openEn || []).map(x => x.resident_id).filter(id => !(byName || []).some(r => r.id === id));
+        let extra = [];
+        if (extraIds.length) {
+            const { data, error: exErr } = await Layout.db.from('residents').select(cols + ', guest_name')
+                .in('id', extraIds).is('vaishnava_id', null).neq('status', 'cancelled').lte('check_in', today).gte('check_out', from);
+            if (exErr) { Layout.handleError(exErr, 'Выписка'); return; }
+            extra = data || [];
+        }
+        const bnRows = [...(byName || []), ...extra].filter(r => r.has_housing !== false);
         let bnEntries = [];
         if (bnRows.length) {
             const { data, error: enErr } = await Layout.db.from('form3_entries').select('*').in('resident_id', bnRows.map(r => r.id));
@@ -95,7 +107,7 @@ const Form3Checkout = (() => {
             const time = r.departure_time ? r.departure_time.slice(0, 5) : null;
             const moment = time ? new Date(`${r.check_out}T${time}`) : DateUtils.parseDate(r.check_out);
             items.push({
-                known: false, byName: true, v: { id: null, spiritual_name: r.guest_name.trim(), citizenship: null },
+                known: false, byName: true, v: { id: null, spiritual_name: (r.guest_name || '').trim() || 'бронь без имени', citizenship: null },
                 doc: null, entry: bnEntries.find(en => en.resident_id === r.id) || null,
                 stay: { check_in: r.check_in, check_out: r.check_out, rows: [r] }, last: r,
                 date: r.check_out, time, dest: r.next_destination || null,
@@ -442,6 +454,11 @@ const Form3Checkout = (() => {
         render();
         const sure = links.filter(l => l.sure);
         if (sure.length) { await linkList(sure, true); askDetails(sure); }
+        // Номер анкеты есть, а карточки нет или она неполная (нет гражданства/паспорта) — дочитать с портала (ВГ 30.11)
+        const pendingIds = new Set(portal.rows.map(r => r.id));
+        const thin = items.filter(it => !marked(it) && it.entry?.form3_id && pendingIds.has(it.entry.form3_id)
+            && (it.byName || !it.known || !it.doc?.passport_number) && !sure.some(l => l.it === it));
+        if (thin.length) askDetails(thin.map(it => ({ it, row: { id: it.entry.form3_id } })));
         if (stale.length) await markDone(stale, `На портале уже не в PENDING FOR CHECKOUT — выписан (сверка ${new Date().toLocaleDateString('ru-RU')})`, true);
         if (sure.length || stale.length) await load();
         if (sure.length) log.push({ ok: true, text: `Связано с анкетами портала: ${sure.map(l => nameOf(l.it.v)).join(', ')}` });
@@ -883,6 +900,7 @@ const Form3Checkout = (() => {
             }
 
             async function runQueue(list, src) {
+                if (st.detailQ) await st.detailQ;   // сначала дочитать анкеты для карточек
                 st.busy = true;
                 const lines = [];
                 const show = cur => say(lines.join('') + (cur ? '<div>… ' + esc(cur) + '</div>' : ''));
