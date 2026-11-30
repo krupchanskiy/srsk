@@ -789,6 +789,7 @@ OK — изменить даты всей брони, Отмена — толь�
     if (повтор.length && !confirm(`Уже есть начисления: ${повтор.map(v => v.name).join(', ')}. Добавить ещё?`)) return;
 
     let первый = null;
+    const остальные = [];   // начислили нескольким — оплату принимаем сразу за всех
     for (const rid of [...selected]) {
         const f = forms[rid];
         const v = f.v;
@@ -866,11 +867,16 @@ OK — изменить даты всей брони, Отмена — толь�
         }
         selected.delete(rid);
         if (!первый) первый = pid;
+        else if (!остальные.includes(pid) && pid !== первый) остальные.push(pid);
     }
     document.getElementById('guestChargeModal').close();
     Layout.showNotification(первый ? 'Начислено — можно принимать оплату' : 'Сохранено', 'success');
     await FinParticipants.reload();
-    if (первый) FinParticipants.openCardById(первый);
+    if (первый) {
+        await FinParticipants.openCardById(первый);
+        // форма оплаты сразу со всеми, кому начислили: кто не платит — строку можно убрать
+        if (остальные.length) await FinParticipants.openPaymentFor(остальные);
+    }
 }
 
 // ==================== СОБЫТИЯ ====================

@@ -1211,7 +1211,10 @@ async function loadCardCompanions() {
 
 // Открыть форму платежа сразу со строками спутника: «пишет остаток, но куда
 // вносить — этого нет» (ВГ, 28.08)
+// pid — один человек или список (начислили нескольким в «Гостях без события» —
+// платит обычно один за всех, ВГ 30.11)
 async function openPaymentFor(pid) {
+    const pids = Array.isArray(pid) ? pid : [pid];
     // если у владельца карточки переплата, деньги за спутника можно не брать —
     // сначала зачёт (ВГ, 28.08)
     const мойNet = Number(participants.find(x => x.participant_id === card.id)?.balance?.net) || 0;
@@ -1220,15 +1223,19 @@ async function openPaymentFor(pid) {
             `${t('fin_offset_available')}: ${FinUtils.fmtMoney(-мойNet, валютаКарточки())} — ${t('fin_offset_advance')}`, 'info');
     }
     openPayment();
+    if (document.getElementById('paySection').classList.contains('hidden')) return;   // карточка не открыта
     await new Promise(r => setTimeout(r, 150));
-    addOtherParticipantRow();
-    const row = [...document.querySelectorAll('#payRows .pay-row')].pop();
-    const { data } = await Layout.db.from('vaishnavas')
-        .select('id, spiritual_name, first_name, last_name').eq('id', pid).maybeSingle();
-    if (!data) return;
-    row.querySelector('.pay-person').value =
-        data.spiritual_name || `${data.first_name || ''} ${data.last_name || ''}`.trim();
-    row.querySelector('.pay-person-id').value = pid;
+    const { data: люди } = await Layout.db.from('vaishnavas')
+        .select('id, spiritual_name, first_name, last_name').in('id', pids);
+    for (const id of pids) {
+        const data = (люди || []).find(x => x.id === id);
+        if (!data) continue;
+        addOtherParticipantRow();
+        const row = [...document.querySelectorAll('#payRows .pay-row')].pop();
+        row.querySelector('.pay-person').value =
+            data.spiritual_name || `${data.first_name || ''} ${data.last_name || ''}`.trim();
+        row.querySelector('.pay-person-id').value = id;
+    }
     document.getElementById('paySection').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 
@@ -3820,7 +3827,7 @@ async function copySummary() {
 // для окна «Гости без события» (fin-guests.js)
 async function openCardById(pid) {
     if (!participants.some(p => p.participant_id === pid)) await loadParticipants();
-    openCard(pid);
+    await openCard(pid);
 }
 
 // Предоплата от человека, которого ещё нет в списке ретрита (нет регистрации
@@ -3837,6 +3844,6 @@ async function payAnyPerson(pid, name) {
     openPayment();
 }
 
-window.FinParticipants = { currentRetreat: () => currentRetreat, ensureObjectId, reloadRates: loadRetreatRates, rateIsOwn: c => !!retreatRateOwn[c], noEventRetreatId, reload: loadParticipants, openCardById, rates: () => retreatRates, openCharge, closeCharge, openPayment, closePayment, addChargeRow, addPayRow, addOtherParticipantRow, syncFromCrm, copySummary, openRecalc, onBaseCurrencyChange, removeChange, removeDonation, addChangeRow, keepAsDonation, openWithdraw, openOtherCurrencyPicker, acceptInOtherCurrency };
+window.FinParticipants = { currentRetreat: () => currentRetreat, ensureObjectId, reloadRates: loadRetreatRates, rateIsOwn: c => !!retreatRateOwn[c], noEventRetreatId, reload: loadParticipants, openCardById, openPaymentFor, rates: () => retreatRates, openCharge, closeCharge, openPayment, closePayment, addChargeRow, addPayRow, addOtherParticipantRow, syncFromCrm, copySummary, openRecalc, onBaseCurrencyChange, removeChange, removeDonation, addChangeRow, keepAsDonation, openWithdraw, openOtherCurrencyPicker, acceptInOtherCurrency };
 init();
 })();
