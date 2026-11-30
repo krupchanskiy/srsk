@@ -1229,14 +1229,53 @@ async function openPaymentFor(pid) {
         .select('id, spiritual_name, first_name, last_name').in('id', pids);
     for (const id of pids) {
         const data = (люди || []).find(x => x.id === id);
-        if (!data) continue;
-        addOtherParticipantRow();
-        const row = [...document.querySelectorAll('#payRows .pay-row')].pop();
-        row.querySelector('.pay-person').value =
-            data.spiritual_name || `${data.first_name || ''} ${data.last_name || ''}`.trim();
-        row.querySelector('.pay-person-id').value = id;
+        if (data) добавитьВОплату(id, data.spiritual_name || `${data.first_name || ''} ${data.last_name || ''}`.trim());
     }
     document.getElementById('paySection').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+// Строка платежа за другого человека: имя и id — его долги подтянутся сами
+function добавитьВОплату(pid, имя) {
+    addOtherParticipantRow();
+    const row = [...document.querySelectorAll('#payRows .pay-row')].pop();
+    row.querySelector('.pay-person').value = имя;
+    row.querySelector('.pay-person-id').value = pid;
+    document.querySelector(`[data-pay-roommate="${pid}"]`)?.remove();
+}
+
+// Гость без события: соседи по номеру с теми же датами и с долгом — кнопкой
+// в форме оплаты, чтобы один заплатил за двоих (ВГ 30.11: «не видно, как оплатить за 2х»)
+async function предложитьСоседей() {
+    const el = document.getElementById('payRoommates');
+    if (!el) return;
+    el.innerHTML = '';
+    if (!noEventMode || !card.id) return;
+    const cardId = card.id;
+    const с = new Date(); с.setDate(с.getDate() - 120);
+    const { data: мои } = await Layout.db.from('residents').select('room_id, check_in, check_out')
+        .eq('vaishnava_id', cardId).is('retreat_id', null).not('room_id', 'is', null).gte('check_out', DateUtils.toISO(с));
+    if (!мои?.length) return;
+    const { data: рядом } = await Layout.db.from('residents').select('vaishnava_id, room_id, check_in, check_out')
+        .in('room_id', [...new Set(мои.map(x => x.room_id))]).is('retreat_id', null)
+        .not('vaishnava_id', 'is', null).neq('vaishnava_id', cardId).gte('check_out', DateUtils.toISO(с));
+    const pids = [...new Set((рядом || []).filter(r => мои.some(m => m.room_id === r.room_id
+        && m.check_in === r.check_in && m.check_out === r.check_out)).map(r => r.vaishnava_id))];
+    if (!pids.length) return;
+    const [{ data: люди }, ...балансы] = await Promise.all([
+        Layout.db.from('vaishnavas').select('id, spiritual_name, first_name, last_name').in('id', pids),
+        ...pids.map(pid => Layout.db.rpc('fin_get_participant_balance', { p_participant: pid, p_retreat: currentRetreat }))]);
+    if (card.id !== cardId) return;   // карточку успели сменить
+    el.innerHTML = pids.map((pid, i) => {
+        const b = балансы[i]?.data;
+        const net = Number(b?.net) || 0;
+        if (net <= 0.005 || участникиФормы().has(pid)) return '';   // уже в форме
+        const ч = (люди || []).find(x => x.id === pid);
+        const имя = ч ? (ч.spiritual_name || `${ч.first_name || ''} ${ч.last_name || ''}`.trim()) : '';
+        return `<button type="button" class="btn btn-outline btn-primary btn-sm" data-pay-roommate="${pid}" data-name="${e(имя)}">
+            + Оплатить и за соседа по номеру: ${e(имя)} — ${t('fin_debt').toLowerCase()} ${FinUtils.fmtMoney(net, валютаРасчёта(b))}</button>`;
+    }).join('');
+    el.querySelectorAll('[data-pay-roommate]').forEach(btn =>
+        btn.addEventListener('click', () => добавитьВОплату(btn.dataset.payRoommate, btn.dataset.name)));
 }
 
 // Зачесть аванс спутника в долг владельца карточки: деньги пары уже в кассе,
@@ -2287,6 +2326,7 @@ function openPayment() {
     }
     updatePayRunningTotal();
     renderPayAdvance();
+    предложитьСоседей();
     closeCharge();
     // Суммы долгов приходят из updateRowHint асинхронно — сообщение накладываем после них
     Promise.all(подсказки).then(applyReceiptToPayment);
