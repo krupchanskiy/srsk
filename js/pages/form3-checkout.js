@@ -23,6 +23,9 @@ const Form3Checkout = (() => {
     let query = '';
     let portal = null;  // { source, rows, total, at } — список PENDING FOR CHECKOUT с портала
     let links = [], stale = [], notFound = [];
+    // Карточки по данным портала (ВГ 30.11): нашли по имени → карточка неполная → берём данные анкеты с портала
+    const cardJobs = new Map();   // form3_id → { resId, guest } — ждём данные анкеты от закладки
+    let dupes = [];               // { form3_id, job, data, candidates } — похожие карточки, решает человек
     let log = [];
     let loaded = null;
 
@@ -270,6 +273,10 @@ const Form3Checkout = (() => {
                 <div class="text-sm">${notFound.map(it => `${e(nameOf(it.v))} (${fmtDate(it.stay.check_in)} → ${fmtDate(it.date)})`).join('; ')}</div>
                 <div class="text-xs opacity-70">Скорее всего, уже выписаны по учётной книге или анкету не подавали. Проверьте на портале и уберите из очереди.</div>
                 <button class="btn btn-sm mt-1" data-co="notfound">Убрать из очереди</button></div>` : ''}
+            ${dupes.length ? `<div><div class="font-medium mb-1">Похоже, карточка уже есть — это тот же человек?</div>
+                ${dupes.map((d, k) => `<div class="text-sm border-t py-1">${e(d.job.who)} — на портале <b>${e(d.data.name)}</b> ${e(d.data.passport || '')}
+                    <div class="flex flex-wrap gap-1 mt-1">${d.candidates.map(c => `<button class="btn btn-xs" data-co="dupe" data-k="${k}" data-v="${e(c.id)}">Да: ${e(c.name)}${c.civil && c.civil !== c.name ? ' (' + e(c.civil) + ')' : ''} ${e(c.citizenship || '')} ${e(c.passport || '')}</button>`).join('')}
+                    <button class="btn btn-xs btn-ghost" data-co="dupe" data-k="${k}" data-v="">Нет, завести новую</button></div></div>`).join('')}</div>` : ''}
             <div class="flex flex-wrap items-center gap-2">
                 <button class="btn btn-sm" data-co="send" ${nReady ? '' : 'disabled'}>Отправить на портал ещё раз (${nReady})</button>
                 <span class="text-sm opacity-70">${nReady ? `Готовые к выписке (${nReady}) уже отправлены на вкладку портала — вернитесь туда и нажмите «Выписать этих ${nReady} чел.». Выпишутся только они.` : 'Готовых к выписке нет: у каждого должны быть номер анкеты, время и «куда едет», и он уже уехал.'}</span>
@@ -280,8 +287,10 @@ const Form3Checkout = (() => {
 
     // Латиница для сверки имён: паспорт → иначе транслит карточки
     const TR = { а: 'A', б: 'B', в: 'V', г: 'G', д: 'D', е: 'E', ё: 'E', ж: 'ZH', з: 'Z', и: 'I', й: 'I', к: 'K', л: 'L', м: 'M', н: 'N', о: 'O', п: 'P', р: 'R', с: 'S', т: 'T', у: 'U', ф: 'F', х: 'KH', ц: 'TS', ч: 'CH', ш: 'SH', щ: 'SHCH', ъ: '', ы: 'Y', ь: '', э: 'E', ю: 'IU', я: 'IA' };
+    // Служебные слова духовных имён в сравнение не идут (иначе «дас» совпадёт с половиной списка)
+    const STOP = new Set(['DAS', 'DASA', 'DASI', 'DD', 'DEVI', 'PRABHU', 'PRABKHU', 'MATAJI', 'MATADZHI', 'D']);
     const tokens = s => (s || '').toLowerCase().split('').map(c => TR[c] ?? c).join('').toUpperCase()
-        .split(/[^A-Z]+/).filter(t => t.length > 1);
+        .split(/[^A-Z]+/).filter(t => t.length > 1 && !STOP.has(t));
     function lev(a, b) {
         const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
         for (let j = 1; j <= b.length; j++) d[0][j] = j;
@@ -313,7 +322,8 @@ const Form3Checkout = (() => {
                 const passOk = !!pass && !!r.passport && r.passport.replace(/\s/g, '').toUpperCase() === pass;
                 const dd = r.arrival ? dayDiff(r.arrival, it.stay.check_in) : 99;
                 return { r, hit, passOk, dd, score: (passOk ? 100 : 0) + hit * 10 + (dd <= 1 ? 5 : dd <= 7 ? 2 : 0) };
-            }).filter(c => c.passOk || (our.length && c.hit >= Math.min(2, our.length)))
+            // два слова — при любой дате; одно слово (только имя или только фамилия) — если заезд ±3 дня, и всегда с вопросом
+            }).filter(c => c.passOk || (our.length && c.hit >= Math.min(2, our.length)) || (c.hit >= 1 && c.dd <= 3))
               .sort((a, b) => b.score - a.score);
             if (!cands.length) continue;
             const best = cands[0];
@@ -348,11 +358,81 @@ const Form3Checkout = (() => {
             // подтвердили связку на панели портала
             const l = links.find(x => x.row.id === m.form3_id && nameOf(x.it.v) === m.srsk);
             if (!l) return;
-            linkList([l], true).then(load).then(() => {
+            linkList([l], true).then(() => askDetails([l])).then(load).then(() => {
                 log.push({ ok: true, text: `Связано на портале: ${m.srsk} → ${m.form3_id}` });
                 sendQueue(true);
             });
+        } else if (m.type === 'details') {
+            onDetails(m);
+        } else if (m.type === 'dupe') {
+            const d = dupes.find(x => x.form3_id === m.form3_id);
+            if (d) resolveDupe(d, m.existing || null);
         }
+    }
+
+    // ==================== КАРТОЧКА ПО ДАННЫМ ПОРТАЛА ====================
+    // Связали по имени → просим закладку открыть анкету (👁) и прислать имя, гражданство, паспорт, визу
+    function askDetails(chosen) {
+        if (!portal?.source || portal.source.closed) return;
+        for (const l of chosen) cardJobs.set(l.row.id, {
+            resId: l.it.last.id, guest: l.it.byName ? l.it.v.spiritual_name : null, who: nameOf(l.it.v)
+        });
+        if (chosen.length) portal.source.postMessage({ srskFrro: 1, type: 'details', ids: chosen.map(l => l.row.id) }, PORTAL);
+    }
+
+    // Имя для карточки: кириллица из брони, если её слова совпали с паспортом; иначе латиница с портала
+    const cap = w => w ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : '';
+    function cardNames(guest, given, surname) {
+        const g = (guest || '').trim();
+        const inner = (g.match(/\(([^)]+)\)/) || [])[1] || '';
+        const outer = inner ? g.split('(')[0].trim() : '';
+        const words = (inner || g).split(/\s+/).filter(Boolean);
+        const hitW = target => words.find(w => tokens(w).some(t => near(t, target)));
+        const sw = hitW(surname), gw = hitW((given || '').split(/\s+/)[0] || '');
+        const latin = { first: (given || '').split(/\s+/).map(cap).join(' '), last: (surname || '').split(/\s+/).map(cap).join(' ') };
+        if (sw && gw && sw !== gw) return { first: gw, last: sw, spiritual: outer || null };
+        // без скобок и без совпадения — в брони духовное имя (или иное), гражданское берём с портала
+        return { ...latin, spiritual: inner ? (outer || null) : (g && !sw && !gw ? g : null) };
+    }
+
+    async function onDetails(m) {
+        const job = cardJobs.get(m.form3_id);
+        if (!job) return;
+        cardJobs.delete(m.form3_id);
+        if (!m.ok) { log.push({ ok: false, text: `${job.who}: анкету на портале не прочитал — ${m.error}` }); render(); return; }
+        await callCard(job, m.data, {});
+    }
+
+    async function callCard(job, data, extra) {
+        const words = (data.name || '').trim().toUpperCase().split(/\s+/).filter(Boolean);
+        const surname = words.length > 1 ? words[words.length - 1] : (words[0] || '');
+        const given = words.slice(0, -1).join(' ');
+        const n = cardNames(job.guest, given, surname);
+        const { data: res, error } = await Layout.db.rpc('form3_card_from_portal', {
+            p_resident_id: job.resId, p_form3_id: data.id, p_given: given, p_surname: surname,
+            p_first: n.first, p_last: n.last, p_spiritual: n.spiritual,
+            p_citizenship: isoOf(data.nationality), p_passport: data.passport || null,
+            p_visa_number: data.visa || null, p_visa_type: data.visa_type || null,
+            p_existing: extra.existing || null, p_force_new: !!extra.force
+        });
+        if (error) { log.push({ ok: false, text: `${job.who}: карточка не записалась — ${error.message}` }); render(); return; }
+        const what = { created: 'заведена новая карточка', linked_by_passport: 'привязан к карточке с тем же паспортом',
+            linked_existing: 'привязан к выбранной карточке', filled: 'в карточку дописано недостающее' }[res.action];
+        if (res.action === 'possible_dupes') {
+            dupes = dupes.filter(x => x.form3_id !== data.id).concat([{ form3_id: data.id, job, data, candidates: res.candidates }]);
+            log.push({ ok: false, text: `${job.who}: похоже, карточка уже есть — выберите ниже (или на панели портала)` });
+        } else {
+            dupes = dupes.filter(x => x.form3_id !== data.id);
+            log.push({ ok: true, text: `${job.who} (${data.id}): ${what}${res.diff?.length ? ' ⚠ на портале другое: ' + res.diff.join('; ') : ''}` });
+            await load();
+        }
+        render();
+        if (portal) sendQueue(true);
+    }
+
+    async function resolveDupe(d, existing) {
+        dupes = dupes.filter(x => x !== d);
+        await callCard(d.job, d.data, existing ? { existing } : { force: true });
     }
 
     // Сразу после списка с портала (ВГ 27.11): уже выписанных на портале — отметить в ШРСК само,
@@ -361,7 +441,7 @@ const Form3Checkout = (() => {
         analyze();
         render();
         const sure = links.filter(l => l.sure);
-        if (sure.length) await linkList(sure, true);
+        if (sure.length) { await linkList(sure, true); askDetails(sure); }
         if (stale.length) await markDone(stale, `На портале уже не в PENDING FOR CHECKOUT — выписан (сверка ${new Date().toLocaleDateString('ru-RU')})`, true);
         if (sure.length || stale.length) await load();
         if (sure.length) log.push({ ok: true, text: `Связано с анкетами портала: ${sure.map(l => nameOf(l.it.v)).join(', ')}` });
@@ -384,8 +464,10 @@ const Form3Checkout = (() => {
             form3_id: l.row.id, srsk: nameOf(l.it.v), srsk_in: l.it.stay.check_in,
             name: l.row.name, nationality: l.row.nationality || '', arrival: l.row.arrival, why: l.why
         }));
-        if (!list.length && !ask.length && !auto) return;
-        portal.source.postMessage({ srskFrro: 1, type: 'queue', items: list, waiting, ask }, PORTAL);
+        if (!list.length && !ask.length && !dupes.length && !auto) return;
+        const dup = dupes.map(d => ({ form3_id: d.form3_id, who: d.job.who, portal_name: d.data.name, passport: d.data.passport || '',
+            candidates: d.candidates.map(c => ({ id: c.id, name: c.name, civil: c.civil, citizenship: c.citizenship || '', passport: c.passport || '' })) }));
+        portal.source.postMessage({ srskFrro: 1, type: 'queue', items: list, waiting, ask, dupes: dup }, PORTAL);
         log.push({ ok: true, text: list.length
             ? `На портал отправлено к выписке: ${list.length} чел. Вернитесь на вкладку портала и нажмите «Выписать этих ${list.length} чел.».`
             : 'Выписывать на портале пока некого: ни у кого в очереди не заполнено всё нужное.' });
@@ -446,6 +528,7 @@ const Form3Checkout = (() => {
         const chosen = links.filter((l, k) => document.querySelector(`[data-co-link="${k}"]`)?.checked);
         if (!chosen.length) return;
         await linkList(chosen);
+        askDetails(chosen);
         await load();
         if (portal) sendQueue(true);   // новые связанные могут быть готовы — обновить список на портале
     }
@@ -628,6 +711,7 @@ const Form3Checkout = (() => {
                 }
                 fire(x, y);
                 await sleep(500);
+                return { cx, cy, a: Math.atan2(y - cy, x - cx), half: fr.width / 2 };
             }
             const ctrl = k => document.querySelectorAll('.timepicker-dial__control')[k];
             const ctrlVal = k => { const c = ctrl(k); return c ? +((c.value != null && c.value !== '' ? c.value : c.textContent) || '').trim() : NaN; };
@@ -638,8 +722,18 @@ const Form3Checkout = (() => {
                 if (!(await waitFor(() => ctrl(0), 5000))) throw new Error('не открылись часы');
                 await sleep(500);
                 ctrl(0).dispatchEvent(new FocusEvent('focus')); await sleep(400);
-                await dial(H, true);
-                if (ctrlVal(0) !== H && !(H === 0 && ctrlVal(0) === 24)) throw new Error('час встал ' + ctrlVal(0) + ', нужно ' + H);
+                const hourOk = () => ctrlVal(0) === H || (H === 0 && ctrlVal(0) === 24);
+                const g = await dial(H, true);
+                // По центру цифры внешний круг (1–12) порой ловится как внутренний (13–00) — 30.11 час 1 встал 13.
+                // Повтор по тому же углу на другом расстоянии от центра: внешний — дальше, внутренний — ближе.
+                const outer = H >= 1 && H <= 12;
+                for (const f of (outer ? [0.69, 0.75, 0.62] : [0.45, 0.4, 0.5])) {
+                    if (hourOk()) break;
+                    ctrl(0).dispatchEvent(new FocusEvent('focus')); await sleep(400);
+                    fire(g.cx + g.half * f * Math.cos(g.a), g.cy + g.half * f * Math.sin(g.a));
+                    await sleep(500);
+                }
+                if (!hourOk()) throw new Error('час встал ' + ctrlVal(0) + ', нужно ' + H);
                 ctrl(1).dispatchEvent(new FocusEvent('focus')); await sleep(400);
                 await dial(M, false);
                 if (ctrlVal(1) !== M) throw new Error('минуты встали ' + ctrlVal(1) + ', нужно ' + M);
@@ -700,11 +794,46 @@ const Form3Checkout = (() => {
             st.onMsg = ev => {
                 if (ev.origin !== SRSK || !ev.data || !ev.data.srskFrro) return;
                 if (ev.data.type === 'got') got = true;
-                if (ev.data.type === 'queue') showQueue(ev.data.items || [], ev.source, ev.data.waiting || 0, ev.data.ask || []);
+                if (ev.data.type === 'queue') showQueue(ev.data.items || [], ev.source, ev.data.waiting || 0, ev.data.ask || [], ev.data.dupes || []);
+                if (ev.data.type === 'details') readDetails(ev.data.ids || [], ev.source);
             };
             window.addEventListener('message', st.onMsg);
 
-            function showQueue(list, src, waiting, ask) {
+            // Данные анкеты для карточки ШРСК: окно просмотра (👁) в PENDING FOR CHECKOUT (ВГ 30.11)
+            st.detailQ = st.detailQ || Promise.resolve();
+            function readDetails(ids, src) {
+                st.detailQ = st.detailQ.then(async () => {
+                    for (const id of ids) {
+                        while (st.busy) await sleep(1000);
+                        st.busy = true;
+                        try {
+                            await openPending();
+                            const s = searchBox();
+                            setVal(s, id); enter(s);
+                            const row = await waitFor(() => { const trs = Array.from(body().querySelectorAll('tbody tr')); return trs.length === 1 && trs[0].innerText.indexOf(id) >= 0 ? trs[0] : null; }, 8000);
+                            if (!row) throw new Error('анкеты нет в PENDING FOR CHECKOUT');
+                            const v = row.querySelector('[mattooltip="View"], [ng-reflect-message="View"]');
+                            if (!v) throw new Error('нет кнопки просмотра');
+                            v.click();
+                            const dlg = await waitFor(() => { const d = document.querySelector('mat-dialog-container'); return d && d.innerText.indexOf(id) >= 0 && /Passport Number/i.test(d.innerText) ? d : null; }, 8000);
+                            if (!dlg) throw new Error('не открылась анкета');
+                            const lines = dlg.innerText.split('\n');
+                            const get = re => { const l = lines.find(x => re.test(x)); if (!l) return ''; const v = l.indexOf('\t') >= 0 ? l.split('\t').slice(1).join(' ') : l.replace(re, '').replace(/^[\s:]+/, ''); const t = v.trim(); return t === '-' ? '' : t; };
+                            const data = { id: id, name: get(/Name of foreign visitor/i), nationality: get(/^\s*ii\)\s*Nationality/i),
+                                passport: get(/Passport Number/i), visa: get(/Visa Number/i), visa_type: get(/^\s*v\)\s*Type/i) };
+                            const x = Array.from(dlg.querySelectorAll('button')).find(b => norm(b.textContent) === 'X' || norm(b.textContent) === 'CLOSE');
+                            if (x) x.click();
+                            await sleep(800);
+                            if (!data.name) throw new Error('в анкете не нашёл имя');
+                            src.postMessage({ srskFrro: 1, type: 'details', ok: true, form3_id: id, data: data }, SRSK);
+                        } catch (err) {
+                            src.postMessage({ srskFrro: 1, type: 'details', ok: false, form3_id: id, error: (err && err.message) || String(err) }, SRSK);
+                        } finally { st.busy = false; }
+                    }
+                });
+            }
+
+            function showQueue(list, src, waiting, ask, dupes) {
                 if (st.busy) return;
                 st.listed = true;
                 const fd = s => s ? s.split('-').reverse().join('.') : '—';
@@ -715,13 +844,24 @@ const Form3Checkout = (() => {
                         '<div style="font-size:11px;color:#555">' + esc(a.why) + '</div>' +
                         '<button data-srsk-ask="' + k + '" style="' + btnStyle + ';margin-top:3px">Да, это он(а)</button></div>').join('') + '</div>' : '';
                 const rest = waiting ? '<div style="margin-top:6px;color:#555">Ещё ' + waiting + ' чел. в очереди ШРСК без времени, «куда едет» или номера анкеты — их не трогаю. Допишите в ШРСК, нажмите там «Сохранить» — список здесь обновится сам.</div>' : '';
-                const bindAsk = () => panel.querySelectorAll('[data-srsk-ask]').forEach(b => b.onclick = () => {
-                    const a = ask[+b.dataset.srskAsk];
-                    b.disabled = true; b.textContent = 'Связываю…';
-                    src.postMessage({ srskFrro: 1, type: 'link', form3_id: a.form3_id, srsk: a.srsk }, SRSK);
-                });
+                const dupHtml = dupes.length ? '<div style="margin-top:10px;padding-top:8px;border-top:2px solid #8b5cf6"><b>Похоже, карточка в ШРСК уже есть — это тот же человек?</b>' +
+                    dupes.map((d, k) => '<div style="border-top:1px solid #ddd;padding:5px 0">' + esc(d.who) + ' — на портале <b>' + esc(d.portal_name) + '</b> ' + esc(d.passport) +
+                        d.candidates.map(c => '<br><button data-srsk-dupe="' + k + '" data-v="' + esc(c.id) + '" style="' + btnStyle + ';margin-top:3px">Да: ' + esc(c.name) + (c.civil && c.civil !== c.name ? ' (' + esc(c.civil) + ')' : '') + ' ' + esc(c.citizenship) + ' ' + esc(c.passport) + '</button>').join('') +
+                        '<br><button data-srsk-dupe="' + k + '" data-v="" style="' + btnStyle + ';margin-top:3px;background:#fff">Нет, завести новую карточку</button></div>').join('') + '</div>' : '';
+                const bindAsk = () => {
+                    panel.querySelectorAll('[data-srsk-ask]').forEach(b => b.onclick = () => {
+                        const a = ask[+b.dataset.srskAsk];
+                        b.disabled = true; b.textContent = 'Связываю…';
+                        src.postMessage({ srskFrro: 1, type: 'link', form3_id: a.form3_id, srsk: a.srsk }, SRSK);
+                    });
+                    panel.querySelectorAll('[data-srsk-dupe]').forEach(b => b.onclick = () => {
+                        const d = dupes[+b.dataset.srskDupe];
+                        b.disabled = true; b.textContent = 'Записываю…';
+                        src.postMessage({ srskFrro: 1, type: 'dupe', form3_id: d.form3_id, existing: b.dataset.v || null }, SRSK);
+                    });
+                };
                 if (!list.length) {
-                    say('<div>Выписывать пока некого: в ШРСК ни у кого не заполнено всё нужное.</div>' + rest + askHtml);
+                    say('<div>Выписывать пока некого: в ШРСК ни у кого не заполнено всё нужное.</div>' + rest + askHtml + dupHtml);
                     bindAsk();
                     return;
                 }
@@ -735,7 +875,7 @@ const Form3Checkout = (() => {
                     (bad.length ? '<div style="color:#b91c1c">⚠ Есть строки без данных или с будущим временем — не выписываю.</div>'
                         : '<div style="margin:6px 0">Проверьте список. Submit необратим. Остановлюсь на первом расхождении.</div>' +
                           '<button id="srskCoGo" style="' + btnStyle + ';background:#8b5cf6;color:#fff">Выписать этих ' + list.length + ' чел.</button>') +
-                    '<button id="srskCoNo" style="' + btnStyle + ';background:#fff">Отмена</button>' + rest + askHtml);
+                    '<button id="srskCoNo" style="' + btnStyle + ';background:#fff">Отмена</button>' + rest + askHtml + dupHtml);
                 bindAsk();
                 panel.querySelector('#srskCoNo').onclick = () => panel.remove();
                 const go = panel.querySelector('#srskCoGo');
@@ -804,7 +944,7 @@ const Form3Checkout = (() => {
                 <li>Вернитесь на вкладку портала: справа сверху список «кто / дата / время / куда». Проверьте и нажмите <b>«Выписать этих N чел.»</b> — выпишутся только они, по очереди; на первом расхождении остановится. В ШРСК отметится само.</li>
             </ol>
             <div class="text-sm opacity-70">Выписать можно только после отъезда: портал не даёт поставить будущее время. Без времени отъезда и «куда едет» человек в очередь на портал не попадает.</div>
-            <div class="alert text-sm">Закладку обновили 30.11 (ищет по имени латиницей при любой дате заезда, спрашивает «это он(а)?» прямо на портале). Старую удалите и перетащите эту заново — в закладке браузера хранится её старый текст.</div>`;
+            <div class="alert text-sm">Закладку обновили 30.11 (ищет по имени и по одному слову, спрашивает «это он(а)?» на портале, по найденным по имени заводит или дополняет карточку). Старую удалите и перетащите эту заново — в закладке браузера хранится её старый текст.</div>`;
         pane.appendChild(div);
     }
 
@@ -834,6 +974,7 @@ const Form3Checkout = (() => {
                         markDone(notFound, `Нет среди невыписанных на портале (сверка ${new Date().toLocaleDateString('ru-RU')}) — убран из очереди`);
                     break;
                 case 'send': log = []; sendQueue(); break;
+                case 'dupe': { const d = dupes[+b.dataset.k]; if (d) resolveDupe(d, b.dataset.v || null); break; }
             }
         });
     }
