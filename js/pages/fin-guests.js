@@ -249,7 +249,9 @@ async function open(opts = {}) {
     if (opts.pid) {
         const свои = visits.filter(v => v.vaishnava_id === opts.pid);
         const новые = свои.filter(v => Number(v.charged) === 0);
-        for (const v of (новые.length ? новые : свои.slice(0, 1))) await toggleVisit(v.resident_id, true, false);
+        // сосед по номеру с теми же датами (пара, семья) отмечается тоже — номер делят на двоих,
+        // лишнего можно снять (ВГ 30.11: продлили №13 вдвоём — предлагался только один)
+        for (const v of (новые.length ? новые : свои.slice(0, 1))) await toggleVisit(v.resident_id, true);
         if (selected.size) pickerOpen = false;
         renderVisits();
         renderForms();
@@ -344,7 +346,8 @@ async function toggleVisit(rid, on, withMates = true) {
         await initForm(v);
         if (withMates && v.room_id) {
             for (const m of visits.filter(x => x.resident_id !== rid && x.room_id === v.room_id
-                && x.check_in === v.check_in && x.check_out === v.check_out && !selected.has(x.resident_id))) {
+                && x.check_in === v.check_in && x.check_out === v.check_out && !selected.has(x.resident_id)
+                && (!(Number(x.charged) > 0) || недоначислено(x)))) {   // уже начисленного соседа — не второй раз
                 selected.add(m.resident_id);
                 await initForm(m);
             }
