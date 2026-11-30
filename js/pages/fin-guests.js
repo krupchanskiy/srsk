@@ -27,6 +27,18 @@ let visits = [];          // визиты периода из шахматки
 let selected = new Set(); // resident_id выбранных визитов
 let forms = {};           // resident_id → состояние расчёта
 let pickerOpen = true;    // список визитов развёрнут; после выбора сворачивается
+// «Номер целиком платит один» (ВГ 30.11): номер+даты → resident_id плательщика. По умолчанию
+// пусто — каждый платит свою долю; опция, а не правило, в базе не хранится
+let roomPayer = {};
+const ключНомера = v => v.room_id ? `${v.room_id}|${v.check_in}|${v.check_out || ''}` : null;
+// Соседи по номеру с теми же датами среди отмеченных (вместе с самим визитом)
+// (по forms, а не selected: при сохранении визиты снимаются с отметки по одному)
+const соседиВОкне = v => { const k = ключНомера(v); return k ? Object.values(forms).filter(f => ключНомера(f.v) === k) : []; };
+// Кто платит за номер этого визита: resident_id или null (каждый за себя)
+function плательщикНомера(v) {
+    const p = roomPayer[ключНомера(v)];
+    return p && forms[p] && соседиВОкне(v).length > 1 ? p : null;
+}
 
 // ==================== ТАРИФЫ ====================
 async function loadTariff() {
@@ -235,6 +247,7 @@ async function open(opts = {}) {
     if (!tariff) { Layout.showNotification('Сначала заведите тарифы', 'warning'); openTariffs(); return; }
     selected = new Set();
     forms = {};
+    roomPayer = {};
     pickerOpen = true;
     const сегодня = new Date();
     const с = new Date(сегодня); с.setDate(с.getDate() - 21);
@@ -474,7 +487,11 @@ function описаниеПриёмов(назв, meals, k) {
 function расчёт(f) {
     if (f.freeOn) return { заНочь: 0, завтраков: 0, обедов: 0, проживание: 0, питание: 0, доп: 0, итого: 0 };
     // на доп. кровати — цена доп. кровати за ночь, иначе номер ÷ жильцов
-    const заНочь = f.extraBed ? round2(f.extraBedPrice) : f.people > 0 ? round2(f.roomPrice / f.people) : 0;
+    // номер целиком оплачивает один из соседей: ему вся цена номера, остальным за номер 0
+    const платит = f.extraBed ? null : плательщикНомера(f.v);
+    const заНочь = f.extraBed ? round2(f.extraBedPrice)
+        : платит ? (платит === f.v.resident_id ? round2(f.roomPrice) : 0)
+        : f.people > 0 ? round2(f.roomPrice / f.people) : 0;
     const завтраков = f.meals.filter(m => m.b).length;
     const обедов = f.meals.filter(m => m.l).length;
     const проживание = round2(f.nights * заНочь);
@@ -599,13 +616,15 @@ function renderForms() {
             <div class="flex flex-wrap items-center gap-1 text-sm mb-3">
                 <input type="number" min="0" step="1" class="input input-bordered input-xs w-16" data-gc-f="${rid}" data-k="nights" value="${f.nights}"> ноч. ×
                 (<input type="number" min="0" step="50" class="input input-bordered input-xs w-24" data-gc-f="${rid}" data-k="roomPrice" value="${f.roomPrice}" title="Цена номера за сутки">
-                ÷ <input type="number" min="1" step="1" class="input input-bordered input-xs w-14" data-gc-f="${rid}" data-k="people" value="${f.people}" title="Сколько человек делят номер"> чел.
+                ${!f.extraBed && плательщикНомера(v) ? (плательщикНомера(v) === rid ? 'номер целиком' : '× 0 — платит сосед')
+                    : `÷ <input type="number" min="1" step="1" class="input input-bordered input-xs w-14" data-gc-f="${rid}" data-k="people" value="${f.people}" title="Сколько человек делят номер"> чел.`}
                 = <span class="font-mono">${inr(r.заНочь)}</span>)
                 = <b class="font-mono" title="${e(FinAgreement.formula({ nights: f.nights, roomPrice: f.roomPrice, people: f.people,
                     nightPrice: r.заНочь, extraBed: f.extraBed, late: r.поздний, depTime: f.depTime, lateFee: r.доплата,
                     total: round2(r.проживание + r.доплата) }))}">${inr(r.проживание)}</b>
                 ${отметка(rid, f, 'roomPrice')} ${отметка(rid, f, 'people')}
-                <div class="w-full">${FinAgreement.chips({ extraBed: f.extraBed, whole: v.whole_room, people: f.people, late: r.поздний,
+                <div class="w-full">${FinAgreement.chips({ extraBed: f.extraBed, whole: v.whole_room || плательщикНомера(v) === rid,
+                    people: плательщикНомера(v) && !f.extraBed ? (плательщикНомера(v) === rid ? 1 : 0) : f.people, late: r.поздний,
                     night: ArrivalTime.isNight(f.arrTime), agreed: Object.keys(f.ag || {}).map(k => ({ people: 'делитель', late_fee: 'доплата', room_price: 'цена номера', breakfast_price: 'цена завтрака', lunch_price: 'цена обеда' })[k] || k) })}</div>
             </div>
             ${v.check_out && !f.leaveOut ? `<div class="flex flex-wrap items-center gap-1 text-sm -mt-2 mb-3">
@@ -625,6 +644,21 @@ function renderForms() {
                         : 'Шахматка и кухня — по новой дате выезда'}</div>` : ''}
             </div>` : ''}
             ${(() => {
+                // соседи отмечены вместе — можно записать весь номер на одного
+                const соседи = соседиВОкне(v);
+                if (f.extraBed || соседи.length < 2) return '';
+                const платит = плательщикНомера(v);
+                const имя = платит ? forms[платит].v.name : '';
+                return `<div class="flex flex-wrap items-center gap-2 text-xs -mt-2 mb-2">
+                    <span class="opacity-60">Номер на ${соседи.length}:</span>
+                    ${платит === rid ? `<b>этот гость платит за весь номер</b>`
+                        : платит ? `<b>за номер платит ${e(имя)}</b> — здесь только питание`
+                        : `каждый платит свою долю`}
+                    ${платит !== rid ? `<button type="button" class="link link-primary" data-gc-payer="${rid}">${платит ? 'Платит этот гость' : 'Весь номер платит этот гость'}</button>` : ''}
+                    ${платит ? `<button type="button" class="link" data-gc-payer="" data-key="${e(ключНомера(v))}">Каждый за себя</button>` : ''}
+                </div>`;
+            })()}
+            ${плательщикНомера(v) ? '' : (() => {
                 const койки = Math.max(Number(f.roomType?.capacity) || Number(v.capacity) || 1, 1);
                 const жильцов = Math.max(Number(v.roommates) || 1, 1);
                 if (v.whole_room) return `<div class="text-xs -mt-2 mb-2"><b>Номер целиком (без подселения)</b> — цена номера ÷ ${Math.max(Number(v.booking_roommates) || 1, 1)} (жильцы этой брони)</div>`;
@@ -712,6 +746,8 @@ function renderTotal() {
 }
 
 // ==================== СОХРАНЕНИЕ ====================
+const заНомерПлатитДругой = f => { const p = !f.extraBed && плательщикНомера(f.v); return !!p && p !== f.v.resident_id; };
+
 async function save() {
     const retreatId = await FinParticipants.noEventRetreatId();
     // проверка до первой записи: всё или ничего по понятным ошибкам
@@ -727,7 +763,7 @@ async function save() {
             if (!(np.spiritual_name || np.first_name).trim()) { Layout.showNotification(`${f.v.name}: нужно имя`, 'warning'); return; }
             if (!(np.phone || np.email).trim()) { Layout.showNotification(`${f.v.name}: нужен телефон или почта`, 'warning'); return; }
         }
-        if (расчёт(f).итого <= 0) { Layout.showNotification(`${f.v.name}: нечего начислять`, 'warning'); return; }
+        if (расчёт(f).итого <= 0 && !заНомерПлатитДругой(f)) { Layout.showNotification(`${f.v.name}: нечего начислять`, 'warning'); return; }
     }
     // выезд из номера раньше — что изменится в шахматке, с подтверждением
     const выезды = [];
@@ -758,6 +794,13 @@ OK — изменить даты всей брони, Отмена — толь�
         const v = f.v;
         if (f.freeOn) {
             if (!await call('fin_guest_set_no_charge', { resident_id: rid, reason: f.freeReason.trim() })) return;
+            selected.delete(rid);
+            continue;
+        }
+        // за номер платит сосед, а начислять больше нечего — визит закрываем «без оплаты» с его именем
+        if (расчёт(f).итого <= 0 && заНомерПлатитДругой(f)) {
+            if (!await call('fin_guest_set_no_charge', { resident_id: rid,
+                reason: `Номер оплачивает ${forms[плательщикНомера(v)].v.name}` })) return;
             selected.delete(rid);
             continue;
         }
@@ -796,7 +839,8 @@ OK — изменить даты всей брони, Отмена — толь�
         const base = { retreat_id: retreatId, participant_id: pid, resident_id: rid, occurred_on: f.period?.from || v.check_in };
         const rows = [];
         if (f.nights > 0 && r.заНочь > 0) rows.push({ ...base, id: crypto.randomUUID(), kind: 'accommodation',
-            description: `${f.extraBed ? 'Доп. кровать' : 'Проживание'} ${дата(v.check_in)}–${v.check_out ? дата(v.check_out) : '…'}${где}${!f.extraBed && f.people > 1 ? ` (номер ${inr(f.roomPrice)} ÷ ${f.people})` : ''}${хвост}`,
+            description: `${f.extraBed ? 'Доп. кровать' : 'Проживание'} ${дата(v.check_in)}–${v.check_out ? дата(v.check_out) : '…'}${где}${плательщикНомера(v) === rid ? ` (номер целиком за ${соседиВОкне(v).filter(x => !x.extraBed).map(x => x.v.name).join(', ')})`
+                : !f.extraBed && f.people > 1 ? ` (номер ${inr(f.roomPrice)} ÷ ${f.people})` : ''}${хвост}`,
             quantity: f.nights, unit_price: вВалюту(r.заНочь) });
         if (r.завтраков && f.bPrice > 0) rows.push({ ...base, id: crypto.randomUUID(), kind: 'meals',
             description: описаниеПриёмов('Завтраки', f.meals, 'b'), quantity: r.завтраков, unit_price: вВалюту(f.bPrice) });
@@ -877,6 +921,13 @@ function init() {
             }
             // база — дни по датам визита: снятое потом в середине уйдёт кухне пропуском
             f.base = f.meals.map(m => ({ ...m }));
+            renderForms();
+            return;
+        }
+        const пл = ev.target.closest('[data-gc-payer]');
+        if (пл) {
+            if (пл.dataset.gcPayer) roomPayer[ключНомера(forms[пл.dataset.gcPayer].v)] = пл.dataset.gcPayer;
+            else delete roomPayer[пл.dataset.key];
             renderForms();
             return;
         }
