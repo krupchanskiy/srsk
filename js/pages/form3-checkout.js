@@ -259,7 +259,7 @@ const Form3Checkout = (() => {
         return `<div class="bg-base-100 rounded-lg p-4 mb-4 space-y-3 border border-primary">
             <div class="font-semibold">Портал FRRO: невыписанных ${portal.rows.length}${portal.total != null ? ` из ${portal.total}` : ''} (список на ${fmtAt(new Date(portal.at))})</div>
             ${full ? '' : '<div class="alert alert-warning text-sm">⚠ С портала пришёл неполный список — «уже выписаны» не проверяю. Нажмите закладку ещё раз.</div>'}
-            ${links.length ? `<div><div class="font-medium mb-1">Анкеты без номера в ШРСК — нашлись на портале по имени и дате заезда (±1 день):</div>
+            ${links.length ? `<div><div class="font-medium mb-1">Анкеты без номера в ШРСК — нашлись на портале по имени (подтвердить можно и на панели портала):</div>
                 <div class="overflow-x-auto"><table class="table table-sm"><thead><tr><th></th><th>В ШРСК</th><th>На портале</th><th>Почему</th></tr></thead>
                 <tbody>${linkRows}</tbody></table></div>
                 <button class="btn btn-sm btn-primary mt-1" data-co="link">Связать отмеченные</button></div>` : ''}
@@ -305,11 +305,14 @@ const Form3Checkout = (() => {
             const our = latinOf(it) ? tokens(latinOf(it))
                 : tokens(it.byName ? it.v.spiritual_name : `${it.v.first_name || ''} ${it.v.last_name || ''}`);
             const pass = (it.doc?.passport_number || '').replace(/\s/g, '').toUpperCase();
-            const cands = rows.filter(r => !usedIds.has(r.id) && r.arrival && dayDiff(r.arrival, it.stay.check_in) <= 1).map(r => {
+            // Имя (латиницей) — при любой дате заезда: на портале дата бывает фактической, не как в шахматке (ВГ 30.11);
+            // близкая дата только поднимает выше и делает связку уверенной
+            const cands = rows.filter(r => !usedIds.has(r.id)).map(r => {
                 const their = tokens(r.name);
                 const hit = our.filter(t => their.some(x => near(t, x))).length;
                 const passOk = !!pass && !!r.passport && r.passport.replace(/\s/g, '').toUpperCase() === pass;
-                return { r, hit, passOk, score: (passOk ? 10 : 0) + hit };
+                const dd = r.arrival ? dayDiff(r.arrival, it.stay.check_in) : 99;
+                return { r, hit, passOk, dd, score: (passOk ? 100 : 0) + hit * 10 + (dd <= 1 ? 5 : dd <= 7 ? 2 : 0) };
             }).filter(c => c.passOk || (our.length && c.hit >= Math.min(2, our.length)))
               .sort((a, b) => b.score - a.score);
             if (!cands.length) continue;
@@ -317,9 +320,9 @@ const Form3Checkout = (() => {
             const tie = cands.length > 1 && cands[1].score === best.score;
             links.push({
                 it, row: best.r,
-                sure: !tie && (best.passOk || best.hit >= 2) && dayDiff(best.r.arrival, it.stay.check_in) === 0,
+                sure: !tie && (best.passOk || best.hit >= 2) && best.dd === 0,
                 why: [best.passOk ? 'паспорт совпал' : `имя совпало (${best.hit} из ${our.length})`,
-                    dayDiff(best.r.arrival, it.stay.check_in) ? 'заезд ±1 день' : 'заезд тот же',
+                    best.dd === 0 ? 'заезд тот же' : best.dd <= 1 ? 'заезд ±1 день' : best.dd < 99 ? `заезд отличается на ${Math.round(best.dd)} дн.` : 'дата заезда на портале не прочиталась',
                     tie ? `ещё ${cands.length - 1} похожих` : ''].filter(Boolean).join(', ')
             });
             usedIds.add(best.r.id);
@@ -341,6 +344,14 @@ const Form3Checkout = (() => {
             Promise.resolve(loaded).then(autoSync);
         } else if (m.type === 'result') {
             onResult(m);
+        } else if (m.type === 'link') {
+            // подтвердили связку на панели портала
+            const l = links.find(x => x.row.id === m.form3_id && nameOf(x.it.v) === m.srsk);
+            if (!l) return;
+            linkList([l], true).then(load).then(() => {
+                log.push({ ok: true, text: `Связано на портале: ${m.srsk} → ${m.form3_id}` });
+                sendQueue(true);
+            });
         }
     }
 
@@ -368,8 +379,13 @@ const Form3Checkout = (() => {
             arrival: it.stay.check_in, date: it.date, time: portalTime(it.time), dest: it.dest
         }));
         const waiting = items.filter(it => inQueue(it) && !ready(it)).length;
-        if (!list.length && !auto) return;
-        portal.source.postMessage({ srskFrro: 1, type: 'queue', items: list, waiting }, PORTAL);
+        // неуверенные связки по имени — подтвердить можно прямо на панели портала
+        const ask = links.filter(l => !l.sure).map(l => ({
+            form3_id: l.row.id, srsk: nameOf(l.it.v), srsk_in: l.it.stay.check_in,
+            name: l.row.name, nationality: l.row.nationality || '', arrival: l.row.arrival, why: l.why
+        }));
+        if (!list.length && !ask.length && !auto) return;
+        portal.source.postMessage({ srskFrro: 1, type: 'queue', items: list, waiting, ask }, PORTAL);
         log.push({ ok: true, text: list.length
             ? `На портал отправлено к выписке: ${list.length} чел. Вернитесь на вкладку портала и нажмите «Выписать этих ${list.length} чел.».`
             : 'Выписывать на портале пока некого: ни у кого в очереди не заполнено всё нужное.' });
@@ -684,16 +700,29 @@ const Form3Checkout = (() => {
             st.onMsg = ev => {
                 if (ev.origin !== SRSK || !ev.data || !ev.data.srskFrro) return;
                 if (ev.data.type === 'got') got = true;
-                if (ev.data.type === 'queue') showQueue(ev.data.items || [], ev.source, ev.data.waiting || 0);
+                if (ev.data.type === 'queue') showQueue(ev.data.items || [], ev.source, ev.data.waiting || 0, ev.data.ask || []);
             };
             window.addEventListener('message', st.onMsg);
 
-            function showQueue(list, src, waiting) {
+            function showQueue(list, src, waiting, ask) {
                 if (st.busy) return;
                 st.listed = true;
+                const fd = s => s ? s.split('-').reverse().join('.') : '—';
+                const askHtml = ask.length ? '<div style="margin-top:10px;padding-top:8px;border-top:2px solid #8b5cf6"><b>Нашлись только по имени — это они?</b>' +
+                    '<div style="font-size:12px;color:#555">Подтвердите — номер анкеты запишется в ШРСК, и человек встанет в список к выписке.</div>' +
+                    ask.map((a, k) => '<div style="border-top:1px solid #ddd;padding:5px 0">ШРСК: <b>' + esc(a.srsk) + '</b>, заезд ' + esc(fd(a.srsk_in)) +
+                        '<br>Портал: <b>' + esc(a.name) + '</b> ' + esc(a.nationality) + ', ' + esc(a.form3_id) + ', заезд ' + esc(fd(a.arrival)) +
+                        '<div style="font-size:11px;color:#555">' + esc(a.why) + '</div>' +
+                        '<button data-srsk-ask="' + k + '" style="' + btnStyle + ';margin-top:3px">Да, это он(а)</button></div>').join('') + '</div>' : '';
                 const rest = waiting ? '<div style="margin-top:6px;color:#555">Ещё ' + waiting + ' чел. в очереди ШРСК без времени, «куда едет» или номера анкеты — их не трогаю. Допишите в ШРСК, нажмите там «Сохранить» — список здесь обновится сам.</div>' : '';
+                const bindAsk = () => panel.querySelectorAll('[data-srsk-ask]').forEach(b => b.onclick = () => {
+                    const a = ask[+b.dataset.srskAsk];
+                    b.disabled = true; b.textContent = 'Связываю…';
+                    src.postMessage({ srskFrro: 1, type: 'link', form3_id: a.form3_id, srsk: a.srsk }, SRSK);
+                });
                 if (!list.length) {
-                    say('<div>Выписывать некого: в ШРСК ни у кого не заполнено всё нужное.</div>' + rest);
+                    say('<div>Выписывать пока некого: в ШРСК ни у кого не заполнено всё нужное.</div>' + rest + askHtml);
+                    bindAsk();
                     return;
                 }
                 const today = new Date();
@@ -706,7 +735,8 @@ const Form3Checkout = (() => {
                     (bad.length ? '<div style="color:#b91c1c">⚠ Есть строки без данных или с будущим временем — не выписываю.</div>'
                         : '<div style="margin:6px 0">Проверьте список. Submit необратим. Остановлюсь на первом расхождении.</div>' +
                           '<button id="srskCoGo" style="' + btnStyle + ';background:#8b5cf6;color:#fff">Выписать этих ' + list.length + ' чел.</button>') +
-                    '<button id="srskCoNo" style="' + btnStyle + ';background:#fff">Отмена</button>' + rest);
+                    '<button id="srskCoNo" style="' + btnStyle + ';background:#fff">Отмена</button>' + rest + askHtml);
+                bindAsk();
                 panel.querySelector('#srskCoNo').onclick = () => panel.remove();
                 const go = panel.querySelector('#srskCoGo');
                 if (go) go.onclick = () => runQueue(list, src);
@@ -774,7 +804,7 @@ const Form3Checkout = (() => {
                 <li>Вернитесь на вкладку портала: справа сверху список «кто / дата / время / куда». Проверьте и нажмите <b>«Выписать этих N чел.»</b> — выпишутся только они, по очереди; на первом расхождении остановится. В ШРСК отметится само.</li>
             </ol>
             <div class="text-sm opacity-70">Выписать можно только после отъезда: портал не даёт поставить будущее время. Без времени отъезда и «куда едет» человек в очередь на портал не попадает.</div>
-            <div class="alert text-sm">Закладку обновили 27.11 (сама открывает Form III Details). Старую удалите и перетащите эту заново — в закладке браузера хранится её старый текст.</div>`;
+            <div class="alert text-sm">Закладку обновили 30.11 (ищет по имени латиницей при любой дате заезда, спрашивает «это он(а)?» прямо на портале). Старую удалите и перетащите эту заново — в закладке браузера хранится её старый текст.</div>`;
         pane.appendChild(div);
     }
 
