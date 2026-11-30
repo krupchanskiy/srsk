@@ -503,6 +503,10 @@ async function loadTimelineData() {
                 // Сортируем по дате заселения
                 roomResidents.sort((a, b) => DateUtils.parseDate(a.check_in) - DateUtils.parseDate(b.check_in));
 
+                // «Остаётся как гость с …» (844): продолжение встык к первой части — одна полоса
+                const { contByPred, predByCont } = stayPairs(roomResidents);
+                const bedOf = new Map();
+
                 roomResidents.forEach(res => {
                     const startDay = Math.max(0, dateToDayIndex(res.check_in));
                     const endDay = res.check_out
@@ -561,6 +565,12 @@ async function loadTimelineData() {
                         }
                     }
 
+                    // Стык двух частей — середина дня перехода: утро у первой, вечер у продолжения
+                    const contPart = contByPred.get(res.id);
+                    const predPart = predByCont.get(res.id);
+                    if (contPart) endHalf = 0;
+                    if (predPart) startHalf = 1;
+
                     // Если заезд и выезд в один день, корректируем чтобы span был минимум 1
                     if (startDay === endDay && startHalf > endHalf) {
                         // Показываем хотя бы одну половину
@@ -586,6 +596,10 @@ async function loadTimelineData() {
                         // гости и так выделены своими категориями. В шахматке — точечная рамка.
                         isSelf: !res.retreat_id && res.category_id === GUEST_CATEGORY_ID,
                         isCheckedOut: res.status === 'checked_out',
+                        joinRight: !!contPart,
+                        joinLeft: !!predPart,
+                        // Первая часть за левым краем — у продолжения пишем и имя
+                        predHidden: !!predPart && dateToDayIndex(res.check_in) <= 0,
                         // Уже выселенных не помечаем: прожил — значит, приезжал
                         isDealCancelled: !!(res.vaishnava_id && res.retreat_id && res.status !== 'checked_out'
                             && cancelledDealsSet.has(`${res.vaishnava_id}_${res.retreat_id}`)),
@@ -611,7 +625,7 @@ async function loadTimelineData() {
                         const staysLonger = other.check_out === null || other.check_out > res.check_out;
                         return overlaps && staysLonger;
                     });
-                    if (res.check_out && !building.isTemporary && !hasOthersStayingLonger) {
+                    if (res.check_out && !building.isTemporary && !hasOthersStayingLonger && !contPart) {
                         let cleaningStartDay, cleaningStartHalf, cleaningEndDay, cleaningEndHalf;
 
                         if (endHalf === 0) {
@@ -655,7 +669,8 @@ async function loadTimelineData() {
                     // Ищем свободное место для этого периода
                     let placed = false;
                     let placedBed = null;
-                    for (const bed of beds) {
+                    const predBed = predPart && bedOf.get(predPart.id);
+                    for (const bed of (predBed ? [predBed, ...beds.filter(b => b !== predBed)] : beds)) {
                         const hasOverlap = bed.guests.some(g => {
                             if (g.isCleaning) return false; // Уборка не блокирует
                             const gStart = g.startDay * 2 + g.startHalf;
@@ -687,6 +702,8 @@ async function loadTimelineData() {
                         placedBed.guests.push(guest);
                         guestsMap.set(guest.id, { ...guest, buildingName: Layout.getName(building), roomName: room.number });
                     }
+
+                    if (placedBed) bedOf.set(res.id, placedBed);
 
                     // Добавляем автоуборку в cleaningsMap (не в beds!)
                     if (cleaningEntry) {
@@ -1599,6 +1616,78 @@ async function splitOffRetreat(side) {
             : { check_out: row.check_out, late_checkout: row.late_checkout, departure_time: row.departure_time };
         await Layout.db.from('residents').update(back).eq('id', res.id);
         Layout.handleError(insErr, 'Разделить');
+        return;
+    }
+    document.getElementById('residentModal').close();
+    await loadTimelineData();
+    renderTable();
+    loadStayAlerts();
+}
+
+// Пары «первая часть → продолжение гостем» (844): продолжение начинается в день выезда первой части
+function stayPairs(list) {
+    const byId = new Map(list.map(r => [r.id, r]));
+    const contByPred = new Map(), predByCont = new Map();
+    for (const r of list) {
+        const pred = r.continues_from && byId.get(r.continues_from);
+        if (pred && pred.check_out === r.check_in && pred.status !== 'cancelled' && r.status !== 'cancelled') {
+            contByPred.set(pred.id, r);
+            predByCont.set(r.id, pred);
+        }
+    }
+    return { contByPred, predByCont };
+}
+function stayPartners(res) {
+    const { contByPred, predByCont } = stayPairs(periodResidents);
+    return { cont: contByPred.get(res.id) || null, pred: predByCont.get(res.id) || null };
+}
+
+// «Остаётся как гость с …» (ВГ 29.11, группа БЧС): до даты — ретрит/группа как есть,
+// с неё — продолжение «Гость» без ретрита, тот же номер и человек (continues_from, 844).
+// Шов кухни как у «Разделить»: завтрак дня перехода — у первой части, обед — у продолжения
+function showExtendScreen() {
+    if (!currentResident) return;
+    const res = currentResident.rawData;
+    ['residentInfoScreen', 'moveScreen', 'editDatesScreen', 'checkoutScreen'].forEach(id =>
+        document.getElementById(id).classList.add('hidden'));
+    document.getElementById('extendScreen').classList.remove('hidden');
+    document.getElementById('extendGuestName').textContent = currentResident.name;
+    document.getElementById('extendFrom').value = res.check_out || DateUtils.todayAshramISO();
+    document.getElementById('extendTo').value = '';
+    document.getElementById('extendMeals').checked = true;
+}
+
+async function extendAsGuest() {
+    if (!currentResident || !canEditTimeline()) return;
+    const res = currentResident.rawData;
+    const from = document.getElementById('extendFrom').value;
+    const to = document.getElementById('extendTo').value;
+    if (!from || from <= res.check_in || (res.check_out && from > res.check_out)) {
+        Layout.showNotification(tf('timeline_extend_bad_from', 'Дата «Гость с» — после заезда и не позже нынешнего выезда {date}')
+            .replace('{date}', res.check_out ? DateUtils.formatShort(res.check_out) : '—'), 'error');
+        return;
+    }
+    if (!to || to <= from) {
+        Layout.showNotification(tf('timeline_checkout_before_checkin', 'Выезд не может быть раньше заезда'), 'error');
+        return;
+    }
+    const { data: row, error: rErr } = await Layout.db.from('residents').select('*').eq('id', res.id).single();
+    if (rErr) { Layout.handleError(rErr, tf('timeline_extend_btn', 'Остаётся как гость')); return; }
+    const { id, created_at, updated_at, ...copy } = row;
+    const piece = { ...copy, retreat_id: null, category_id: GUEST_CATEGORY_ID, booking_id: null, continues_from: row.id,
+        check_in: from, check_out: to, has_meals: document.getElementById('extendMeals').checked,
+        early_checkin: false, arrival_time: null, keep_arrival_meal: false, kitchen_note: null,
+        late_checkout: false, departure_time: null, next_destination: null, notes: null,
+        cleaning_done: false, cleaning_skipped: false };
+    // Сначала укорачиваем, потом вставляем продолжение — иначе на миг два места сразу (655)
+    const { error: upErr } = await Layout.db.from('residents')
+        .update({ check_out: from, late_checkout: false, departure_time: null }).eq('id', row.id);
+    if (upErr) { Layout.handleError(upErr, tf('timeline_extend_btn', 'Остаётся как гость')); return; }
+    const { error: insErr } = await Layout.db.from('residents').insert(piece);
+    if (insErr) {
+        await Layout.db.from('residents').update({ check_out: row.check_out, late_checkout: row.late_checkout,
+            departure_time: row.departure_time }).eq('id', row.id);
+        Layout.handleError(insErr, tf('timeline_extend_btn', 'Остаётся как гость'));
         return;
     }
     document.getElementById('residentModal').close();
@@ -2589,6 +2678,19 @@ function openResidentModal(guestData, buildingName, roomName) {
         }
     }
 
+    // Две части одной полосы (844): у первой — когда и до какого числа гостем, у продолжения — до какой даты группа
+    {
+        const { cont, pred } = stayPartners(res);
+        const line = cont
+            ? tf('timeline_extended_info', 'С {date} — гость без события, выезд {out}')
+                .replace('{date}', DateUtils.formatShort(cont.check_in)).replace('{out}', cont.check_out ? DateUtils.formatShort(cont.check_out) : '—')
+            : pred
+                ? tf('timeline_extended_from', 'До {date} — {name}').replace('{date}', DateUtils.formatShort(pred.check_out))
+                    .replace('{name}', Layout.getName(allRetreats.find(r => r.id === pred.retreat_id) || {}) || pred.bookings?.name || '')
+                : '';
+        if (line) infoHtml += `<div class="alert alert-info py-2 px-3 my-2 text-sm">${Layout.escapeHtml(line)}</div>`;
+    }
+
     // Проживание по внутреннему ретриту заходит на начало следующего внутреннего (летние
     // художники → зимний с 01.12) — подсказка перевести с даты его старта (ВГ 01.10, «Шахматка 8»)
     {
@@ -2839,6 +2941,15 @@ function openResidentModal(guestData, buildingName, roomName) {
                 ${t('timeline_move')}
             </button>`;
         }
+        // «Остаётся как гость с …» (844): у места ретрита/группы в номере, ещё без продолжения
+        if (!isCheckedOut && res.retreat_id && res.room_id && !stayPartners(res).cont) {
+            actionsHtml += `<button class="btn btn-outline" data-action="extend-guest">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7l5 5m0 0l-5 5m5-5H6" />
+                </svg>
+                ${e(tf('timeline_extend_btn', 'Остаётся как гость'))}
+            </button>`;
+        }
         // Заезд/выезд отметила ночная задача (756), а не ресепшен — «Не приехал» остаётся
         if (!isBooking && res.arrived_auto) {
             actionsHtml += `<button class="btn btn-error btn-outline" data-action="no-show">
@@ -2953,7 +3064,10 @@ async function checkoutResident() {
     if (!currentResident) return;
     if (!canEditTimeline()) return;
 
-    const res = currentResident.rawData;
+    // Полоса из двух частей (844): выселяем продолжение, первую часть закрываем следом
+    const { cont, pred } = stayPartners(currentResident.rawData);
+    const res = cont || currentResident.rawData;
+    const firstPart = cont ? currentResident.rawData : pred;
     const checkoutDate = document.getElementById('checkoutDate').value;
     const dep = ArrivalTime.get(document.getElementById('checkoutDepartureTime'));
 
@@ -2962,6 +3076,11 @@ async function checkoutResident() {
         return;
     }
 
+    if (firstPart && checkoutDate <= res.check_in) {
+        alert(tf('timeline_checkout_before_guest', 'Выезд не позже {date} — это ещё часть ретрита. Уберите продление (Удалить у части «Гость») или выберите дату позже.')
+            .replace('{date}', DateUtils.formatShort(res.check_in)));
+        return;
+    }
     if (checkoutDate < res.check_in) {
         alert(Layout.t('checkout_before_checkin') || 'Дата выезда не может быть раньше заезда');
         return;
@@ -2970,12 +3089,14 @@ async function checkoutResident() {
     // Долг по финмодулю: предупреждаем, но не блокируем — решать долг проще,
     // пока гость ещё на месте (вопрос 9 интеграционных ответов). Флаг спрашиваем
     // свежий: подсветка могла устареть с момента загрузки шахматки.
-    if (res.vaishnava_id && res.retreat_id) {
+    const debtRetreat = res.retreat_id || firstPart?.retreat_id;
+    if (res.vaishnava_id && debtRetreat) {
         const { data: hasDebt } = await Layout.db.rpc('fin_has_debt', {
-            p_participant: res.vaishnava_id, p_retreat: res.retreat_id
+            p_participant: res.vaishnava_id, p_retreat: debtRetreat
         });
         if (hasDebt === true && !confirm(t('timeline_debt_warning'))) return;
-    } else if (res.vaishnava_id) {
+    }
+    if (res.vaishnava_id && !res.retreat_id) {
         const { data: флаги } = await Layout.db.rpc('fin_no_event_debt_flags', { p_participant: res.vaishnava_id });
         if (флаги?.some(f => f.is_debt) && !confirm(t('timeline_debt_warning'))) return;
     }
@@ -2993,11 +3114,15 @@ async function checkoutResident() {
     const { error } = await Layout.db
         .from('residents')
         .update(upd)
-        .eq('id', currentResident.id);
+        .eq('id', res.id);
 
     if (error) {
         alert(Layout.t('error') + ': ' + error.message);
         return;
+    }
+    if (firstPart && firstPart.status !== 'checked_out') {
+        const { error: pErr } = await Layout.db.from('residents').update({ status: 'checked_out' }).eq('id', firstPart.id);
+        if (pErr) Layout.handleError(pErr, t('timeline_checkout_action'));
     }
 
     // Группа: одно время и направление на всех иностранцев брони с тем же днём выезда (сами не выселяются)
@@ -3201,6 +3326,7 @@ function showResidentInfoScreen() {
     document.getElementById('moveScreen').classList.add('hidden');
     document.getElementById('editDatesScreen').classList.add('hidden');
     document.getElementById('checkoutScreen').classList.add('hidden');
+    document.getElementById('extendScreen').classList.add('hidden');
 }
 
 // ==================== ДЕТИ БЕЗ КРОВАТИ ====================
@@ -3517,12 +3643,14 @@ function showCheckoutScreen() {
     document.getElementById('residentInfoScreen').classList.add('hidden');
     document.getElementById('moveScreen').classList.add('hidden');
     document.getElementById('editDatesScreen').classList.add('hidden');
+    document.getElementById('extendScreen').classList.add('hidden');
     document.getElementById('checkoutScreen').classList.remove('hidden');
 
     document.getElementById('checkoutGuestName').textContent = currentResident.name;
 
-    // Дата выезда — как в шахматке (ВГ 29.10); без даты — сегодня
-    const res = currentResident.rawData;
+    // Дата выезда — как в шахматке (ВГ 29.10); без даты — сегодня.
+    // Полоса из двух частей (844) — выезд продолжения
+    const res = stayPartners(currentResident.rawData).cont || currentResident.rawData;
     let defaultDate = res.check_out || DateUtils.toISO(new Date());
     if (defaultDate < res.check_in) defaultDate = res.check_in;
 
@@ -3569,6 +3697,7 @@ function showEditDatesScreen() {
     document.getElementById('moveScreen').classList.add('hidden');
     document.getElementById('editDatesScreen').classList.remove('hidden');
     document.getElementById('checkoutScreen').classList.add('hidden');
+    document.getElementById('extendScreen').classList.add('hidden');
 
     document.getElementById('editDatesGuestName').textContent = currentResident.name;
 
@@ -3887,6 +4016,7 @@ async function showMoveScreen() {
     document.getElementById('moveScreen').classList.remove('hidden');
     document.getElementById('editDatesScreen').classList.add('hidden');
     document.getElementById('checkoutScreen').classList.add('hidden');
+    document.getElementById('extendScreen').classList.add('hidden');
     document.getElementById('moveGuestName').textContent = currentResident.name;
 
     // Загружаем список номеров
@@ -4703,7 +4833,7 @@ function renderTable() {
                         const startCol = guest.startDay * 2 + guest.startHalf;
                         const endCol = guest.endDay * 2 + guest.endHalf;
                         const spanCells = Math.max(1, endCol - startCol + 1);
-                        const width = spanCells * CELL_WIDTH - 2; // минус отступы
+                        const baseWidth = spanCells * CELL_WIDTH - 2; // минус отступы
                         const checkedOutClass = guest.isCheckedOut ? ' checked-out' : '';
 
                         const debtClass = (guest.hasDebt ? ' has-debt' : '') + (guest.isDealCancelled ? ' deal-cancelled' : '');
@@ -4726,21 +4856,26 @@ function renderTable() {
                             ? `<span class="retreat-tag" title="${Layout.escapeHtml(guest.retreatTag.name)}">${Layout.escapeHtml(guest.retreatTag.tag)}</span>`
                             : '';
                         // «Имя · Кухня» и значок примечания с текстом в подсказке
-                        const barLabel = e(guest.name)
+                        // Продолжение «гостем» (844): вместо имени — «сам с 01.12», имя на первой части
+                        const selfFrom = guest.joinLeft
+                            ? e(tf('timeline_self_from', 'сам с {date}').replace('{date}', guest.rawData.check_in.slice(8, 10) + '.' + guest.rawData.check_in.slice(5, 7))) : '';
+                        const barLabel = (guest.joinLeft ? (guest.predHidden ? e(guest.name) + ' · ' : '') + selfFrom : e(guest.name))
                             + (guest.dept ? `<span class="opacity-80"> · ${e(guest.dept)}</span>` : '')
                             + (guest.rawData?.whole_room ? `<span class="opacity-80"> · ${e(tf('timeline_whole_room_short', 'номер целиком'))}</span>` : '')
                             + (guest.note ? NOTE_ICON : '');
                         const noteTitle = guest.note ? ` title="${e(guest.note)}"` : '';
                         const awayHtml = awayHatchHtml(guest.rawData, startCol, spanCells);
+                        const joinCls = (guest.joinRight ? ' join-right' : '') + (guest.joinLeft ? ' join-left' : '');
+                        const width = baseWidth + (guest.joinRight ? 1 : 0) + (guest.joinLeft ? 1 : 0);
                         if (guest.isBooking) {
                             // Бронирование — штриховка
                             const bgColor = guest.color || '#3b82f6';
-                            html += `<div class="guest-bar booking${checkedOutClass}${debtClass}" style="width: ${width}px; --bar-color: ${bgColor}; border-color: ${bgColor};" data-action="open-resident-from-map" data-id="${guest.id}"${noteTitle}>${cancelHtml}${debtDot}${needsDot}${tagHtml}${selfHtml}${barLabel}${kidsBadge(guest.rawData)}${awayHtml}</div>`;
+                            html += `<div class="guest-bar booking${checkedOutClass}${debtClass}${joinCls}" style="width: ${width}px; --bar-color: ${bgColor}; border-color: ${bgColor};" data-action="open-resident-from-map" data-id="${guest.id}"${noteTitle}>${cancelHtml}${debtDot}${needsDot}${tagHtml}${selfHtml}${barLabel}${kidsBadge(guest.rawData)}${awayHtml}</div>`;
                         } else {
                             // Обычное заселение
                             const bgColor = guest.color || '#3b82f6';
                             const borderColor = guest.border || '#facc15';
-                            html += `<div class="guest-bar${checkedOutClass}${debtClass}" style="width: ${width}px; background: ${bgColor}; border-color: ${borderColor};" data-action="open-resident-from-map" data-id="${guest.id}"${noteTitle}>${cancelHtml}${debtDot}${needsDot}${tagHtml}${selfHtml}${barLabel}${kidsBadge(guest.rawData)}${awayHtml}</div>`;
+                            html += `<div class="guest-bar${checkedOutClass}${debtClass}${joinCls}" style="width: ${width}px; background: ${bgColor}; border-color: ${borderColor};" data-action="open-resident-from-map" data-id="${guest.id}"${noteTitle}>${cancelHtml}${debtDot}${needsDot}${tagHtml}${selfHtml}${barLabel}${kidsBadge(guest.rawData)}${awayHtml}</div>`;
                         }
                     }
 
@@ -4920,6 +5055,7 @@ function setupTimelineDelegation() {
                 case 'no-show': showNoShowScreen(); break;
                 case 'past-stay-checkout': pastStayCheckout(); break;
                 case 'checkout-resident': showCheckoutScreen(); break;
+                case 'extend-guest': showExtendScreen(); break;
                 case 'show-edit-dates-screen': showEditDatesScreen(); break;
                 case 'meal-days': showMealDaysScreen(); break;
                 case 'delete-resident': deleteResident(); break;
@@ -5343,7 +5479,14 @@ async function loadStayAlerts() {
         notArrived = notArrived.filter(r => !(lived || []).some(l => l.vaishnava_id === r.vaishnava_id
             && l.check_in < r.check_in && (!l.check_out || l.check_out >= r.check_in)));
     }
-    const notOut = notOutRes.data || [];
+    let notOut = notOutRes.data || [];
+    // Первая часть «остаётся как гость» (844) — человек живёт дальше по продолжению, это не «не выселен»
+    if (notOut.length) {
+        const { data: conts } = await Layout.db.from('residents').select('continues_from')
+            .in('continues_from', notOut.map(r => r.id)).neq('status', 'cancelled');
+        const continued = new Set((conts || []).map(c => c.continues_from));
+        notOut = notOut.filter(r => !continued.has(r.id));
+    }
     // Групповая бронь без номера — одной строкой «Группа X · N мест», а не N одинаковых имён
     const seatsOf = new Map();
     notArrived = notArrived.filter(r => {
