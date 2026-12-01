@@ -930,7 +930,7 @@ async function loadDictionaries() {
             if (error) { console.error('Error loading resident_categories:', error); return null; }
             return (data || []).filter(c => (c.sort_order || 0) < 999);
         }),
-        Utils.fetchAll((from, to) => Layout.db.from('vaishnavas').select('id, spiritual_name, first_name, last_name, gender, phone, telegram, telegram_username, birth_date, status, parent_id, department_id').eq('is_deleted', false).order('spiritual_name').range(from, to)),
+        Utils.fetchAll((from, to) => Layout.db.from('vaishnavas').select('id, spiritual_name, first_name, last_name, gender, phone, telegram, telegram_username, birth_date, status, parent_id, department_id, citizenship').eq('is_deleted', false).order('spiritual_name').range(from, to)),
         Layout.db.from('fin_departments').select('id, name_ru:name, for_people').order('name')
             .then(({ data, error }) => { if (error) console.error('departments:', error); departments = data || []; })
     ]);
@@ -1471,7 +1471,16 @@ function selectVaishnava(id) {
     // Департамент — из карточки человека, если у места он не указан
     const deptSel = document.getElementById('checkinDepartment');
     if (deptSel && !deptSel.value && v?.department_id) deptSel.value = v.department_id;
+    updateCheckinDest();
     suggestRetreat();
+}
+
+// «Куда едет» при заселении (ВГ 01.12): спросить сразу, пока человек на пороге, —
+// подставится при выселении и в Form III. Не спрашиваем только у граждан Индии.
+function updateCheckinDest() {
+    const id = document.getElementById('checkinVaishnavId').value;
+    const v = id ? vaishnavas.find(x => x.id === id) : null;
+    document.getElementById('checkinNextDestWrap').classList.toggle('hidden', v?.citizenship === 'IND');
 }
 
 // ==================== РЕТРИТ ПРИ ЗАСЕЛЕНИИ ====================
@@ -2205,6 +2214,7 @@ function clearVaishnavSelection() {
     document.getElementById('clearVaishnava').classList.add('hidden');
     // Показываем поля нового гостя
     document.getElementById('guestFields').classList.remove('hidden');
+    updateCheckinDest();
     const sel = document.getElementById('checkinRetreat');
     // Заселение по брони с ретритом — ретрит брони не сбрасываем при смене человека
     if (sel && !(modalContext?.isConversion && modalContext.bookingRetreatId)) delete sel.dataset.touched;
@@ -2258,6 +2268,9 @@ async function saveCheckin(e) {
         // Время у места вместо галочек «ранний/поздний» (670)
         ...ArrivalTime.toPlace(document.getElementById('checkinArrivalTime'), document.getElementById('checkinDepartureTime')),
         kitchen_note: form.kitchen_note.value.trim() || null,
+        // Пустое поле не стирает «куда едет», отмеченное раньше в брони
+        ...(!document.getElementById('checkinNextDestWrap').classList.contains('hidden') && form.next_destination.value.trim()
+            ? { next_destination: form.next_destination.value.trim() } : {}),
         // Ретрит подставляется по датам, но остаётся на выбор: без него
         // человек не считается участником — не увидим ни долг, ни расселение
         retreat_id: form.retreat_id?.value || null,
@@ -4405,6 +4418,7 @@ async function convertToCheckin() {
     // Время и примечание поварам — как в брони (670)
     ArrivalTime.fromPlace(document.getElementById('checkinArrivalTime'), document.getElementById('checkinDepartureTime'), res);
     document.querySelector('#checkinForm [name="kitchen_note"]').value = res.kitchen_note || '';
+    document.querySelector('#checkinForm [name="next_destination"]').value = res.next_destination || '';
     // Питание перенеслось с брони: если при бронировании завтрак сняли,
     // заселение не должно втихую вернуть его обратно.
     document.querySelector('#checkinForm [name="breakfast"]').checked = res.breakfast !== false;
