@@ -120,6 +120,10 @@ const AWAY_X = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strok
 function awayHatchHtml(res, startCol, spanCells) {
     const skips = res && mealSkipsMap.get(res.id);
     if (!skips) return '';
+    // Короткое проживание (до 5 дней) — без крестиков (ВГ 01.12): у приехавших на пару дней
+    // одни и те же приёмы то сняты пропусками, то нет — крестики путали. Кухня считает по-прежнему
+    if (res.check_in && res.check_out
+        && (DateUtils.parseDate(res.check_out) - DateUtils.parseDate(res.check_in)) / 864e5 <= 5) return '';
     const eatsB = res.has_meals !== false && res.breakfast !== false;
     const eatsL = res.has_meals !== false && res.lunch !== false;
     const label = {
