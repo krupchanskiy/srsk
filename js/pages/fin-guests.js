@@ -303,6 +303,11 @@ function renderPicker() {
     document.getElementById('gcPicker').classList.toggle('hidden', свернуть);
     document.getElementById('gcPickerDone').classList.toggle('hidden', !selected.size);
     picked.classList.toggle('hidden', !свернуть);
+    // два шага (ВГ 01.12): пока открыт список — только галочки, расчёт и «Начислить»
+    // появляются после «Готово — к расчёту»
+    const выбор = pickerOpen || !selected.size;
+    document.getElementById('gcForms').classList.toggle('hidden', выбор);
+    document.getElementById('gcSave').classList.toggle('hidden', выбор);
     if (свернуть) {
         const имена = [...selected].map(rid => forms[rid]?.v).filter(Boolean)
             .map(v => `<span class="badge badge-ghost">${e(v.name)} · №${e(String(v.room || '—'))}</span>`).join(' ');
@@ -311,8 +316,8 @@ function renderPicker() {
     }
 }
 
-function collapsePicker() { pickerOpen = false; renderPicker(); }
-function expandPicker() { pickerOpen = true; renderPicker(); }
+function collapsePicker() { pickerOpen = false; renderPicker(); renderTotal(); }
+function expandPicker() { pickerOpen = true; renderPicker(); renderTotal(); }
 
 function renderVisits() {
     renderPicker();
@@ -745,7 +750,8 @@ function периодПитания(f, from, to) {
 
 function renderTotal() {
     const сумма = [...selected].reduce((a, rid) => a + (forms[rid] ? расчёт(forms[rid]).итого : 0), 0);
-    document.getElementById('gcTotal').innerHTML = selected.size
+    document.getElementById('gcTotal').innerHTML = pickerOpen && selected.size ? `Отмечено: ${selected.size}`
+        : selected.size
         ? `Итого: <b class="font-mono">${inr(сумма)}</b> · гостей: ${selected.size}` : 'Отметьте гостей в списке';
     document.getElementById('gcSave').disabled = !selected.size;
     // все отмеченные уже начислены — кнопка ведёт сразу к оплате
