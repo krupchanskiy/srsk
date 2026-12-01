@@ -262,17 +262,17 @@ async function open(opts = {}) {
     if (opts.pid) {
         const свои = visits.filter(v => v.vaishnava_id === opts.pid);
         const новые = свои.filter(v => Number(v.charged) === 0);
-        // только он; сосед по номеру — кнопкой «начислить вместе» в форме (ВГ 01.12)
         for (const v of (новые.length ? новые : свои.slice(0, 1))) await toggleVisit(v.resident_id, true);
-        if (selected.size) pickerOpen = false;
-        renderVisits();
-        renderForms();
     }
-    // Из списка визитов или шахматки — сразу этот визит (соседа — кнопкой в форме)
-    if (opts.rid && visits.some(v => v.resident_id === opts.rid)) {
-        await toggleVisit(opts.rid, true);
-        pickerOpen = false;
-        renderPicker();
+    // Из списка визитов или шахматки — этот визит
+    if (opts.rid && visits.some(v => v.resident_id === opts.rid)) await toggleVisit(opts.rid, true);
+    // Выбор не пропускаем (ВГ 01.12): список остаётся открытым и показывает его номер —
+    // отметили одного, платит один (своё койко-место); отметили соседа — счёт на двоих
+    const первый = visits.find(v => selected.has(v.resident_id));
+    if (первый?.room_id) {
+        document.getElementById('gcBuilding').value = первый.building_id || '';
+        document.getElementById('gcRoom').value = первый.room || '';
+        renderVisits();
     }
 }
 
@@ -345,7 +345,7 @@ function renderVisits() {
 }
 
 // Выбор визита. Соседи по номеру сами не отмечаются (ВГ 01.12: «начисляю одному, а выдаёт
-// двоих») — в форме кнопка «начислить вместе»
+// двоих») — их видно в списке того же номера, отмечают вручную
 async function toggleVisit(rid, on) {
     const v = visits.find(x => x.resident_id === rid);
     if (!v) return;
@@ -361,10 +361,6 @@ async function toggleVisit(rid, on) {
     renderForms();
 }
 
-// Соседи по номеру с теми же датами, ещё не отмеченные; уже начисленного — не второй раз
-const соседиБезНачисления = v => !v.room_id ? [] : visits.filter(x => x.resident_id !== v.resident_id
-    && x.room_id === v.room_id && x.check_in === v.check_in && x.check_out === v.check_out
-    && !selected.has(x.resident_id) && (!(Number(x.charged) > 0) || недоначислено(x)));
 
 async function initForm(v) {
     if (forms[v.resident_id]) return;
@@ -599,18 +595,6 @@ function renderForms() {
                 <div class="font-mono font-semibold">${inr(r.итого)}</div>
             </div>
             ${уже}
-            ${(() => {
-                // в номере с теми же датами живёт ещё кто-то — сразу спросить, как платят (ВГ 01.12)
-                const рядом = соседиБезНачисления(v);
-                if (!рядом.length || f.extraBed || f.freeOn || f.solo) return '';
-                const имена = рядом.map(x => e(x.name)).join(', ');
-                return `<div class="alert alert-info py-2 px-3 mb-2 text-sm flex flex-wrap items-center gap-2">
-                    <span class="w-full">В номере с теми же датами: <b>${имена}</b>. Как платят?</span>
-                    <button type="button" class="btn btn-xs btn-ghost border-base-300" data-gc-solo="${rid}">Только ${e(v.name)}</button>
-                    <button type="button" class="btn btn-xs btn-primary" data-gc-mates="${rid}">Вместе — каждый свою долю</button>
-                    <button type="button" class="btn btn-xs btn-primary" data-gc-mates="${rid}" data-whole="1">${e(v.name)} платит за весь номер</button>
-                </div>`;
-            })()}
             <label class="flex flex-wrap items-center gap-2 text-sm mb-2 cursor-pointer">
                 <input type="checkbox" class="toggle toggle-sm" data-gc-f="${rid}" data-k="freeOn" ${f.freeOn ? 'checked' : ''}>
                 Без оплаты
@@ -936,19 +920,6 @@ function init() {
             // база — дни по датам визита: снятое потом в середине уйдёт кухне пропуском
             f.base = f.meals.map(m => ({ ...m }));
             renderForms();
-            return;
-        }
-        const соло = ev.target.closest('[data-gc-solo]');
-        if (соло) { forms[соло.dataset.gcSolo].solo = true; renderForms(); return; }
-        const вм = ev.target.closest('[data-gc-mates]');
-        if (вм) {
-            (async () => {
-                const v = forms[вм.dataset.gcMates].v;
-                for (const m of соседиБезНачисления(v)) { selected.add(m.resident_id); await initForm(m); }
-                if (вм.dataset.whole) roomPayer[ключНомера(v)] = v.resident_id;
-                renderVisits();
-                renderForms();
-            })();
             return;
         }
         const пл = ev.target.closest('[data-gc-payer]');
