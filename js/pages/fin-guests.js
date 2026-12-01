@@ -260,6 +260,8 @@ async function open(opts = {}) {
     document.getElementById('gcFrom').value = opts.from || DateUtils.toISO(с);
     document.getElementById('gcTo').value = opts.to || DateUtils.toISO(по);
     document.getElementById('gcForms').innerHTML = '';
+    // фильтры прошлого раза не переносим — список всех гостей периода
+    for (const id of ['gcBuilding', 'gcRoom', 'gcSearch']) document.getElementById(id).value = '';
     renderTotal();
     document.getElementById('guestChargeModal').showModal();
     await loadVisits();
@@ -271,14 +273,10 @@ async function open(opts = {}) {
     }
     // Из списка визитов или шахматки — этот визит
     if (opts.rid && visits.some(v => v.resident_id === opts.rid)) await toggleVisit(opts.rid, true);
-    // Выбор не пропускаем (ВГ 01.12): список остаётся открытым и показывает его номер —
-    // отметили одного, платит один (своё койко-место); отметили соседа — счёт на двоих
-    const первый = visits.find(v => selected.has(v.resident_id));
-    if (первый?.room_id) {
-        document.getElementById('gcBuilding').value = первый.building_id || '';
-        document.getElementById('gcRoom').value = первый.room || '';
-        renderVisits();
-    }
+    // Выбор не пропускаем (ВГ 01.12): список всех гостей на эти даты остаётся открытым,
+    // он отмечен — отметили одного, платит один; отметили других (сосед, группа) — за всех
+    const отмечен = [...selected][0];
+    if (отмечен) document.querySelector(`#gcVisits [data-gc-visit="${отмечен}"]`)?.scrollIntoView({ block: 'center' });
 }
 
 async function loadVisits() {
