@@ -3709,6 +3709,9 @@ function showEditDatesScreen() {
     document.getElementById('editCheckIn').value = res.check_in || '';
     document.getElementById('editCheckOut').value = res.check_out || '';
     ArrivalTime.fromPlace(document.getElementById('editArrivalTime'), document.getElementById('editDepartureTime'), res);
+    // «Куда едет» — как на экране выселения: иностранцу или без гражданства; узнали заранее — отмечаем здесь
+    document.getElementById('editNextDestWrap').dataset.ask = askDestination(res) ? '1' : '';
+    document.getElementById('editNextDestination').value = res.next_destination || '';
     loadDatesScope(res);
 }
 
@@ -3863,6 +3866,9 @@ function renderDatesPeople() {
     const box = document.getElementById('editDatesPeople');
     const multi = datesScope.kind !== 'one';
     document.querySelectorAll('#editDatesScreen .edit-dates-apply').forEach(el => el.classList.toggle('hidden', !multi));
+    // «Куда едет» — только у одного человека (у группы — на экране выселения)
+    const dest = document.getElementById('editNextDestWrap');
+    dest.classList.toggle('hidden', multi || !dest.dataset.ask);
     box.classList.toggle('hidden', !multi);
     if (!multi) { box.innerHTML = ''; return; }
     const rows = datesScopeRows();
@@ -3966,6 +3972,9 @@ async function saveDates() {
     // Новые даты совсем не пересекаются с ретритом брони — ретрит уже не тот.
     // Предлагаем снять его (другой ретрит выбирается потом в окне брони), иначе не сохраняем
     const update = { check_in: checkIn, check_out: checkOut || null, ...times };
+    if (document.getElementById('editNextDestWrap').dataset.ask) {
+        update.next_destination = document.getElementById('editNextDestination').value.trim() || null;
+    }
     const oldRetreatId = currentResident.rawData.retreat_id;
     if (retreatDatesMismatch(oldRetreatId, checkIn, checkOut || checkIn)) {
         const r = allRetreats.find(x => x.id === oldRetreatId);
