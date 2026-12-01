@@ -599,6 +599,18 @@ function renderForms() {
                 <div class="font-mono font-semibold">${inr(r.итого)}</div>
             </div>
             ${уже}
+            ${(() => {
+                // в номере с теми же датами живёт ещё кто-то — сразу спросить, как платят (ВГ 01.12)
+                const рядом = соседиБезНачисления(v);
+                if (!рядом.length || f.extraBed || f.freeOn || f.solo) return '';
+                const имена = рядом.map(x => e(x.name)).join(', ');
+                return `<div class="alert alert-info py-2 px-3 mb-2 text-sm flex flex-wrap items-center gap-2">
+                    <span class="w-full">В номере с теми же датами: <b>${имена}</b>. Как платят?</span>
+                    <button type="button" class="btn btn-xs btn-ghost border-base-300" data-gc-solo="${rid}">Только ${e(v.name)}</button>
+                    <button type="button" class="btn btn-xs btn-primary" data-gc-mates="${rid}">Вместе — каждый свою долю</button>
+                    <button type="button" class="btn btn-xs btn-primary" data-gc-mates="${rid}" data-whole="1">${e(v.name)} платит за весь номер</button>
+                </div>`;
+            })()}
             <label class="flex flex-wrap items-center gap-2 text-sm mb-2 cursor-pointer">
                 <input type="checkbox" class="toggle toggle-sm" data-gc-f="${rid}" data-k="freeOn" ${f.freeOn ? 'checked' : ''}>
                 Без оплаты
@@ -639,15 +651,6 @@ function renderForms() {
                         ? 'Номер закроется этой датой, в шахматке откроется «Самостоятельное проживание» с питанием — его прасад начисляется отдельным визитом'
                         : 'Шахматка и кухня — по новой дате выезда'}</div>` : ''}
             </div>` : ''}
-            ${(() => {
-                const рядом = соседиБезНачисления(v);
-                if (!рядом.length || f.extraBed) return '';
-                return `<div class="flex flex-wrap items-center gap-2 text-xs -mt-2 mb-2">
-                    <span class="opacity-60">В номере с теми же датами:</span> ${рядом.map(x => e(x.name)).join(', ')}
-                    <button type="button" class="link link-primary" data-gc-mates="${rid}">+ начислить вместе</button>
-                    <span class="opacity-60">— тогда можно и «весь номер платит один»</span>
-                </div>`;
-            })()}
             ${(() => {
                 // соседи отмечены вместе — можно записать весь номер на одного
                 const соседи = соседиВОкне(v);
@@ -935,10 +938,14 @@ function init() {
             renderForms();
             return;
         }
+        const соло = ev.target.closest('[data-gc-solo]');
+        if (соло) { forms[соло.dataset.gcSolo].solo = true; renderForms(); return; }
         const вм = ev.target.closest('[data-gc-mates]');
         if (вм) {
             (async () => {
-                for (const m of соседиБезНачисления(forms[вм.dataset.gcMates].v)) { selected.add(m.resident_id); await initForm(m); }
+                const v = forms[вм.dataset.gcMates].v;
+                for (const m of соседиБезНачисления(v)) { selected.add(m.resident_id); await initForm(m); }
+                if (вм.dataset.whole) roomPayer[ключНомера(v)] = v.resident_id;
                 renderVisits();
                 renderForms();
             })();
