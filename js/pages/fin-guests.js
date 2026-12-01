@@ -401,6 +401,12 @@ async function initForm(v) {
     // уже начислено полностью — только в оплату; «добавить начисление» раскроет расчёт
     f.payOnly = Number(v.charged) > 0 && !!v.vaishnava_id && !недоначислено(v);
     forms[v.resident_id] = f;
+    // действующие начисления визита — для перерасчёта (даты/питание поменялись, ВГ 01.12)
+    if (Number(v.charged) > 0) {
+        const { data } = await Layout.db.from('fin_v_charges').select('id, net_amount, currency_code')
+            .eq('resident_id', v.resident_id).eq('is_cancelled', false);
+        f.old = data || [];
+    }
     // Договорённости места (731) и время выезда из шахматки — для доплаты за поздний выезд
     const [ag, { data: место }] = await Promise.all([FinAgreement.load([v.resident_id]),
         Layout.db.from('residents').select('departure_time, arrival_time').eq('id', v.resident_id).maybeSingle()]);
@@ -596,15 +602,25 @@ function renderForms() {
         if (!f) return '';
         const r = расчёт(f);
         const v = f.v;
-        const уже = Number(v.charged) > 0
-            ? `<div class="alert alert-warning py-1 px-2 text-xs mb-2">По этому визиту уже начислено ${FinUtils.fmtMoney(v.charged, v.charge_currency || 'INR')}. Новое начисление добавится к нему.</div>` : '';
+        const было = FinUtils.fmtMoney(v.charged, v.charge_currency || 'INR');
+        const уже = Number(v.charged) <= 0 ? '' : f.recalc
+            ? `<div class="alert alert-info py-2 px-2 text-xs mb-2 flex-col items-stretch gap-1">
+                <div><b>Перерасчёт: было ${было} → станет ${inr(r.итого)}.</b> Прежние начисления визита отменятся с записью «было → стало»; переплата — сдача гостю, недоплата — долг.</div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <input type="text" class="input input-bordered input-xs flex-1 min-w-48" placeholder="Причина перерасчёта * (например: уезжает на день раньше)" data-gc-f="${rid}" data-k="recalcReason" value="${e(f.recalcReason || '')}">
+                    <button type="button" class="link text-xs" data-gc-recalc="${rid}" data-on="0">не пересчитывать — добавить к начисленному</button>
+                </div>
+            </div>`
+            : `<div class="alert alert-warning py-1 px-2 text-xs mb-2">По этому визиту уже начислено ${было}. Новое начисление добавится к нему.
+                <button type="button" class="link font-semibold" data-gc-recalc="${rid}" data-on="1">Пересчитать вместо добавления</button></div>`;
         const последний = f.meals.length - 1;
         if (f.payOnly) {
             const net = Number(v.balance?.net) || 0, cur = v.balance?.currency || 'INR';
             return `<div class="border border-base-300 rounded-xl p-3 mb-3 flex flex-wrap items-center gap-2" data-gc-form="${rid}">
                 <div class="font-semibold">${e(v.name)} <span class="font-normal text-sm opacity-60">· ${v.room ? `${e(v.building || '')} №${e(String(v.room))}` : 'самостоятельное проживание'} · ${дата(v.check_in)} — ${v.check_out ? дата(v.check_out) : '…'}</span></div>
                 <span class="text-sm">уже начислено ${FinUtils.fmtMoney(v.charged, v.charge_currency || 'INR')}${net > 0.005 ? ` · <span class="text-error">долг ${FinUtils.fmtMoney(net, cur)}</span>` : net < -0.005 ? ` · <span class="text-success">аванс ${FinUtils.fmtMoney(-net, cur)}</span>` : ' · оплачено'} — войдёт в оплату</span>
-                <button type="button" class="btn btn-ghost btn-xs ml-auto" data-gc-addcharge="${rid}">+ добавить начисление</button>
+                <button type="button" class="btn btn-ghost btn-xs ml-auto text-primary" data-gc-recalc="${rid}" data-on="1" title="Даты или питание поменялись — прежние начисления отменятся, новое по шахматке; переплату выдадите сдачей">пересчитать</button>
+                <button type="button" class="btn btn-ghost btn-xs" data-gc-addcharge="${rid}">+ добавить начисление</button>
             </div>`;
         }
         return `<div class="border border-base-300 rounded-xl p-3 mb-3" data-gc-form="${rid}">
@@ -756,7 +772,8 @@ function renderTotal() {
     document.getElementById('gcSave').disabled = !selected.size;
     // все отмеченные уже начислены — кнопка ведёт сразу к оплате
     const толькоОплата = selected.size && [...selected].every(rid => forms[rid]?.payOnly);
-    document.getElementById('gcSave').textContent = толькоОплата ? 'К оплате' : 'Начислить';
+    document.getElementById('gcSave').textContent = толькоОплата ? 'К оплате'
+        : [...selected].some(rid => forms[rid]?.recalc) ? 'Пересчитать' : 'Начислить';
 }
 
 // ==================== СОХРАНЕНИЕ ====================
@@ -778,6 +795,13 @@ async function save() {
             if (!(np.spiritual_name || np.first_name).trim()) { Layout.showNotification(`${f.v.name}: нужно имя`, 'warning'); return; }
             if (!(np.phone || np.email).trim()) { Layout.showNotification(`${f.v.name}: нужен телефон или почта`, 'warning'); return; }
         }
+        if (f.recalc) {
+            if (!(f.recalcReason || '').trim()) { Layout.showNotification(`${f.v.name}: укажите причину перерасчёта`, 'warning'); return; }
+            if (f.old?.some(c => (c.currency_code || 'INR') !== (f.old[0].currency_code || 'INR'))) {
+                Layout.showNotification(`${f.v.name}: начисления в разных валютах — перерасчёт через карточку участника`, 'warning'); return;
+            }
+            continue;   // перерасчёт в ноль — допустим: всё прежнее отменится
+        }
         if (расчёт(f).итого <= 0 && !заНомерПлатитДругой(f)) { Layout.showNotification(`${f.v.name}: нечего начислять`, 'warning'); return; }
     }
     // выезд из номера раньше — что изменится в шахматке, с подтверждением
@@ -798,13 +822,14 @@ OK — изменить даты всей брони, Отмена — толь�
             `• ${f.v.name}, ${x.what}: ${x.old_in ? `${дата(x.old_in)} — ${дата(x.old_out)}` : 'нет'} → ${дата(x.new_in)} — ${дата(x.new_out)}`) });
     }
     if (выезды.length && !confirm(`Изменятся даты в шахматке:\n${выезды.flatMap(x => x.шаги).join('\n')}\n\nКухня пересчитает питание сама. Продолжить?`)) return;
-    const повтор = [...selected].filter(rid => !forms[rid].freeOn && !forms[rid].payOnly
+    const повтор = [...selected].filter(rid => !forms[rid].freeOn && !forms[rid].payOnly && !forms[rid].recalc
         && !(forms[rid].period && forms[rid].v.charged_to && forms[rid].period.from > forms[rid].v.charged_to))
         .map(rid => forms[rid].v).filter(v => Number(v.charged) > 0);
     if (повтор.length && !confirm(`Уже есть начисления: ${повтор.map(v => v.name).join(', ')}. Добавить ещё?`)) return;
 
     let первый = null;
     const остальные = [];
+    const пересчитаны = [];
     const толькоОплата = [...selected].every(rid => forms[rid].payOnly);   // начислили нескольким — оплату принимаем сразу за всех
     for (const rid of [...selected]) {
         const f = forms[rid];
@@ -822,7 +847,7 @@ OK — изменить даты всей брони, Отмена — толь�
             continue;
         }
         // за номер платит сосед, а начислять больше нечего — визит закрываем «без оплаты» с его именем
-        if (расчёт(f).итого <= 0 && заНомерПлатитДругой(f)) {
+        if (!f.recalc && расчёт(f).итого <= 0 && заНомерПлатитДругой(f)) {
             if (!await call('fin_guest_set_no_charge', { resident_id: rid,
                 reason: `Номер оплачивает ${forms[плательщикНомера(v)].v.name}` })) return;
             selected.delete(rid);
@@ -875,11 +900,23 @@ OK — изменить даты всей брони, Отмена — толь�
             quantity: 1, unit_price: вВалюту(r.доплата) });
         if (r.доп > 0) rows.push({ ...base, id: crypto.randomUUID(), kind: 'extra',
             description: f.extraDesc.trim() || 'Дополнительно', quantity: 1, unit_price: вВалюту(r.доп) });
-        const res = await call('fin_create_charge', { rows });
-        if (!res) return;
-        // какие дни визита начислены (737) — следующее начисление начнётся с дня после
-        if (!await call('fin_visit_charge_period_set', { resident_id: rid, charge_ids: rows.map(x => x.id),
-            d_from: f.period?.from || v.check_in, d_to: f.period?.to || f.leaveOut || v.check_out || v.check_in })) return;
+        // Перерасчёт — видимая запись «было → стало», как в карточке участника
+        const былоТекст = FinUtils.fmtMoney(v.charged, v.charge_currency || 'INR');
+        if (f.recalc) rows.forEach(x => { x.creation_reason = `Перерасчёт: ${f.recalcReason.trim()} (было ${былоТекст})`; });
+        if (rows.length) {
+            if (!await call('fin_create_charge', { rows })) return;
+            // какие дни визита начислены (737) — следующее начисление начнётся с дня после
+            if (!await call('fin_visit_charge_period_set', { resident_id: rid, charge_ids: rows.map(x => x.id),
+                d_from: f.period?.from || v.check_in, d_to: f.period?.to || f.leaveOut || v.check_out || v.check_in })) return;
+        }
+        if (f.recalc) {
+            const сталоТекст = FinUtils.fmtMoney(rows.reduce((a, x) => a + x.quantity * x.unit_price, 0), cur);
+            for (const c of f.old || []) {
+                if (!await call('fin_cancel_charge', { charge_id: c.id,
+                    reason: `Перерасчёт: было ${былоТекст} → стало ${сталоТекст}. ${f.recalcReason.trim()}` })) return;
+            }
+            пересчитаны.push(pid);
+        }
         // снятые дни в середине → кухня (края уже ушли флагами раннего заезда / позднего выезда)
         if (f.base && f.meals.length && !await сохранитьПропуски(f.meals, f.base)) return;
         // выезд из номера раньше → шахматка; отмена начисления проживания вернёт даты
@@ -893,12 +930,14 @@ OK — изменить даты всей брони, Отмена — толь�
         else if (!остальные.includes(pid) && pid !== первый) остальные.push(pid);
     }
     document.getElementById('guestChargeModal').close();
-    if (!толькоОплата) Layout.showNotification(первый ? 'Начислено — можно принимать оплату' : 'Сохранено', 'success');
+    if (!толькоОплата) Layout.showNotification(пересчитаны.length ? 'Пересчитано' : первый ? 'Начислено — можно принимать оплату' : 'Сохранено', 'success');
     await FinParticipants.reload();
     if (первый) {
         await FinParticipants.openCardById(первый);
         // форма оплаты сразу со всеми, кому начислили: кто не платит — строку можно убрать
         if (остальные.length) await FinParticipants.openPaymentFor(остальные);
+        // перерасчёт одного гостя дал переплату — сразу окно выдачи сдачи (возврат аванса с кассы)
+        else if (пересчитаны.includes(первый)) FinParticipants.openRefundAdvance();
     }
 }
 
@@ -955,6 +994,15 @@ function init() {
         }
         const доб = ev.target.closest('[data-gc-addcharge]');
         if (доб) { forms[доб.dataset.gcAddcharge].payOnly = false; renderForms(); return; }
+        const пер = ev.target.closest('[data-gc-recalc]');
+        if (пер) {
+            const f = forms[пер.dataset.gcRecalc];
+            f.recalc = пер.dataset.on === '1';
+            if (f.recalc) f.payOnly = false;
+            renderForms();
+            if (f.recalc) document.querySelector(`[data-gc-f="${пер.dataset.gcRecalc}"][data-k="recalcReason"]`)?.focus();
+            return;
+        }
         const пл = ev.target.closest('[data-gc-payer]');
         if (пл) {
             if (пл.dataset.gcPayer) roomPayer[ключНомера(forms[пл.dataset.gcPayer].v)] = пл.dataset.gcPayer;
@@ -997,7 +1045,7 @@ function init() {
             if (ПОЛЯ[k]) { const x = Number(el.value) || 0; договорённость(el.dataset.gcF, k, k === 'people' ? Math.max(x, 1) : x); return; }
             if (k === 'depTime') { f.depTime = el.value; питаниеДняВыезда(f); renderForms(); return; }
             f[k] = ['extraBed', 'freeOn'].includes(k) ? el.checked
-                : ['extraDesc', 'comment', 'freeReason', 'leaveMode', 'selfUntil'].includes(k) ? el.value : Number(el.value) || 0;
+                : ['extraDesc', 'comment', 'freeReason', 'leaveMode', 'selfUntil', 'recalcReason'].includes(k) ? el.value : Number(el.value) || 0;
             renderForms();
         }
     });
