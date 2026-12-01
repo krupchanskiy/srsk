@@ -33,7 +33,7 @@ let roomPayer = {};
 const ключНомера = v => v.room_id ? `${v.room_id}|${v.check_in}|${v.check_out || ''}` : null;
 // Соседи по номеру с теми же датами среди отмеченных (вместе с самим визитом)
 // (по forms, а не selected: при сохранении визиты снимаются с отметки по одному)
-const соседиВОкне = v => { const k = ключНомера(v); return k ? Object.values(forms).filter(f => ключНомера(f.v) === k) : []; };
+const соседиВОкне = v => { const k = ключНомера(v); return k ? Object.values(forms).filter(f => !f.payOnly && ключНомера(f.v) === k) : []; };
 // Кто платит за номер этого визита: resident_id или null (каждый за себя)
 function плательщикНомера(v) {
     const p = roomPayer[ключНомера(v)];
@@ -236,8 +236,13 @@ async function openVisit(rid, known) {
         v = (список || []).find(x => x.resident_id === rid);
         if (!v) { Layout.showNotification('Это не гость без события — оплата через его ретрит', 'warning'); return; }
     }
-    if (Number(v.charged) > 0 && v.vaishnava_id && !недоначислено(v)) { FinParticipants.openCardById(v.vaishnava_id); return; }
-    if (!window.hasPermission?.('fin_admin')) { Layout.showNotification('Начисляет администратор финансов', 'warning'); return; }
+    // уже начислено и прав на начисление нет — сразу карточка (приём оплаты)
+    if (!window.hasPermission?.('fin_admin')) {
+        if (Number(v.charged) > 0 && v.vaishnava_id) { FinParticipants.openCardById(v.vaishnava_id); return; }
+        Layout.showNotification('Начисляет администратор финансов', 'warning'); return;
+    }
+    // Всегда через список с галочками (ВГ 01.12): отмечают, за кого платят — одного или
+    // нескольких; кому не начислено — начисление, потом оплата сразу за всех отмеченных
     open({ rid: v.resident_id, from: v.check_in, to: v.check_out || v.check_in });
 }
 
@@ -390,6 +395,8 @@ async function initForm(v) {
         person: v.vaishnava_id ? { mode: 'linked', id: v.vaishnava_id } : { mode: 'new', candidates: null,
             np: { spiritual_name: v.guest_name || '', first_name: '', last_name: '', phone: v.guest_phone || '', email: v.guest_email || '' } }
     };
+    // уже начислено полностью — только в оплату; «добавить начисление» раскроет расчёт
+    f.payOnly = Number(v.charged) > 0 && !!v.vaishnava_id && !недоначислено(v);
     forms[v.resident_id] = f;
     // Договорённости места (731) и время выезда из шахматки — для доплаты за поздний выезд
     const [ag, { data: место }] = await Promise.all([FinAgreement.load([v.resident_id]),
@@ -477,7 +484,7 @@ function описаниеПриёмов(назв, meals, k) {
 }
 
 function расчёт(f) {
-    if (f.freeOn) return { заНочь: 0, завтраков: 0, обедов: 0, проживание: 0, питание: 0, доп: 0, итого: 0 };
+    if (f.freeOn || f.payOnly) return { заНочь: 0, завтраков: 0, обедов: 0, проживание: 0, питание: 0, доп: 0, итого: 0 };
     // на доп. кровати — цена доп. кровати за ночь, иначе номер ÷ жильцов
     // номер целиком оплачивает один из соседей: ему вся цена номера, остальным за номер 0
     const платит = f.extraBed ? null : плательщикНомера(f.v);
@@ -589,6 +596,14 @@ function renderForms() {
         const уже = Number(v.charged) > 0
             ? `<div class="alert alert-warning py-1 px-2 text-xs mb-2">По этому визиту уже начислено ${FinUtils.fmtMoney(v.charged, v.charge_currency || 'INR')}. Новое начисление добавится к нему.</div>` : '';
         const последний = f.meals.length - 1;
+        if (f.payOnly) {
+            const net = Number(v.balance?.net) || 0, cur = v.balance?.currency || 'INR';
+            return `<div class="border border-base-300 rounded-xl p-3 mb-3 flex flex-wrap items-center gap-2" data-gc-form="${rid}">
+                <div class="font-semibold">${e(v.name)} <span class="font-normal text-sm opacity-60">· ${v.room ? `${e(v.building || '')} №${e(String(v.room))}` : 'самостоятельное проживание'} · ${дата(v.check_in)} — ${v.check_out ? дата(v.check_out) : '…'}</span></div>
+                <span class="text-sm">уже начислено ${FinUtils.fmtMoney(v.charged, v.charge_currency || 'INR')}${net > 0.005 ? ` · <span class="text-error">долг ${FinUtils.fmtMoney(net, cur)}</span>` : net < -0.005 ? ` · <span class="text-success">аванс ${FinUtils.fmtMoney(-net, cur)}</span>` : ' · оплачено'} — войдёт в оплату</span>
+                <button type="button" class="btn btn-ghost btn-xs ml-auto" data-gc-addcharge="${rid}">+ добавить начисление</button>
+            </div>`;
+        }
         return `<div class="border border-base-300 rounded-xl p-3 mb-3" data-gc-form="${rid}">
             <div class="flex flex-wrap justify-between gap-2 mb-2">
                 <div class="font-semibold">${e(v.name)} <span class="font-normal text-sm opacity-60">· ${v.room ? `${e(v.building || '')} №${e(String(v.room))} (${v.capacity}-мест.)` : 'самостоятельное проживание'} · ${дата(v.check_in)} — ${v.check_out ? дата(v.check_out) : '…'}</span></div>
@@ -735,6 +750,9 @@ function renderTotal() {
     document.getElementById('gcTotal').innerHTML = selected.size
         ? `Итого: <b class="font-mono">${inr(сумма)}</b> · гостей: ${selected.size}` : 'Отметьте гостей в списке';
     document.getElementById('gcSave').disabled = !selected.size;
+    // все отмеченные уже начислены — кнопка ведёт сразу к оплате
+    const толькоОплата = selected.size && [...selected].every(rid => forms[rid]?.payOnly);
+    document.getElementById('gcSave').textContent = толькоОплата ? 'К оплате' : 'Начислить';
 }
 
 // ==================== СОХРАНЕНИЕ ====================
@@ -745,6 +763,7 @@ async function save() {
     // проверка до первой записи: всё или ничего по понятным ошибкам
     for (const rid of selected) {
         const f = forms[rid];
+        if (f.payOnly) continue;
         if (f.freeOn) {
             if (!f.freeReason.trim()) { Layout.showNotification(`${f.v.name}: укажите причину «без оплаты»`, 'warning'); return; }
             continue;
@@ -775,16 +794,24 @@ OK — изменить даты всей брони, Отмена — толь�
             `• ${f.v.name}, ${x.what}: ${x.old_in ? `${дата(x.old_in)} — ${дата(x.old_out)}` : 'нет'} → ${дата(x.new_in)} — ${дата(x.new_out)}`) });
     }
     if (выезды.length && !confirm(`Изменятся даты в шахматке:\n${выезды.flatMap(x => x.шаги).join('\n')}\n\nКухня пересчитает питание сама. Продолжить?`)) return;
-    const повтор = [...selected].filter(rid => !forms[rid].freeOn
+    const повтор = [...selected].filter(rid => !forms[rid].freeOn && !forms[rid].payOnly
         && !(forms[rid].period && forms[rid].v.charged_to && forms[rid].period.from > forms[rid].v.charged_to))
         .map(rid => forms[rid].v).filter(v => Number(v.charged) > 0);
     if (повтор.length && !confirm(`Уже есть начисления: ${повтор.map(v => v.name).join(', ')}. Добавить ещё?`)) return;
 
     let первый = null;
-    const остальные = [];   // начислили нескольким — оплату принимаем сразу за всех
+    const остальные = [];
+    const толькоОплата = [...selected].every(rid => forms[rid].payOnly);   // начислили нескольким — оплату принимаем сразу за всех
     for (const rid of [...selected]) {
         const f = forms[rid];
         const v = f.v;
+        // уже начислено — без нового начисления, только в оплату
+        if (f.payOnly) {
+            selected.delete(rid);
+            if (!первый) первый = v.vaishnava_id;
+            else if (v.vaishnava_id !== первый && !остальные.includes(v.vaishnava_id)) остальные.push(v.vaishnava_id);
+            continue;
+        }
         if (f.freeOn) {
             if (!await call('fin_guest_set_no_charge', { resident_id: rid, reason: f.freeReason.trim() })) return;
             selected.delete(rid);
@@ -862,7 +889,7 @@ OK — изменить даты всей брони, Отмена — толь�
         else if (!остальные.includes(pid) && pid !== первый) остальные.push(pid);
     }
     document.getElementById('guestChargeModal').close();
-    Layout.showNotification(первый ? 'Начислено — можно принимать оплату' : 'Сохранено', 'success');
+    if (!толькоОплата) Layout.showNotification(первый ? 'Начислено — можно принимать оплату' : 'Сохранено', 'success');
     await FinParticipants.reload();
     if (первый) {
         await FinParticipants.openCardById(первый);
@@ -922,6 +949,8 @@ function init() {
             renderForms();
             return;
         }
+        const доб = ev.target.closest('[data-gc-addcharge]');
+        if (доб) { forms[доб.dataset.gcAddcharge].payOnly = false; renderForms(); return; }
         const пл = ev.target.closest('[data-gc-payer]');
         if (пл) {
             if (пл.dataset.gcPayer) roomPayer[ключНомера(forms[пл.dataset.gcPayer].v)] = пл.dataset.gcPayer;
