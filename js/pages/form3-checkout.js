@@ -122,6 +122,13 @@ const Form3Checkout = (() => {
         const { data: lc, error: lcErr } = await Layout.db.from('form3_portal_checks').select('*')
             .order('checked_at', { ascending: false }).limit(1);
         if (lcErr) console.error('form3_portal_checks:', lcErr); else lastCheck = lc[0] || null;
+        // Портал не подключён — показываем сверку из базы (ВГ 02.12): список не пропадает при обновлении страницы
+        if ((!portal || portal.offline) && lastCheck?.rows?.length) {
+            const at = Date.parse(lastCheck.checked_at);
+            if (!portal || portal.at !== at || !portal.known)
+                portal = { source: null, offline: true, rows: lastCheck.rows, total: lastCheck.rows.length, at, saved: at };
+            await loadKnown();
+        }
         if (portal) analyze();
         render();
     }
@@ -307,8 +314,9 @@ const Form3Checkout = (() => {
                 ${l.it.known || l.it.byName ? '' : `<div class="text-xs">гражданство в ШРСК не указано → ${e(isoOf(l.row.nationality) || 'выбрать вручную')}</div>`}</td>
             <td class="text-xs">${e(l.why)}${l.sure ? '' : ' <span class="text-warning">⚠ проверьте</span>'}</td></tr>`).join('');
         return `<div class="bg-base-100 rounded-lg p-4 mb-4 space-y-3 border border-primary">
+            ${portal.offline ? `<div class="alert text-sm">Сверка из базы — список с портала от ${fmtAt(new Date(portal.at))}. Связывать и подтверждать можно сейчас; выписать и обновить список — нажмите закладку «Выписка» на портале.</div>` : ''}
             ${reconPanel()}
-            <div class="font-semibold">Портал FRRO: невыписанных ${portal.rows.length}${portal.total != null ? ` из ${portal.total}` : ''} (список на ${fmtAt(new Date(portal.at))})</div>
+            ${portal.offline ? '' : `<div class="font-semibold">Портал FRRO: невыписанных ${portal.rows.length}${portal.total != null ? ` из ${portal.total}` : ''} (список на ${fmtAt(new Date(portal.at))})</div>`}
             ${full ? '' : '<div class="alert alert-warning text-sm">⚠ С портала пришёл неполный список — «уже выписаны» не проверяю. Нажмите закладку ещё раз.</div>'}
             ${links.length ? `<div><div class="font-medium mb-1">Анкеты без номера в ШРСК — нашлись на портале по имени (подтвердить можно и на панели портала):</div>
                 <div class="overflow-x-auto"><table class="table table-sm"><thead><tr><th></th><th>В ШРСК</th><th>На портале</th><th>Почему</th></tr></thead>
@@ -325,10 +333,10 @@ const Form3Checkout = (() => {
                 ${dupes.map((d, k) => `<div class="text-sm border-t py-1">${e(d.job.who)} — на портале <b>${e(d.data.name)}</b> ${e(d.data.passport || '')}
                     <div class="flex flex-wrap gap-1 mt-1">${d.candidates.map(c => `<button class="btn btn-xs" data-co="dupe" data-k="${k}" data-v="${e(c.id)}">Да: ${e(c.name)}${c.civil && c.civil !== c.name ? ' (' + e(c.civil) + ')' : ''} ${e(c.citizenship || '')} ${e(c.passport || '')}</button>`).join('')}
                     <button class="btn btn-xs btn-ghost" data-co="dupe" data-k="${k}" data-v="">Нет, завести новую</button></div></div>`).join('')}</div>` : ''}
-            <div class="flex flex-wrap items-center gap-2">
+            ${portal.offline ? '' : `<div class="flex flex-wrap items-center gap-2">
                 <button class="btn btn-sm" data-co="send" ${nReady ? '' : 'disabled'}>Отправить на портал ещё раз (${nReady})</button>
                 <span class="text-sm opacity-70">${nReady ? `Готовые к выписке (${nReady}) уже отправлены на вкладку портала — вернитесь туда и нажмите «Выписать этих ${nReady} чел.». Выпишутся только они.` : 'Готовых к выписке нет: у каждого должны быть номер анкеты, время и «куда едет», и он уже уехал.'}</span>
-            </div>
+            </div>`}
             ${log.length ? `<div class="text-sm space-y-0.5">${log.map(l => `<div class="${l.ok ? '' : 'text-error'}">${e(l.text)}</div>`).join('')}</div>` : ''}
         </div>`;
     }
@@ -387,8 +395,8 @@ const Form3Checkout = (() => {
             usedIds.add(best.r.id);
         }
         const linked = new Set(links.map(l => l.it));
-        stale = full ? items.filter(it => inQueue(it) && it.entry?.form3_id && !pendingIds.has(it.entry.form3_id)) : [];
-        notFound = full ? items.filter(it => inQueue(it) && (it.known || it.byName) && !it.entry?.form3_id && !linked.has(it)) : [];
+        stale = full && !portal.offline ? items.filter(it => inQueue(it) && it.entry?.form3_id && !pendingIds.has(it.entry.form3_id)) : [];
+        notFound = full && !portal.offline ? items.filter(it => inQueue(it) && (it.known || it.byName) && !it.entry?.form3_id && !linked.has(it)) : [];
     }
 
     function onMessage(ev) {
@@ -461,7 +469,7 @@ const Form3Checkout = (() => {
         const c = recon();
         const { data, error } = await Layout.db.from('form3_portal_checks').insert({
             pending: portal.rows.length, mismatch: c.confirm.length + c.hanging.length + c.old.length + c.unknown.length,
-            reverted, checked_by: window.currentUser?.vaishnava_id || null
+            reverted, checked_by: window.currentUser?.vaishnava_id || null, rows: portal.rows
         }).select().single();
         if (error) { Layout.handleError(error, 'Журнал сверок'); return; }
         lastCheck = data;
@@ -531,7 +539,7 @@ const Form3Checkout = (() => {
         await loadKnown();
         await load();
         log.push({ ok: true, text: `Подтверждено: ${labelOf(l.it.v)} → ${id}` });
-        sendQueue(true);
+        if (portal.source) sendQueue(true); else render();
     }
 
     async function pickLink(id) {
@@ -545,7 +553,7 @@ const Form3Checkout = (() => {
         await loadKnown();
         await load();
         log.push({ ok: true, text: `Связано вручную: ${labelOf(it.v)} → ${id}` });
-        sendQueue(true);
+        if (portal.source) sendQueue(true); else render();
     }
 
     // ==================== КАРТОЧКА ПО ДАННЫМ ПОРТАЛА ====================
@@ -655,7 +663,13 @@ const Form3Checkout = (() => {
         if (!list.length && !ask.length && !dupes.length && !auto) return;
         const dup = dupes.map(d => ({ form3_id: d.form3_id, who: d.job.who, portal_name: d.data.name, passport: d.data.passport || '',
             candidates: d.candidates.map(c => ({ id: c.id, name: c.name, civil: c.civil, citizenship: c.citizenship || '', passport: c.passport || '' })) }));
-        portal.source.postMessage({ srskFrro: 1, type: 'queue', items: list, waiting, ask, dupes: dup }, PORTAL);
+        const c = portal.known ? recon() : null;
+        const bad = c ? c.confirm.length + c.hanging.length + c.old.length + c.unknown.length : 0;
+        const notice = bad ? `⚠ Сверка: из ${portal.rows.length} невыписанных на портале не сходится ${bad}` +
+            ` (${[c.unknown.length && `не опознаны в ШРСК — ${c.unknown.length}`, c.confirm.length && `ждут «Да, это он(а)» — ${c.confirm.length}`,
+                c.hanging.length && `отмечены выписанными, но висят — ${c.hanging.length}`, c.old.length && `уехали давно — ${c.old.length}`].filter(Boolean).join(', ')}).` +
+            ' Разберите в окне ШРСК, вкладка «Выписка» → «Сверка с порталом».' : '';
+        portal.source.postMessage({ srskFrro: 1, type: 'queue', items: list, waiting, ask, dupes: dup, notice }, PORTAL);
         log.push({ ok: true, text: list.length
             ? `На портал отправлено к выписке: ${list.length} чел. Вернитесь на вкладку портала и нажмите «Выписать этих ${list.length} чел.».`
             : 'Выписывать на портале пока некого: ни у кого в очереди не заполнено всё нужное.' });
@@ -718,7 +732,7 @@ const Form3Checkout = (() => {
         await linkList(chosen);
         askDetails(chosen);
         await load();
-        if (portal) sendQueue(true);   // новые связанные могут быть готовы — обновить список на портале
+        if (portal?.source) sendQueue(true);   // новые связанные могут быть готовы — обновить список на портале
     }
 
     async function linkList(chosen, quiet) {
@@ -982,7 +996,7 @@ const Form3Checkout = (() => {
             st.onMsg = ev => {
                 if (ev.origin !== SRSK || !ev.data || !ev.data.srskFrro) return;
                 if (ev.data.type === 'got') got = true;
-                if (ev.data.type === 'queue') showQueue(ev.data.items || [], ev.source, ev.data.waiting || 0, ev.data.ask || [], ev.data.dupes || []);
+                if (ev.data.type === 'queue') showQueue(ev.data.items || [], ev.source, ev.data.waiting || 0, ev.data.ask || [], ev.data.dupes || [], ev.data.notice || '');
                 if (ev.data.type === 'details') readDetails(ev.data.ids || [], ev.source);
             };
             window.addEventListener('message', st.onMsg);
@@ -1021,9 +1035,11 @@ const Form3Checkout = (() => {
                 });
             }
 
-            function showQueue(list, src, waiting, ask, dupes) {
+            function showQueue(list, src, waiting, ask, dupes, notice) {
                 if (st.busy) return;
                 st.listed = true;
+                // общее сообщение из ШРСК (сверка) — текст приходит оттуда, закладку перетаскивать не нужно
+                const top = notice ? '<div style="margin-bottom:8px;padding:6px 8px;border:2px solid #dc2626;border-radius:6px;background:#fef2f2;color:#991b1b">' + esc(notice) + '</div>' : '';
                 const fd = s => s ? s.split('-').reverse().join('.') : '—';
                 const askHtml = ask.length ? '<div style="margin-top:10px;padding-top:8px;border-top:2px solid #8b5cf6"><b>Нашлись только по имени — это они?</b>' +
                     '<div style="font-size:12px;color:#555">Подтвердите — номер анкеты запишется в ШРСК, и человек встанет в список к выписке.</div>' +
@@ -1049,13 +1065,13 @@ const Form3Checkout = (() => {
                     });
                 };
                 if (!list.length) {
-                    say('<div>Выписывать пока некого: в ШРСК ни у кого не заполнено всё нужное.</div>' + rest + askHtml + dupHtml);
+                    say(top + '<div>Выписывать пока некого: в ШРСК ни у кого не заполнено всё нужное.</div>' + rest + askHtml + dupHtml);
                     bindAsk();
                     return;
                 }
                 const today = new Date();
                 const bad = list.filter(x => !x.form3_id || !x.time || !x.dest || new Date(x.date + 'T' + x.time) > today);
-                say('<div>К выписке из ШРСК (' + list.length + ' чел.) — выпишу только их:</div>' +
+                say(top + '<div>К выписке из ШРСК (' + list.length + ' чел.) — выпишу только их:</div>' +
                     '<table style="width:100%;border-collapse:collapse;margin:6px 0">' + list.map(x =>
                         '<tr style="border-top:1px solid #ddd"><td style="padding:3px 4px">' + esc(x.who) + '<div style="font-size:11px;color:#555">' + esc(x.form3_id) + '</div></td>' +
                         '<td style="padding:3px 4px;white-space:nowrap">' + esc(x.date.split('-').reverse().join('.')) + ' ' + esc(x.time) + '</td>' +
