@@ -3017,7 +3017,15 @@ function openResidentModal(guestData, buildingName, roomName) {
                 ${e(tf('timeline_no_show', 'Не приехал / отказ'))}
             </button>`;
         }
-        // Для выселенных (isCheckedOut) — только кнопка удаления
+        // Выселили по ошибке или человек остался (ВГ 02.12, случаи единичные) — вернуть «живёт»
+        if (isCheckedOut) {
+            actionsHtml += `<button class="btn btn-warning btn-outline" data-action="undo-checkout">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h10a5 5 0 015 5v2M3 10l5-5M3 10l5 5" />
+                </svg>
+                ${e(tf('timeline_undo_checkout', 'Отменить выселение'))}
+            </button>`;
+        }
 
         // Кнопка удаления для всех
         actionsHtml += `<button class="btn btn-error btn-outline" data-action="delete-resident">
@@ -3200,6 +3208,26 @@ async function checkoutResident() {
 }
 
 // Удалить резидента
+// Отменить выселение (ВГ 02.12): статус обратно «живёт», даты и отметка заезда остаются.
+// Выезд уже прошёл — сразу открываем «Изменить даты», иначе ночная задача выселит снова
+async function undoCheckout() {
+    if (!currentResident || !canEditTimeline()) return;
+    const res = currentResident.rawData;
+    const today = DateUtils.todayAshramISO();
+    const past = res.check_out && res.check_out < today;
+    if (!confirm(tf('timeline_undo_checkout_confirm', 'Вернуть «{name}» как живущего? Выселение отменится, даты останутся.').replace('{name}', currentResident.name)
+        + (past ? '\n\n' + tf('timeline_undo_checkout_past', 'Дата выезда уже прошла — после этого поправьте её в «Изменить даты».') : ''))) return;
+    const { error } = await Layout.db.from('residents').update({ status: 'confirmed' })
+        .eq('id', res.id).eq('status', 'checked_out');
+    if (error) { Layout.handleError(error, tf('timeline_undo_checkout', 'Отменить выселение')); return; }
+    res.status = 'confirmed';
+    await loadTimelineData();
+    renderTable();
+    loadStayAlerts();
+    if (past) showEditDatesScreen();
+    else document.getElementById('residentModal').close();
+}
+
 async function deleteResident() {
     if (!currentResident) return;
     if (!canEditTimeline()) return;
@@ -5224,6 +5252,7 @@ function setupTimelineDelegation() {
                 case 'show-edit-dates-screen': showEditDatesScreen(); break;
                 case 'meal-days': showMealDaysScreen(); break;
                 case 'delete-resident': deleteResident(); break;
+                case 'undo-checkout': undoCheckout(); break;
             }
         });
     }
