@@ -483,8 +483,9 @@ const Form3Checkout = (() => {
         return out;
     }
 
-    // Кого из уехавших без анкеты можно связать с непознанной анкетой: заезд ±7 дней
-    const freeItems = () => items.filter(it => it.ended && !marked(it) && !it.entry?.form3_id && !links.some(l => l.it === it));
+    // Кого можно связать с непознанной анкетой: все без анкеты — и уехавшие, и живущие (команда живёт месяцами,
+    // дата заезда в шахматке бывает совсем другой — ВГ 02.12, Гульнара Дьяконова)
+    const freeItems = () => items.filter(it => !marked(it) && !it.entry?.form3_id && !links.some(l => l.it === it));
 
     function reconPanel() {
         if (!portal?.known) return '';
@@ -492,11 +493,16 @@ const Form3Checkout = (() => {
         const bad = c.confirm.length + c.hanging.length + c.old.length + c.unknown.length;
         const pr = x => `${e(x.r.name)} <span class="font-mono text-xs opacity-70">${e(x.r.id)}</span> <span class="text-xs opacity-70">заезд ${fmtDate(x.r.arrival)}</span>`;
         const free = freeItems();
+        const opt = it => `<option value="${items.indexOf(it)}">${e(labelOf(it.v))} · ${fmtDate(it.stay.check_in)}→${fmtDate(it.date)}${it.ended ? '' : ' · живёт'}</option>`;
+        const byName = [...free].sort((a, b) => labelOf(a.v).localeCompare(labelOf(b.v), 'ru'));
         const pick = x => {
-            const opts = free.filter(it => x.r.arrival && dayDiff(it.stay.check_in, x.r.arrival) <= 7)
-                .map(it => `<option value="${items.indexOf(it)}">${e(labelOf(it.v))} · ${fmtDate(it.stay.check_in)}→${fmtDate(it.date)}</option>`).join('');
-            return opts ? ` <select class="select select-bordered select-xs" data-co-pick="${e(x.r.id)}"><option value="">это… (кто в ШРСК)</option>${opts}</select>
-                <button class="btn btn-xs" data-co="pick" data-id="${e(x.r.id)}">Связать</button>` : ' <span class="text-xs opacity-60">в ШРСК подходящих уехавших нет</span>';
+            if (!free.length) return ' <span class="text-xs opacity-60">в ШРСК все уже связаны с анкетами</span>';
+            const near = x.r.arrival ? free.filter(it => dayDiff(it.stay.check_in, x.r.arrival) <= 7)
+                .sort((a, b) => dayDiff(a.stay.check_in, x.r.arrival) - dayDiff(b.stay.check_in, x.r.arrival)) : [];
+            return ` <select class="select select-bordered select-xs max-w-md" data-co-pick="${e(x.r.id)}"><option value="">это… (кто в ШРСК)</option>
+                ${near.length ? `<optgroup label="Заезд рядом (±7 дней)">${near.map(opt).join('')}</optgroup>` : ''}
+                <optgroup label="Все без анкеты — по алфавиту">${byName.filter(it => !near.includes(it)).map(opt).join('')}</optgroup></select>
+                <button class="btn btn-xs" data-co="pick" data-id="${e(x.r.id)}">Связать</button>`;
         };
         const sec = (title, list, hint, fn = pr) => list.length ? `<div class="mt-2"><div class="font-medium">⚠ ${title} (${list.length})</div>
             ${hint ? `<div class="text-xs opacity-70">${hint}</div>` : ''}
@@ -508,7 +514,7 @@ const Form3Checkout = (() => {
             ${sec('В ШРСК отмечены выписанными, а на портале висят', c.hanging, 'Отметку поставили, а на портале выписка не прошла (например, «Выписан вручную» без выписки на портале). Выпишите на портале.',
                 x => `${pr(x)}${x.it ? ' — ' + e(labelOf(x.it.v)) : ''}`)}
             ${sec('Анкета в ШРСК есть, а проживания за последний месяц нет', c.old, 'Уехали давно — выпишите на портале по учётной книге.')}
-            ${sec('В ШРСК не опознаны', c.unknown, 'Анкета ни с кем у нас не связана. Выберите человека — анкета привяжется, и он встанет в очередь на выписку.', x => pr(x) + pick(x))}
+            ${sec('В ШРСК не опознаны', c.unknown, 'Анкета ни с кем у нас не связана. Выберите человека — анкета привяжется: уехал — встанет в очередь на выписку, живёт — выпишется, когда уедет.', x => pr(x) + pick(x))}
         </div>`;
     }
 
