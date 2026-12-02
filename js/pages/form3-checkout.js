@@ -468,7 +468,7 @@ const Form3Checkout = (() => {
         portal.saved = portal.at;
         const c = recon();
         const { data, error } = await Layout.db.from('form3_portal_checks').insert({
-            pending: portal.rows.length, mismatch: c.confirm.length + c.hanging.length + c.old.length + c.unknown.length,
+            pending: portal.rows.length, mismatch: badOf(c),
             reverted, checked_by: window.currentUser?.vaishnava_id || null, rows: portal.rows
         }).select().single();
         if (error) { Layout.handleError(error, 'Журнал сверок'); return; }
@@ -477,7 +477,7 @@ const Form3Checkout = (() => {
     }
 
     function recon() {
-        const out = { live: [], queue: [], confirm: [], hanging: [], old: [], unknown: [] };
+        const out = { live: [], queue: [], confirm: [], hanging: [], old: [], prev: [], unknown: [] };
         const listAt = new Date(portal.at).getTime();
         for (const r of portal.rows) {
             const it = items.find(x => x.entry?.form3_id === r.id);
@@ -488,9 +488,29 @@ const Form3Checkout = (() => {
             else if (it) (it.ended ? out.queue : out.live).push({ r, it });
             else if (links.some(l => l.row.id === r.id)) out.confirm.push({ r, l: links.find(l => l.row.id === r.id) });
             else if (kn) out.old.push({ r });
-            else out.unknown.push({ r });
+            else {
+                const it = prevVisitOf(r);
+                if (it) out.prev.push({ r, it }); else out.unknown.push({ r });
+            }
         }
         return out;
+    }
+    const badOf = c => c.confirm.length + c.hanging.length + c.old.length + c.prev.length + c.unknown.length;
+
+    // Анкета прошлого приезда (ВГ 02.12, Акшара: 260825I2DA8A от 2025 г.): человек у нас есть и к нынешнему
+    // проживанию привязана другая, более поздняя анкета — эту выписывают на портале по учётной книге
+    const normPass = p => (p || '').replace(/\s/g, '').toUpperCase();
+    function prevVisitOf(r) {
+        if (!r.arrival) return null;
+        const pass = normPass(r.passport);
+        const their = tokens(r.name);
+        return items.find(it => {
+            if (!it.entry?.form3_id || it.entry.form3_id === r.id || r.arrival >= it.stay.check_in) return false;
+            if (pass && normPass(it.doc?.passport_number) === pass) return true;
+            if (pass && portal.rows.some(x => x.id === it.entry.form3_id && normPass(x.passport) === pass)) return true;
+            const our = latinOf(it) ? tokens(latinOf(it)) : tokens(`${it.v.first_name || ''} ${it.v.last_name || ''}`);
+            return our.length >= 2 && our.filter(t => their.some(x => near(t, x))).length >= 2;
+        }) || null;
     }
 
     // Кого можно связать с непознанной анкетой: все без анкеты — и уехавшие, и живущие (команда живёт месяцами,
@@ -500,7 +520,7 @@ const Form3Checkout = (() => {
     function reconPanel() {
         if (!portal?.known) return '';
         const c = recon();
-        const bad = c.confirm.length + c.hanging.length + c.old.length + c.unknown.length;
+        const bad = badOf(c);
         const pr = x => `${e(x.r.name)} <span class="font-mono text-xs opacity-70">${e(x.r.id)}</span> <span class="text-xs opacity-70">заезд ${fmtDate(x.r.arrival)}</span>`;
         const free = freeItems();
         const opt = it => `<option value="${items.indexOf(it)}">${e(labelOf(it.v))} · ${fmtDate(it.stay.check_in)}→${fmtDate(it.date)}${it.ended ? '' : ' · живёт'}</option>`;
@@ -527,6 +547,9 @@ const Form3Checkout = (() => {
             ${sec('В ШРСК отмечены выписанными, а на портале висят', c.hanging, 'Отметку поставили, а на портале выписка не прошла (например, «Выписан вручную» без выписки на портале). Выпишите на портале.',
                 x => `${pr(x)}${x.it ? ' — ' + e(labelOf(x.it.v)) : ''}`)}
             ${sec('Анкета в ШРСК есть, а проживания за последний месяц нет', c.old, 'Уехали давно — выпишите на портале по учётной книге.')}
+            ${sec('Прошлый приезд — выписать на портале по учётной книге', c.prev,
+                'Человек у нас есть, но к нынешнему проживанию привязана другая, более поздняя анкета. Эта — от прежнего приезда: выпишите её на портале датой того отъезда (из учётной книги).',
+                x => `${pr(x)} — у нас <b>${e(labelOf(x.it.v))}</b> <span class="text-xs opacity-70">(сейчас анкета ${e(x.it.entry.form3_id)}, заезд ${fmtDate(x.it.stay.check_in)})</span>`)}
             ${sec('В ШРСК не опознаны', c.unknown, 'Анкета ни с кем у нас не связана. Выберите человека — анкета привяжется: уехал — встанет в очередь на выписку, живёт — выпишется, когда уедет.', x => pr(x) + pick(x))}
         </div>`;
     }
@@ -664,10 +687,11 @@ const Form3Checkout = (() => {
         const dup = dupes.map(d => ({ form3_id: d.form3_id, who: d.job.who, portal_name: d.data.name, passport: d.data.passport || '',
             candidates: d.candidates.map(c => ({ id: c.id, name: c.name, civil: c.civil, citizenship: c.citizenship || '', passport: c.passport || '' })) }));
         const c = portal.known ? recon() : null;
-        const bad = c ? c.confirm.length + c.hanging.length + c.old.length + c.unknown.length : 0;
+        const bad = c ? badOf(c) : 0;
         const notice = bad ? `⚠ Сверка: из ${portal.rows.length} невыписанных на портале не сходится ${bad}` +
             ` (${[c.unknown.length && `не опознаны в ШРСК — ${c.unknown.length}`, c.confirm.length && `ждут «Да, это он(а)» — ${c.confirm.length}`,
-                c.hanging.length && `отмечены выписанными, но висят — ${c.hanging.length}`, c.old.length && `уехали давно — ${c.old.length}`].filter(Boolean).join(', ')}).` +
+                c.hanging.length && `отмечены выписанными, но висят — ${c.hanging.length}`, c.old.length && `уехали давно — ${c.old.length}`,
+                c.prev.length && `прошлые приезды — выписать по книге — ${c.prev.length}`].filter(Boolean).join(', ')}).` +
             ' Разберите в окне ШРСК, вкладка «Выписка» → «Сверка с порталом».' : '';
         portal.source.postMessage({ srskFrro: 1, type: 'queue', items: list, waiting, ask, dupes: dup, notice }, PORTAL);
         log.push({ ok: true, text: list.length
