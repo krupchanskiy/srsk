@@ -28,6 +28,7 @@ const Form3Checkout = (() => {
     let dupes = [];               // { form3_id, job, data, candidates } — похожие карточки, решает человек
     let log = [];
     let loaded = null;
+    let lastCheck;      // последняя строка form3_portal_checks (undefined — ещё не загружена, null — сверок не было)
 
     // ==================== ЗАГРУЗКА ====================
     async function load() {
@@ -116,6 +117,9 @@ const Form3Checkout = (() => {
             });
         }
         items.sort((a, b) => a.moment - b.moment || nameOf(a.v).localeCompare(nameOf(b.v)));
+        const { data: lc, error: lcErr } = await Layout.db.from('form3_portal_checks').select('*')
+            .order('checked_at', { ascending: false }).limit(1);
+        if (lcErr) console.error('form3_portal_checks:', lcErr); else lastCheck = lc[0] || null;
         if (portal) analyze();
         render();
     }
@@ -202,10 +206,10 @@ const Form3Checkout = (() => {
             alertBox.id = 'f3CheckoutAlert';
             document.getElementById('f3Summary')?.before(alertBox);
         }
-        alertBox.innerHTML = urg.length ? `<div class="alert alert-error mb-3"><div>
+        alertBox.innerHTML = checkAlert() + (urg.length ? `<div class="alert alert-error mb-3"><div>
             <b>⚠ Выписка FRRO: ${urg.length} чел. — срок меньше 4 часов или просрочен.</b>
             <div class="text-sm">${urg.map(it => `${e(nameOf(it.v))} — ${it.deadline < new Date() ? 'просрочено' : 'до ' + fmtAt(it.deadline)}`).join('; ')}</div>
-            <a class="link text-sm" data-co="goto">Открыть «Выписку»</a></div></div>` : '';
+            <a class="link text-sm" data-co="goto">Открыть «Выписку»</a></div></div>` : '');
 
         const shown = items.filter(it => inQueue(it) && matches(it));
         const done = items.filter(it => marked(it) && matches(it));
@@ -220,7 +224,8 @@ const Form3Checkout = (() => {
         box.innerHTML = `
             ${portalPanel(nReady)}
             <div class="flex flex-wrap items-center gap-2 mb-3">
-                <span class="text-sm opacity-80">В очереди: <b>${queue.length}</b>, готовы к выписке: <b>${nReady}</b>.</span>
+                <span class="text-sm opacity-80">В очереди: <b>${queue.length}</b>, готовы к выписке: <b>${nReady}</b>.
+                    ${lastCheck ? `Последняя сверка с порталом: ${fmtAt(new Date(lastCheck.checked_at))} — ${lastCheck.mismatch ? `<span class="text-warning">не сошлось ${lastCheck.mismatch}</span>` : '<span class="text-success">всё сошлось</span>'}.` : lastCheck === null ? 'Сверки с порталом ещё не было.' : ''}</span>
             </div>
             ${queue.length ? (shown.length ? `<div class="overflow-x-auto bg-base-100 rounded-lg"><table class="table table-sm">
                 <thead><tr><th>Человек</th><th>Заезд → выезд</th><th>Время и куда едет</th><th>Срок</th><th>Что не хватает</th></tr></thead>
@@ -233,6 +238,25 @@ const Form3Checkout = (() => {
                     <td class="whitespace-nowrap">${fmtDate(it.date)} ${e(it.time || '')}</td><td>${e(it.entry.next_destination || it.dest || '')}</td>
                     <td>${deadlineBadge(it)}</td></tr>`).join('')}
                 </tbody></table></div></details>` : ''}`;
+    }
+
+    // Напоминание о сверке (ВГ 02.12): уехал иностранец после последней сверки и прошло больше суток —
+    // красная плашка; при последней сверке что-то не сошлось — жёлтая
+    function checkAlert() {
+        if (lastCheck === undefined) return '';
+        const at = lastCheck ? new Date(lastCheck.checked_at) : null;
+        const since = at ? DateUtils.toISO(at) : '0000-00-00';
+        const leftSince = items.filter(it => it.ended && it.date >= since).length;
+        const old = !at || Date.now() - at.getTime() > DAY;
+        const how = 'на портале нажмите закладку «Выписка» — ШРСК сверит каждую невыписанную анкету';
+        if (old && leftSince) return `<div class="alert alert-error mb-3"><div>
+            <b>⚠ Сверки с порталом FRRO ${at ? 'не было с ' + fmtAt(at) : 'ещё не было'}</b>, а уехали ${leftSince} чел.
+            <div class="text-sm">Без сверки не видно, кто на портале остался невыписанным: ${how}.</div></div></div>`;
+        if (lastCheck?.mismatch) return `<div class="alert alert-warning mb-3"><div>
+            <b>При последней сверке (${fmtAt(at)}) не сошлось ${lastCheck.mismatch}</b> из ${lastCheck.pending} невыписанных на портале.
+            <div class="text-sm">Разберите список в «Выписке» и сверьтесь ещё раз: ${how}.</div>
+            <a class="link text-sm" data-co="goto">Открыть «Выписку»</a></div></div>`;
+        return '';
     }
 
     function row(it) {
@@ -401,10 +425,45 @@ const Form3Checkout = (() => {
         portal.known = new Map();
         for (let i = 0; i < ids.length; i += 200) {
             const { data, error } = await Layout.db.from('form3_entries')
-                .select('form3_id, checkout_marked_at').in('form3_id', ids.slice(i, i + 200));
+                .select('id, form3_id, checkout_marked_at, notes').in('form3_id', ids.slice(i, i + 200));
             if (error) { Layout.handleError(error, 'Сверка с порталом'); return; }
             (data || []).forEach(x => portal.known.set(x.form3_id, x));
         }
+    }
+
+    // Перепроверка (ВГ 02.12): отметка «выписан» окончательна, только если портал это подтвердил.
+    // Отмечен до этого списка, а анкета всё ещё в PENDING FOR CHECKOUT — отметку снимаем, человек
+    // возвращается в очередь (случай 270826U1Z2HG: «Выписан вручную» 27.11, на портале не выписан).
+    async function revertHanging() {
+        const listAt = new Date(portal.at).getTime();
+        const out = [];
+        for (const k of portal.known.values()) {
+            if (!k.checkout_marked_at || new Date(k.checkout_marked_at).getTime() >= listAt) continue;
+            const note = `На портале всё ещё не выписан (сверка ${new Date().toLocaleString('ru-RU')}) — отметка «выписан» от ${fmtAt(new Date(k.checkout_marked_at))} снята`;
+            const { error } = await Layout.db.from('form3_entries').update({
+                checkout_marked_at: null, checkout_marked_by: null,
+                notes: [k.notes, note].filter(Boolean).join('\n'), updated_at: new Date().toISOString()
+            }).eq('id', k.id);
+            if (error) { Layout.handleError(error, 'Снять отметку ' + k.form3_id); continue; }
+            k.checkout_marked_at = null;
+            const it = items.find(x => x.entry?.id === k.id);
+            out.push(it ? labelOf(it.v) : k.form3_id);
+        }
+        return out;
+    }
+
+    // Журнал сверок: по нему ШРСК видит, давно ли сверялись с порталом
+    async function saveCheck(reverted) {
+        if (portal.saved === portal.at) return;
+        portal.saved = portal.at;
+        const c = recon();
+        const { data, error } = await Layout.db.from('form3_portal_checks').insert({
+            pending: portal.rows.length, mismatch: c.confirm.length + c.hanging.length + c.old.length + c.unknown.length,
+            reverted, checked_by: window.currentUser?.vaishnava_id || null
+        }).select().single();
+        if (error) { Layout.handleError(error, 'Журнал сверок'); return; }
+        lastCheck = data;
+        render();
     }
 
     function recon() {
@@ -536,6 +595,8 @@ const Form3Checkout = (() => {
     // уверенные связки анкет — связать само, и тут же вернуть на портал тех, кто заполнен.
     async function autoSync() {
         await loadKnown();
+        const reverted = await revertHanging();
+        if (reverted.length) await load();
         analyze();
         render();
         const sure = links.filter(l => l.sure);
@@ -549,6 +610,8 @@ const Form3Checkout = (() => {
         if (sure.length || stale.length) await load();
         if (sure.length) log.push({ ok: true, text: `Связано с анкетами портала: ${sure.map(l => nameOf(l.it.v)).join(', ')}` });
         if (stale.length) log.push({ ok: true, text: `Уже выписаны на портале — отмечено в ШРСК: ${stale.map(it => nameOf(it.v)).join(', ')}` });
+        if (reverted.length) log.push({ ok: false, text: `⚠ Были отмечены выписанными, а на портале висят — отметка снята, снова в очереди: ${reverted.join(', ')}` });
+        await saveCheck(reverted.length);
         sendQueue(true);
     }
 
@@ -1065,7 +1128,7 @@ const Form3Checkout = (() => {
                 case 'bookmarks': document.querySelector('[data-tab="bookmarks"]')?.click(); break;
                 case 'save': saveRow(i); break;
                 case 'manual':
-                    if (confirm(`${nameOf(items[i].v)}: выезд уже отмечен на портале вручную? Человек уйдёт из очереди.`))
+                    if (confirm(`${nameOf(items[i].v)}: выезд уже отмечен на портале вручную? Человек уйдёт из очереди.\n\nПри следующей сверке ШРСК проверит: если на портале он всё ещё не выписан — отметка снимется и он вернётся в очередь.`))
                         markDone([items[i]], `Выписан на портале вручную — отмечено ${new Date().toLocaleString('ru-RU')}`);
                     break;
                 case 'link': linkChosen(); break;
