@@ -3171,6 +3171,16 @@ async function deleteResident() {
     if (!canEditTimeline()) return;
     if (!confirm(Layout.t('confirm_delete_entry'))) return;
 
+    // Начисления к записи (ВГ 02.12): после удаления они теряют проживание, и на новой записи
+    // того же человека загорается серый $ «не начислено», хотя оплата есть. Спросить ещё раз.
+    const { data: charges } = await Layout.db.rpc('resident_charges_brief', { p_resident: currentResident.id });
+    if (charges?.length) {
+        const list = charges.map(c => `• ${c.description} — ${Number(c.amount).toLocaleString('ru-RU')} ${c.currency_code}`).join('\n');
+        const msg = `⚠ ${tf('timeline_delete_has_charges', 'К этой записи привязаны начисления')}:\n${list}\n\n`
+            + tf('timeline_delete_has_charges_hint', 'После удаления они останутся у человека без проживания, и на шахматке появится $. Лучше изменить даты этой записи, а не удалять её. Всё равно удалить?');
+        if (!confirm(msg)) return;
+    }
+
     const { error } = await Layout.db
         .from('residents')
         .delete()
