@@ -1668,6 +1668,10 @@ function showExtendScreen() {
     document.getElementById('extendFrom').value = res.check_out || DateUtils.todayAshramISO();
     document.getElementById('extendTo').value = '';
     document.getElementById('extendMeals').checked = true;
+    // Время выезда и «куда едет» — сразу здесь: без них продолжение уходит без времени (ВГ 02.12)
+    ArrivalTime.set(document.getElementById('extendDepartureTime'), {});
+    document.getElementById('extendNextDestWrap').classList.toggle('hidden', !askDestination(res));
+    document.getElementById('extendNextDestination').value = res.next_destination || '';
 }
 
 async function extendAsGuest() {
@@ -1684,13 +1688,16 @@ async function extendAsGuest() {
         Layout.showNotification(tf('timeline_checkout_before_checkin', 'Выезд не может быть раньше заезда'), 'error');
         return;
     }
+    const dep = ArrivalTime.get(document.getElementById('extendDepartureTime')).time;
+    if (!dep && !confirm(tf('timeline_extend_no_time', 'Время выезда не указано — кухня и выписка не будут знать, когда человек уезжает. Продлить без времени?'))) return;
+    const dest = askDestination(res) ? document.getElementById('extendNextDestination').value.trim() : '';
     const { data: row, error: rErr } = await Layout.db.from('residents').select('*').eq('id', res.id).single();
     if (rErr) { Layout.handleError(rErr, tf('timeline_extend_btn', 'Остаётся как гость')); return; }
     const { id, created_at, updated_at, ...copy } = row;
     const piece = { ...copy, retreat_id: null, category_id: GUEST_CATEGORY_ID, booking_id: null, continues_from: row.id,
         check_in: from, check_out: to, has_meals: document.getElementById('extendMeals').checked,
         early_checkin: false, arrival_time: null, keep_arrival_meal: false, kitchen_note: null,
-        late_checkout: false, departure_time: null, next_destination: null, notes: null,
+        late_checkout: false, departure_time: dep, next_destination: dest || row.next_destination || null, notes: null,
         cleaning_done: false, cleaning_skipped: false };
     // Сначала укорачиваем, потом вставляем продолжение — иначе на миг два места сразу (655)
     const { error: upErr } = await Layout.db.from('residents')

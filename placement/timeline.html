@@ -1464,11 +1464,18 @@
                         <span class="label-text" data-i18n="timeline_extend_from">Гость с</span>
                         <input type="date" id="extendFrom" class="input input-bordered">
                     </label>
-                    <label class="form-control">
-                        <span class="label-text" data-i18n="timeline_checkout_date">Дата выезда</span>
+                    <div class="form-control">
+                        <label for="extendTo" class="label-text" data-i18n="timeline_checkout_date">Дата выезда</label>
                         <input type="date" id="extendTo" class="input input-bordered">
-                    </label>
+                        <!-- время выезда — для кухни, уборки и выписки FRRO (ВГ 02.12) -->
+                        <div id="extendDepartureTime" data-arrival-time="out" class="mt-1"></div>
+                    </div>
                 </div>
+                <!-- Иностранец: «куда едет» — подставится при выселении и в Form III -->
+                <label id="extendNextDestWrap" class="form-control hidden mb-3">
+                    <span class="label-text" data-i18n="timeline_frro_next_destination">Куда едет (город, страна)</span>
+                    <input type="text" id="extendNextDestination" class="input input-bordered input-sm" placeholder="Delhi / Moscow">
+                </label>
                 <label class="label cursor-pointer justify-start gap-2">
                     <input type="checkbox" id="extendMeals" class="checkbox checkbox-sm checkbox-primary" checked>
                     <span class="label-text" data-i18n="timeline_extend_meals">Прасад у нас</span>
@@ -1503,7 +1510,7 @@
     <script src="../js/house-guard.js?v=5"></script>
     <script src="../js/arrival-time.js?v=2"></script>
     <script src="../js/group-booking.js?v=21"></script>
-    <script src="../js/pages/timeline.js?v=121"></script>
+    <script src="../js/pages/timeline.js?v=122"></script>
 
 </body>
 </html>
