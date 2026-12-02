@@ -805,7 +805,16 @@ const Form3Checkout = (() => {
             const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
             const RE_ID = /\b\d{6}(?=[A-Z0-9]{0,5}[A-Z])[A-Z0-9]{6}\b/;
             if (window.__srskCo && window.__srskCo.busy) { alert('Выписка уже идёт — дождитесь конца.'); return; }
-            const w = window.open(SRSK + '/reception/form3.html#frro-checkout', 'srsk_frro');
+            // Окно ШРСК — маленькое отдельное сбоку, портал остаётся перед глазами (ВГ 02.12: вкладка перебрасывала).
+            // Уже открыто — берём то же окно без перезагрузки; новое (about:blank) — ведём на ШРСК
+            const feat = 'popup,width=560,height=760,left=' + Math.max(0, screen.availWidth - 580) + ',top=40';
+            const w = window.open('', 'srsk_frro', feat);
+            let fresh = false;
+            if (w) {
+                try { fresh = w.location.href === 'about:blank'; } catch (e) { fresh = false; }   // чужой origin — это уже ШРСК
+                if (fresh) w.location.href = SRSK + '/reception/form3.html#frro-checkout';
+                try { window.focus(); } catch (e) {}
+            }
             if (!w) { alert('Браузер не дал открыть ШРСК — разрешите всплывающие окна для портала и нажмите закладку ещё раз.'); return; }
             const st = window.__srskCo = { busy: false, w: w };
 
@@ -1152,6 +1161,8 @@ const Form3Checkout = (() => {
                 for (let k = 0; k < 90 && !got; k++) {
                     if (w.closed) { say('Окно ШРСК закрыто — нажмите закладку ещё раз.'); return; }
                     w.postMessage({ srskFrro: 1, type: 'pending', rows: p.rows, total: p.total, at: at }, SRSK);
+                    // окно ШРСК открыто на другой странице и молчит — переводим на «Выписку»
+                    if (k === 4 && !fresh) try { w.location.href = SRSK + '/reception/form3.html#frro-checkout'; } catch (e) {}
                     await sleep(1000);
                 }
                 if (!got) say('ШРСК не ответил за 90 секунд. Войдите в ШРСК в открывшемся окне и нажмите закладку ещё раз.');
