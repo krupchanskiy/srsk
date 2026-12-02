@@ -23,6 +23,8 @@ const Form3Checkout = (() => {
     let query = '';
     let portal = null;  // { source, rows, total, at } — список PENDING FOR CHECKOUT с портала
     let links = [], stale = [], notFound = [];
+    const rejected = new Set();   // «Нет, не он(а)» в сверке: «анкета|человек» — больше не предлагать
+    const keyOf = it => it.v.id || it.last.id;
     // Карточки по данным портала (ВГ 30.11): нашли по имени → карточка неполная → берём данные анкеты с портала
     const cardJobs = new Map();   // form3_id → { resId, guest } — ждём данные анкеты от закладки
     let dupes = [];               // { form3_id, job, data, candidates } — похожие карточки, решает человек
@@ -362,7 +364,7 @@ const Form3Checkout = (() => {
             const pass = (it.doc?.passport_number || '').replace(/\s/g, '').toUpperCase();
             // Имя (латиницей) — при любой дате заезда: на портале дата бывает фактической, не как в шахматке (ВГ 30.11);
             // близкая дата только поднимает выше и делает связку уверенной
-            const cands = rows.filter(r => !usedIds.has(r.id)).map(r => {
+            const cands = rows.filter(r => !usedIds.has(r.id) && !rejected.has(r.id + '|' + keyOf(it))).map(r => {
                 const their = tokens(r.name);
                 const hit = our.filter(t => their.some(x => near(t, x))).length;
                 const passOk = !!pass && !!r.passport && r.passport.replace(/\s/g, '').toUpperCase() === pass;
@@ -476,7 +478,7 @@ const Form3Checkout = (() => {
             if (markedAt && new Date(markedAt).getTime() > listAt) continue;   // выписали после этого списка
             if (markedAt) out.hanging.push({ r, it });
             else if (it) (it.ended ? out.queue : out.live).push({ r, it });
-            else if (links.some(l => l.row.id === r.id)) out.confirm.push({ r });
+            else if (links.some(l => l.row.id === r.id)) out.confirm.push({ r, l: links.find(l => l.row.id === r.id) });
             else if (kn) out.old.push({ r });
             else out.unknown.push({ r });
         }
@@ -510,12 +512,26 @@ const Form3Checkout = (() => {
         return `<div class="rounded-lg p-3 border ${bad ? 'border-error bg-error/5' : 'border-success bg-success/5'}">
             <div class="font-semibold">Сверка с порталом: невыписанных там ${portal.rows.length} — ${bad ? `<span class="text-error">не сходится ${bad}</span>` : '<span class="text-success">всё сходится ✓</span>'}</div>
             <div class="text-sm">Живут у нас: <b>${c.live.length}</b> · уехали, в очереди на выписку: <b>${c.queue.length}</b></div>
-            ${sec('Ждут «Да, это он(а)»', c.confirm, 'Нашлись по имени, но не уверенно — подтвердите в таблице выше.')}
+            ${sec('Ждут «Да, это он(а)»', c.confirm, 'Нашлись по имени, но не уверенно (дата заезда далеко или похожих несколько). Проверьте и ответьте прямо здесь.',
+                x => `${pr(x)} → это <b>${e(labelOf(x.l.it.v))}</b> <span class="text-xs opacity-70">(${fmtDate(x.l.it.stay.check_in)}→${fmtDate(x.l.it.date)}${x.l.it.ended ? '' : ', живёт'}; ${e(x.l.why)})</span>?
+                    <button class="btn btn-xs btn-primary" data-co="yes" data-id="${e(x.r.id)}">Да, это он(а)</button>
+                    <button class="btn btn-xs btn-ghost" data-co="no" data-id="${e(x.r.id)}">Нет, не он(а)</button>`)}
             ${sec('В ШРСК отмечены выписанными, а на портале висят', c.hanging, 'Отметку поставили, а на портале выписка не прошла (например, «Выписан вручную» без выписки на портале). Выпишите на портале.',
                 x => `${pr(x)}${x.it ? ' — ' + e(labelOf(x.it.v)) : ''}`)}
             ${sec('Анкета в ШРСК есть, а проживания за последний месяц нет', c.old, 'Уехали давно — выпишите на портале по учётной книге.')}
             ${sec('В ШРСК не опознаны', c.unknown, 'Анкета ни с кем у нас не связана. Выберите человека — анкета привяжется: уехал — встанет в очередь на выписку, живёт — выпишется, когда уедет.', x => pr(x) + pick(x))}
         </div>`;
+    }
+
+    async function confirmLink(id) {
+        const l = links.find(x => x.row.id === id);
+        if (!l) return;
+        await linkList([l], true);
+        askDetails([l]);
+        await loadKnown();
+        await load();
+        log.push({ ok: true, text: `Подтверждено: ${labelOf(l.it.v)} → ${id}` });
+        sendQueue(true);
     }
 
     async function pickLink(id) {
@@ -1139,6 +1155,12 @@ const Form3Checkout = (() => {
                     break;
                 case 'link': linkChosen(); break;
                 case 'pick': pickLink(b.dataset.id); break;
+                case 'yes': confirmLink(b.dataset.id); break;
+                case 'no': {
+                    const l = links.find(x => x.row.id === b.dataset.id);
+                    if (l) { rejected.add(l.row.id + '|' + keyOf(l.it)); analyze(); render(); }
+                    break;
+                }
                 case 'stale':
                     if (confirm(`Отметить выписанными ${stale.length} чел.? На портале их уже нет среди невыписанных.`))
                         markDone(stale, `На портале уже не в PENDING FOR CHECKOUT — выписан раньше (сверка ${new Date().toLocaleDateString('ru-RU')})`);
