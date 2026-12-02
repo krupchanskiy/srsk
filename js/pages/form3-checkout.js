@@ -36,7 +36,7 @@ const Form3Checkout = (() => {
     async function load() {
         const today = DateUtils.toISO(new Date());
         const from = DateUtils.toISO(new Date(Date.now() - LOOKBACK_DAYS * DAY));
-        const cols = 'id, vaishnava_id, check_in, check_out, arrival_time, departure_time, next_destination, arrived_at, arrived_auto, has_housing, status, rooms(number, buildings(name_ru, name_en, name_hi))';
+        const cols = 'id, vaishnava_id, check_in, check_out, arrival_time, departure_time, next_destination, arrived_at, arrived_auto, has_housing, status, form3_skip_checkout, rooms(number, buildings(name_ru, name_en, name_hi))';
 
         const { data: res, error } = await Layout.db.from('residents').select('vaishnava_id')
             .not('vaishnava_id', 'is', null).neq('status', 'cancelled')
@@ -96,6 +96,8 @@ const Form3Checkout = (() => {
                     (stay.rows.some(r => r.id === en.resident_id) ||
                      (en.arrival_date && en.arrival_date >= stay.check_in && en.arrival_date <= stay.check_out))) ||
                     bnEntries.find(en => stay.rows.some(r => r.id === en.resident_id)) || null;
+                // «Не выписывать в Form III» у проживания (849) — не висит в очереди, если ещё не выписан
+                if (!entry?.checkout_marked_at && stay.rows.some(r => r.form3_skip_checkout)) continue;
                 const time = last.departure_time ? last.departure_time.slice(0, 5) : null;
                 const moment = time ? new Date(`${stay.check_out}T${time}`) : DateUtils.parseDate(stay.check_out);
                 items.push({
@@ -107,6 +109,7 @@ const Form3Checkout = (() => {
             }
         }
         for (const r of bnRows) {
+            if (r.form3_skip_checkout && !bnEntries.find(en => en.resident_id === r.id)?.checkout_marked_at) continue;
             const time = r.departure_time ? r.departure_time.slice(0, 5) : null;
             const moment = time ? new Date(`${r.check_out}T${time}`) : DateUtils.parseDate(r.check_out);
             items.push({

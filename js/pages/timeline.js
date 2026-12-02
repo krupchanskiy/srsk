@@ -86,6 +86,7 @@ let periodResidents = [];         // все проживания периода 
 let cancelledDealsSet = new Set(); // `${vaishnava_id}_${retreat_id}` — все сделки человека по ретриту отменены
 let specialNeedsMap = new Map();   // `${vaishnava_id}_${retreat_id}` — особые потребности из CRM
 let mealSkipsMap = new Map();      // resident_id → Map(d → {b, l}) — пропуски питания (отлучки, мигр. 627)
+let roomPlaceMap = new Map();      // room_id → «Здание №N» — строка «переехал» в окне проживания (849)
 
 // Флаг права на редактирование таймлайна
 const canEditTimeline = () => window.hasPermission?.('edit_timeline') ?? false;
@@ -247,6 +248,8 @@ async function loadTimelineData() {
     const residents = residentsRes.data || [];
     selfAccommodated = residents.filter(r => !r.room_id);
     periodResidents = residents;
+    const bName = new Map((buildingsData || []).map(b => [b.id, Layout.getName(b)]));
+    roomPlaceMap = new Map(rooms.map(r => [r.id, { building: bName.get(r.building_id) || '', room: r.number }]));
     const retreats = retreatsRes.data || [];
     periodRetreats = retreats;
     retreatTags = computeRetreatTags(retreats);
@@ -2702,6 +2705,30 @@ function openResidentModal(guestData, buildingName, roomName) {
         }
     }
 
+    // Переезд в другой номер (849): у прежней записи — куда и с какого дня, у новой — откуда
+    {
+        const next = periodResidents.find(r => r.moved_from === res.id && r.status !== 'cancelled');
+        const prev = res.moved_from && periodResidents.find(r => r.id === res.moved_from);
+        const fill = (key, def, r, date) => {
+            const p = roomPlaceMap.get(r.room_id) || {};
+            return tf(key, def).replace('{date}', DateUtils.formatShort(date))
+                .replace('{building}', p.building || '').replace('{room}', p.room || '');
+        };
+        if (next) infoHtml += `<div class="alert alert-info py-2 px-3 my-2 text-sm">${Layout.escapeHtml(fill('timeline_moved_to', 'С {date} — {building} №{room} (переехал)', next, next.check_in))}</div>`;
+        if (prev) infoHtml += `<div class="alert alert-info py-2 px-3 my-2 text-sm">${Layout.escapeHtml(fill('timeline_moved_from', 'До {date} — {building} №{room} (переезд)', prev, prev.check_out))}</div>`;
+    }
+
+    // Исключения Form III (849, ВГ 02.12): не подавать прибытие / не выписывать — в исключительных случаях
+    if (askDestination(res) && !isBooking) {
+        const dis = canEditTimeline() ? '' : 'disabled';
+        const box = (field, key, def) => `<label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" class="checkbox checkbox-xs" ${res[field] ? 'checked' : ''} ${dis}
+                onchange="setForm3Skip('${field}', this.checked)"> ${Layout.escapeHtml(tf(key, def))}</label>`;
+        infoHtml += `<div class="flex flex-wrap gap-x-4 gap-y-1 text-sm my-2">
+            ${box('form3_skip_arrival', 'timeline_form3_skip_arrival', 'Не подавать прибытие в Form III')}
+            ${box('form3_skip_checkout', 'timeline_form3_skip_checkout', 'Не выписывать в Form III')}</div>`;
+    }
+
     // Две части одной полосы (844): у первой — когда и до какого числа гостем, у продолжения — до какой даты группа
     {
         const { cont, pred } = stayPartners(res);
@@ -4062,12 +4089,38 @@ async function showMoveScreen() {
     document.getElementById('extendScreen').classList.add('hidden');
     document.getElementById('moveGuestName').textContent = currentResident.name;
 
+    // Переезд с даты (849): по умолчанию — сегодня, если человек уже живёт; иначе — с заезда (весь период)
+    const res0 = currentResident.rawData;
+    const fromEl = document.getElementById('moveFrom');
+    const lastDay = res0.check_out ? DateUtils.toISO(new Date(DateUtils.parseDate(res0.check_out).getTime() - 864e5)) : '';
+    const today = DateUtils.todayAshramISO();
+    fromEl.min = res0.check_in;
+    fromEl.max = lastDay || '';
+    fromEl.value = today > res0.check_in && (!lastDay || today <= lastDay) ? today : res0.check_in;
+    if (!fromEl._bound) {
+        fromEl._bound = true;
+        fromEl.addEventListener('change', () => loadMoveRooms());
+    }
+    await loadMoveRooms();
+}
+
+// Дата переезда из окна (849); пусто или раньше заезда — с заезда, т.е. весь период
+function moveFromDate() {
+    const res = currentResident.rawData;
+    const v = document.getElementById('moveFrom').value;
+    return v && v > res.check_in && (!res.check_out || v < res.check_out) ? v : res.check_in;
+}
+
+async function loadMoveRooms() {
+    if (!currentResident) return;
     // Загружаем список номеров
     const roomsList = document.getElementById('roomsList');
     roomsList.innerHTML = `<div class="text-center py-4">${t('timeline_loading')}</div>`;
 
     const res = currentResident.rawData;
-    const checkIn = res.check_in;
+    const checkIn = moveFromDate();
+    // Цена — только у гостей без события в номере: у ретрита и группы цена в сделке / листе группы
+    document.getElementById('movePriceRow').classList.toggle('hidden', !(checkIn > res.check_in && !res.retreat_id && res.room_id));
     const checkOut = res.check_out || '2099-12-31'; // если нет даты выезда
 
     // Получаем здания, номера и текущих резидентов
@@ -4187,13 +4240,48 @@ async function showMoveScreen() {
     roomsList.innerHTML = html;
 }
 
+// Галочки Form III у проживания (849): сохраняем сразу; у переезда — на всех частях заезда
+async function setForm3Skip(field, on) {
+    if (!currentResident || !canEditTimeline() || !['form3_skip_arrival', 'form3_skip_checkout'].includes(field)) return;
+    const res = currentResident.rawData;
+    const ids = new Set([res.id]);
+    // вся цепочка переездов этого человека: назад по moved_from и вперёд по ссылкам на себя
+    for (let r = res; r?.moved_from; r = periodResidents.find(x => x.id === r.moved_from)) ids.add(r.moved_from);
+    for (let grew = true; grew;) {
+        grew = false;
+        for (const x of periodResidents) if (x.moved_from && ids.has(x.moved_from) && !ids.has(x.id)) { ids.add(x.id); grew = true; }
+    }
+    const { error } = await Layout.db.from('residents').update({ [field]: on }).in('id', [...ids]);
+    if (error) { Layout.handleError(error, 'Form III'); return; }
+    periodResidents.filter(x => ids.has(x.id)).forEach(x => { x[field] = on; });
+    res[field] = on;
+}
+
 // Перенос резидента в другой номер
 async function moveToRoom(newRoomId) {
     if (!currentResident) return;
     if (!canEditTimeline()) return;
     // Перенос в номер Гостевого дома на ночи ретрита «весь Гостевой дом» (668)
     const moved = currentResident.rawData || {};
-    if (!(await HouseGuard.confirmSave([{ room_id: newRoomId, check_in: moved.check_in, check_out: moved.check_out, retreat_id: moved.retreat_id }]))) return;
+    const from = moveFromDate();
+    if (!(await HouseGuard.confirmSave([{ room_id: newRoomId, check_in: from, check_out: moved.check_out, retreat_id: moved.retreat_id }]))) return;
+
+    // Переезд с даты (849): до неё — прежний номер, с неё — новый; Form III склеивает в один заезд
+    if (from > moved.check_in) {
+        const room = (Cache.get?.('buildings_with_rooms') || []).flatMap(b => b.rooms || []).find(r => r.id === newRoomId);
+        const q = tf('timeline_move_confirm', 'Переезд с {date} в №{room}: до этой даты — прежний номер, с неё — новый. Выписки в Form III не будет. Переселить?')
+            .replace('{date}', DateUtils.formatShort(from)).replace('{room}', room?.number || '');
+        if (!confirm(q)) return;
+        const keep = document.querySelector('input[name="movePrice"]:checked')?.value !== 'new';
+        const { error: mErr } = await Layout.db.rpc('resident_move_room', {
+            p_resident: currentResident.id, p_room: newRoomId, p_from: from, p_keep_price: keep });
+        if (mErr) { Layout.handleError(mErr, t('timeline_move')); return; }
+        document.getElementById('residentModal').close();
+        await loadTimelineData();
+        renderTable();
+        loadStayAlerts();
+        return;
+    }
 
     const { error } = await Layout.db
         .from('residents')
@@ -5526,9 +5614,11 @@ async function loadStayAlerts() {
     let notOut = notOutRes.data || [];
     // Первая часть «остаётся как гость» (844) — человек живёт дальше по продолжению, это не «не выселен»
     if (notOut.length) {
-        const { data: conts } = await Layout.db.from('residents').select('continues_from')
-            .in('continues_from', notOut.map(r => r.id)).neq('status', 'cancelled');
-        const continued = new Set((conts || []).map(c => c.continues_from));
+        // …и прежний номер переезда (849) — живёт дальше в новом
+        const ids = notOut.map(r => r.id).join(',');
+        const { data: conts } = await Layout.db.from('residents').select('continues_from, moved_from')
+            .or(`continues_from.in.(${ids}),moved_from.in.(${ids})`).neq('status', 'cancelled');
+        const continued = new Set((conts || []).flatMap(c => [c.continues_from, c.moved_from]).filter(Boolean));
         notOut = notOut.filter(r => !continued.has(r.id));
     }
     // Групповая бронь без номера — одной строкой «Группа X · N мест», а не N одинаковых имён

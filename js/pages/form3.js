@@ -39,7 +39,7 @@ const Form3 = (() => {
         const weekAgo = DateUtils.toISO(new Date(Date.now() - 7 * 24 * HOUR));
 
         const { data: res, error } = await Layout.db.from('residents')
-            .select('id, vaishnava_id, check_in, check_out, arrival_time, departure_time, arrived_at, arrived_auto, has_housing, status, rooms(number, buildings(name_ru, name_en, name_hi)), retreats(name_ru, name_en, name_hi)')
+            .select('id, vaishnava_id, check_in, check_out, arrival_time, departure_time, arrived_at, arrived_auto, has_housing, status, form3_skip_arrival, rooms(number, buildings(name_ru, name_en, name_hi)), retreats(name_ru, name_en, name_hi)')
             .not('vaishnava_id', 'is', null)
             .neq('status', 'cancelled')
             .lte('check_in', today)
@@ -55,7 +55,7 @@ const Form3 = (() => {
         // Все строки этих людей — чтобы склеить заезд, начавшийся раньше недели назад или продолжающийся дальше
         const [allRes, vs, docs, entries, blds] = await Promise.all([
             Layout.db.from('residents')
-                .select('id, vaishnava_id, check_in, check_out, arrival_time, departure_time, arrived_at, arrived_auto, has_housing, status, rooms(number, buildings(name_ru, name_en, name_hi)), retreats(name_ru, name_en, name_hi)')
+                .select('id, vaishnava_id, check_in, check_out, arrival_time, departure_time, arrived_at, arrived_auto, has_housing, status, form3_skip_arrival, rooms(number, buildings(name_ru, name_en, name_hi)), retreats(name_ru, name_en, name_hi)')
                 .in('vaishnava_id', ids).neq('status', 'cancelled').order('check_in'),
             Layout.db.from('vaishnavas')
                 .select('id, spiritual_name, first_name, last_name, citizenship, birth_date, gender, visa_type, visa_expiry, indian_phone, phone, email, photo_url')
@@ -87,6 +87,8 @@ const Form3 = (() => {
                 const entry = entries.data.find(en => en.vaishnava_id === vid &&
                     (stay.rows.some(r => r.id === en.resident_id) ||
                      (en.arrival_date && en.arrival_date >= stay.check_in && en.arrival_date <= stay.check_out))) || null;
+                // «Не подавать прибытие в Form III» у проживания (849) — не висит в списке, если ещё не подан
+                if (!entry?.submitted_at && stay.rows.some(r => r.form3_skip_arrival)) continue;
                 const p = { v, doc: docByV.get(vid) || null, entry, stay };
                 if (v.citizenship === 'IND') continue;
                 if (!v.citizenship) { if (!stay.self) unknown.push(p); continue; }

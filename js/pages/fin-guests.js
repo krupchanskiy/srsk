@@ -409,8 +409,22 @@ async function initForm(v) {
     }
     // Договорённости места (731) и время выезда из шахматки — для доплаты за поздний выезд
     const [ag, { data: место }] = await Promise.all([FinAgreement.load([v.resident_id]),
-        Layout.db.from('residents').select('departure_time, arrival_time').eq('id', v.resident_id).maybeSingle()]);
+        Layout.db.from('residents').select('departure_time, arrival_time, moved_from, move_keep_price').eq('id', v.resident_id).maybeSingle()]);
     f.ag = ag[v.resident_id] || {};
+    // Переезд «цена как в прежнем номере» (849): расчёт — по прежнему номеру; его договорённости уже перенесены
+    if (место?.moved_from && место.move_keep_price && v.room_id) {
+        const { data: пр } = await Layout.db.from('residents')
+            .select('check_out, whole_room, rooms(number, capacity, building_id, buildings(name_ru))').eq('id', место.moved_from).maybeSingle();
+        if (пр?.rooms) {
+            const тип0 = типНомера({ capacity: пр.rooms.capacity, room: пр.rooms.number, building_id: пр.rooms.building_id });
+            if (тип0) {
+                f.roomType = тип0;
+                f.roomPrice = Number(тип0.price) || 0;
+                if (!v.whole_room) f.people = Math.max(Number(тип0.capacity) || Number(пр.rooms.capacity) || 1, 1);
+            }
+            f.movedNote = `Цена как в прежнем номере: ${пр.rooms.buildings?.name_ru || ''} №${пр.rooms.number} (переезд ${дата(пр.check_out)})`;
+        }
+    }
     f.peopleCalc = f.people;
     f.roomPriceCalc = f.roomPrice;
     применитьДоговорённости(f);
@@ -639,6 +653,7 @@ function renderForms() {
             ${personHtml(rid, f)}
             ${!v.room_id ? `<div class="text-xs opacity-60 mb-3">Живёт самостоятельно — за жильё не начисляется</div>` : `
             <div class="text-xs font-semibold uppercase opacity-60 mb-1">Проживание</div>
+            ${f.movedNote ? `<div class="text-xs opacity-70 mb-1">${e(f.movedNote)}</div>` : ''}
             <div class="flex flex-wrap items-center gap-1 text-sm mb-3">
                 <input type="number" min="0" step="1" class="input input-bordered input-xs w-16" data-gc-f="${rid}" data-k="nights" value="${f.nights}"> ноч. ×
                 (<input type="number" min="0" step="50" class="input input-bordered input-xs w-24" data-gc-f="${rid}" data-k="roomPrice" value="${f.roomPrice}" title="Цена номера за сутки">
