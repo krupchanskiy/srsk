@@ -3217,9 +3217,18 @@ async function undoCheckout() {
     const past = res.check_out && res.check_out < today;
     if (!confirm(tf('timeline_undo_checkout_confirm', 'Вернуть «{name}» как живущего? Выселение отменится, даты останутся.').replace('{name}', currentResident.name)
         + (past ? '\n\n' + tf('timeline_undo_checkout_past', 'Дата выезда уже прошла — после этого поправьте её в «Изменить даты».') : ''))) return;
-    const { error } = await Layout.db.from('residents').update({ status: 'confirmed' })
+    // Выезд прошёл — значит, его не было: время/«куда едет» того выезда убираем, иначе «Выписка» Form III
+    // отправит на портал старое время с новой датой (ВГ 02.12)
+    const upd = past ? { status: 'confirmed', departure_time: null, next_destination: null } : { status: 'confirmed' };
+    const { error } = await Layout.db.from('residents').update(upd)
         .eq('id', res.id).eq('status', 'checked_out');
     if (error) { Layout.handleError(error, tf('timeline_undo_checkout', 'Отменить выселение')); return; }
+    if (past) {
+        // И в анкете Form III, пока она не выписана на портале (у не-суперпользователей RLS просто ничего не тронет)
+        await Layout.db.from('form3_entries').update({ checkout_at: null, next_destination: null, updated_at: new Date().toISOString() })
+            .eq('resident_id', res.id).is('checkout_marked_at', null);
+        res.departure_time = null; res.next_destination = null;
+    }
     res.status = 'confirmed';
     await loadTimelineData();
     renderTable();
