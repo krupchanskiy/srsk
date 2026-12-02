@@ -281,6 +281,7 @@ const Form3Checkout = (() => {
                 ${l.it.known || l.it.byName ? '' : `<div class="text-xs">гражданство в ШРСК не указано → ${e(isoOf(l.row.nationality) || 'выбрать вручную')}</div>`}</td>
             <td class="text-xs">${e(l.why)}${l.sure ? '' : ' <span class="text-warning">⚠ проверьте</span>'}</td></tr>`).join('');
         return `<div class="bg-base-100 rounded-lg p-4 mb-4 space-y-3 border border-primary">
+            ${reconPanel()}
             <div class="font-semibold">Портал FRRO: невыписанных ${portal.rows.length}${portal.total != null ? ` из ${portal.total}` : ''} (список на ${fmtAt(new Date(portal.at))})</div>
             ${full ? '' : '<div class="alert alert-warning text-sm">⚠ С портала пришёл неполный список — «уже выписаны» не проверяю. Нажмите закладку ещё раз.</div>'}
             ${links.length ? `<div><div class="font-medium mb-1">Анкеты без номера в ШРСК — нашлись на портале по имени (подтвердить можно и на панели портала):</div>
@@ -351,7 +352,8 @@ const Form3Checkout = (() => {
             const tie = cands.length > 1 && cands[1].score === best.score;
             links.push({
                 it, row: best.r,
-                sure: !tie && (best.passOk || best.hit >= 2) && best.dd === 0,
+                // ±3 дня: на портале дата заезда — по правилу FRRO, обычно на 1–2 дня позже шахматки (02.12: так повисли 25 чел. группы 12.11)
+                sure: !tie && (best.passOk || best.hit >= 2) && best.dd <= 3,
                 why: [best.passOk ? 'паспорт совпал' : `имя совпало (${best.hit} из ${our.length})`,
                     best.dd === 0 ? 'заезд тот же' : best.dd <= 1 ? 'заезд ±1 день' : best.dd < 99 ? `заезд отличается на ${Math.round(best.dd)} дн.` : 'дата заезда на портале не прочиталась',
                     tie ? `ещё ${cands.length - 1} похожих` : ''].filter(Boolean).join(', ')
@@ -389,6 +391,80 @@ const Form3Checkout = (() => {
             const d = dupes.find(x => x.form3_id === m.form3_id);
             if (d) resolveDupe(d, m.existing || null);
         }
+    }
+
+    // ==================== СВЕРКА: КАЖДАЯ НЕВЫПИСАННАЯ АНКЕТА ПОРТАЛА ВИДНА В ШРСК ====================
+    // ВГ 02.12: «чтобы была система проверки, что действительно всё проведено». Раньше сверка шла только
+    // от ШРСК к порталу — анкеты, не связанные ни с кем у нас, висели на портале невидимо (60 из 89).
+    async function loadKnown() {
+        const ids = portal.rows.map(r => r.id);
+        portal.known = new Map();
+        for (let i = 0; i < ids.length; i += 200) {
+            const { data, error } = await Layout.db.from('form3_entries')
+                .select('form3_id, checkout_marked_at').in('form3_id', ids.slice(i, i + 200));
+            if (error) { Layout.handleError(error, 'Сверка с порталом'); return; }
+            (data || []).forEach(x => portal.known.set(x.form3_id, x));
+        }
+    }
+
+    function recon() {
+        const out = { live: [], queue: [], confirm: [], hanging: [], old: [], unknown: [] };
+        const listAt = new Date(portal.at).getTime();
+        for (const r of portal.rows) {
+            const it = items.find(x => x.entry?.form3_id === r.id);
+            const kn = portal.known?.get(r.id);
+            const markedAt = it?.entry?.checkout_marked_at || kn?.checkout_marked_at;
+            if (markedAt && new Date(markedAt).getTime() > listAt) continue;   // выписали после этого списка
+            if (markedAt) out.hanging.push({ r, it });
+            else if (it) (it.ended ? out.queue : out.live).push({ r, it });
+            else if (links.some(l => l.row.id === r.id)) out.confirm.push({ r });
+            else if (kn) out.old.push({ r });
+            else out.unknown.push({ r });
+        }
+        return out;
+    }
+
+    // Кого из уехавших без анкеты можно связать с непознанной анкетой: заезд ±7 дней
+    const freeItems = () => items.filter(it => it.ended && !marked(it) && !it.entry?.form3_id && !links.some(l => l.it === it));
+
+    function reconPanel() {
+        if (!portal?.known) return '';
+        const c = recon();
+        const bad = c.confirm.length + c.hanging.length + c.old.length + c.unknown.length;
+        const pr = x => `${e(x.r.name)} <span class="font-mono text-xs opacity-70">${e(x.r.id)}</span> <span class="text-xs opacity-70">заезд ${fmtDate(x.r.arrival)}</span>`;
+        const free = freeItems();
+        const pick = x => {
+            const opts = free.filter(it => x.r.arrival && dayDiff(it.stay.check_in, x.r.arrival) <= 7)
+                .map(it => `<option value="${items.indexOf(it)}">${e(labelOf(it.v))} · ${fmtDate(it.stay.check_in)}→${fmtDate(it.date)}</option>`).join('');
+            return opts ? ` <select class="select select-bordered select-xs" data-co-pick="${e(x.r.id)}"><option value="">это… (кто в ШРСК)</option>${opts}</select>
+                <button class="btn btn-xs" data-co="pick" data-id="${e(x.r.id)}">Связать</button>` : ' <span class="text-xs opacity-60">в ШРСК подходящих уехавших нет</span>';
+        };
+        const sec = (title, list, hint, fn = pr) => list.length ? `<div class="mt-2"><div class="font-medium">⚠ ${title} (${list.length})</div>
+            ${hint ? `<div class="text-xs opacity-70">${hint}</div>` : ''}
+            <div class="text-sm space-y-1 mt-1">${list.map(x => `<div>${fn(x)}</div>`).join('')}</div></div>` : '';
+        return `<div class="rounded-lg p-3 border ${bad ? 'border-error bg-error/5' : 'border-success bg-success/5'}">
+            <div class="font-semibold">Сверка с порталом: невыписанных там ${portal.rows.length} — ${bad ? `<span class="text-error">не сходится ${bad}</span>` : '<span class="text-success">всё сходится ✓</span>'}</div>
+            <div class="text-sm">Живут у нас: <b>${c.live.length}</b> · уехали, в очереди на выписку: <b>${c.queue.length}</b></div>
+            ${sec('Ждут «Да, это он(а)»', c.confirm, 'Нашлись по имени, но не уверенно — подтвердите в таблице выше.')}
+            ${sec('В ШРСК отмечены выписанными, а на портале висят', c.hanging, 'Отметку поставили, а на портале выписка не прошла (например, «Выписан вручную» без выписки на портале). Выпишите на портале.',
+                x => `${pr(x)}${x.it ? ' — ' + e(labelOf(x.it.v)) : ''}`)}
+            ${sec('Анкета в ШРСК есть, а проживания за последний месяц нет', c.old, 'Уехали давно — выпишите на портале по учётной книге.')}
+            ${sec('В ШРСК не опознаны', c.unknown, 'Анкета ни с кем у нас не связана. Выберите человека — анкета привяжется, и он встанет в очередь на выписку.', x => pr(x) + pick(x))}
+        </div>`;
+    }
+
+    async function pickLink(id) {
+        const sel = document.querySelector(`[data-co-pick="${CSS.escape(id)}"]`);
+        const it = items[+sel?.value];
+        const r = portal.rows.find(x => x.id === id);
+        if (!it || !r || sel.value === '') { Layout.showNotification('Выберите человека', 'warning'); return; }
+        const l = { it, row: r, sure: true, why: 'выбрано вручную в сверке' };
+        await linkList([l], true);
+        askDetails([l]);
+        await loadKnown();
+        await load();
+        log.push({ ok: true, text: `Связано вручную: ${labelOf(it.v)} → ${id}` });
+        sendQueue(true);
     }
 
     // ==================== КАРТОЧКА ПО ДАННЫМ ПОРТАЛА ====================
@@ -459,6 +535,7 @@ const Form3Checkout = (() => {
     // Сразу после списка с портала (ВГ 27.11): уже выписанных на портале — отметить в ШРСК само,
     // уверенные связки анкет — связать само, и тут же вернуть на портал тех, кто заполнен.
     async function autoSync() {
+        await loadKnown();
         analyze();
         render();
         const sure = links.filter(l => l.sure);
@@ -992,6 +1069,7 @@ const Form3Checkout = (() => {
                         markDone([items[i]], `Выписан на портале вручную — отмечено ${new Date().toLocaleString('ru-RU')}`);
                     break;
                 case 'link': linkChosen(); break;
+                case 'pick': pickLink(b.dataset.id); break;
                 case 'stale':
                     if (confirm(`Отметить выписанными ${stale.length} чел.? На портале их уже нет среди невыписанных.`))
                         markDone(stale, `На портале уже не в PENDING FOR CHECKOUT — выписан раньше (сверка ${new Date().toLocaleDateString('ru-RU')})`);
