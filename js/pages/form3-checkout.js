@@ -290,10 +290,14 @@ const Form3Checkout = (() => {
 
     // ==================== СВЯЗЬ С ПОРТАЛОМ ====================
     function portalPanel(nReady) {
-        if (!portal) {
-            if (location.hash === '#frro-checkout')
-                return '<div class="alert mb-3 text-sm"><span class="loading loading-spinner loading-sm"></span> Жду список PENDING FOR CHECKOUT с портала…</div>';
-            // До закладки кнопки выписки нет — показываем, как до неё дойти
+        const wait = '<div class="alert mb-3 text-sm"><span class="loading loading-spinner loading-sm"></span> Жду список PENDING FOR CHECKOUT с портала…</div>';
+        if (!portal) return location.hash === '#frro-checkout' ? wait : howTo(nReady);
+        if (portal.offline) return (location.hash === '#frro-checkout' ? wait : howTo(nReady)) + portalBody(nReady);
+        return portalBody(nReady);
+    }
+
+    // До закладки кнопки выписки нет — показываем, как до неё дойти (и при сверке из базы — 02.12 инструкция пропадала)
+    function howTo(nReady) {
             return `<div class="bg-base-100 rounded-lg p-4 mb-4 border border-primary space-y-2">
                 <div class="font-semibold">Как выписать${nReady ? ` (готовы: ${nReady})` : ''}</div>
                 <ol class="list-decimal ml-5 text-sm space-y-1">
@@ -305,7 +309,9 @@ const Form3Checkout = (() => {
                 </ol>
                 <div class="text-xs opacity-70">Выписали на портале руками — нажмите «Выписан вручную» у человека, он уйдёт из очереди.</div>
             </div>`;
-        }
+    }
+
+    function portalBody(nReady) {
         const full = portal.total == null || portal.rows.length >= portal.total;
         const linkRows = links.map((l, k) => `<tr>
             <td><input type="checkbox" class="checkbox checkbox-sm" data-co-link="${k}" ${l.sure ? 'checked' : ''}></td>
