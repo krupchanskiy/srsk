@@ -2991,6 +2991,13 @@ function openResidentModal(guestData, buildingName, roomName) {
                 </svg>
                 ${t('timeline_move')}
             </button>`;
+            // «Переселить» с даты до даты (850): переехал в другой номер, Form III не выписывает
+            actionsHtml += `<button class="btn btn-info" data-action="show-resettle-screen">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
+                </svg>
+                ${e(tf('timeline_resettle', 'Переселить'))}
+            </button>`;
         }
         // «Остаётся как гость с …» (844): у места ретрита/группы в номере, ещё без продолжения
         if (!isCheckedOut && res.retreat_id && res.room_id && !stayPartners(res).cont) {
@@ -4079,8 +4086,12 @@ async function saveDates() {
 }
 
 // Показать экран выбора номера для перемещения
-async function showMoveScreen() {
+// «Перенос» (mode 'whole') — всё проживание целиком в другой номер (ошиблись при заселении);
+// «Переселить» (mode 'resettle', ВГ 02.12, мигр. 850) — с даты и до даты, прежний номер до даты переезда
+let moveMode = 'whole';
+async function showMoveScreen(mode = 'whole') {
     if (!currentResident) return;
+    moveMode = mode;
 
     document.getElementById('residentInfoScreen').classList.add('hidden');
     document.getElementById('moveScreen').classList.remove('hidden');
@@ -4088,27 +4099,38 @@ async function showMoveScreen() {
     document.getElementById('checkoutScreen').classList.add('hidden');
     document.getElementById('extendScreen').classList.add('hidden');
     document.getElementById('moveGuestName').textContent = currentResident.name;
+    const resettle = mode === 'resettle';
+    document.getElementById('moveTitle').textContent = resettle
+        ? tf('timeline_resettle_title', 'Переселить в другой номер') : tf('timeline_move_to_room', 'Перенос в номер');
+    document.getElementById('moveWholeHint').classList.toggle('hidden', resettle);
+    document.getElementById('moveFromBlock').classList.toggle('hidden', !resettle);
 
-    // Переезд с даты (849): по умолчанию — сегодня, если человек уже живёт; иначе — с заезда (весь период)
+    // Переселить: с сегодня (не раньше дня после заезда), до — прежний выезд; прошёл — пусто, впишут
     const res0 = currentResident.rawData;
     const fromEl = document.getElementById('moveFrom');
-    const lastDay = res0.check_out ? DateUtils.toISO(new Date(DateUtils.parseDate(res0.check_out).getTime() - 864e5)) : '';
+    const untilEl = document.getElementById('moveUntil');
+    const dayAfter = d => DateUtils.toISO(new Date(DateUtils.parseDate(d).getTime() + 864e5));
     const today = DateUtils.todayAshramISO();
-    fromEl.min = res0.check_in;
-    fromEl.max = lastDay || '';
-    fromEl.value = today > res0.check_in && (!lastDay || today <= lastDay) ? today : res0.check_in;
+    fromEl.min = dayAfter(res0.check_in);
+    fromEl.value = today > res0.check_in ? today : fromEl.min;
+    untilEl.min = dayAfter(fromEl.value);
+    untilEl.value = res0.check_out && res0.check_out > fromEl.value ? res0.check_out : '';
     if (!fromEl._bound) {
         fromEl._bound = true;
-        fromEl.addEventListener('change', () => loadMoveRooms());
+        fromEl.addEventListener('change', () => {
+            untilEl.min = fromEl.value ? dayAfter(fromEl.value) : '';
+            loadMoveRooms();
+        });
+        untilEl.addEventListener('change', () => loadMoveRooms());
     }
     await loadMoveRooms();
 }
 
-// Дата переезда из окна (849); пусто или раньше заезда — с заезда, т.е. весь период
-function moveFromDate() {
+// Период нового номера: «Перенос» — всё проживание, «Переселить» — с/до из окна
+function movePeriod() {
     const res = currentResident.rawData;
-    const v = document.getElementById('moveFrom').value;
-    return v && v > res.check_in && (!res.check_out || v < res.check_out) ? v : res.check_in;
+    if (moveMode !== 'resettle') return { from: res.check_in, until: res.check_out };
+    return { from: document.getElementById('moveFrom').value, until: document.getElementById('moveUntil').value || null };
 }
 
 async function loadMoveRooms() {
@@ -4118,10 +4140,11 @@ async function loadMoveRooms() {
     roomsList.innerHTML = `<div class="text-center py-4">${t('timeline_loading')}</div>`;
 
     const res = currentResident.rawData;
-    const checkIn = moveFromDate();
+    const period = movePeriod();
+    const checkIn = period.from || res.check_in;
     // Цена — только у гостей без события в номере: у ретрита и группы цена в сделке / листе группы
-    document.getElementById('movePriceRow').classList.toggle('hidden', !(checkIn > res.check_in && !res.retreat_id && res.room_id));
-    const checkOut = res.check_out || '2099-12-31'; // если нет даты выезда
+    document.getElementById('movePriceRow').classList.toggle('hidden', !(moveMode === 'resettle' && !res.retreat_id && res.room_id));
+    const checkOut = period.until || '2099-12-31'; // если нет даты выезда
 
     // Получаем здания, номера и текущих резидентов
     const [buildingsData, residentsRes] = await Promise.all([
@@ -4263,19 +4286,28 @@ async function moveToRoom(newRoomId) {
     if (!canEditTimeline()) return;
     // Перенос в номер Гостевого дома на ночи ретрита «весь Гостевой дом» (668)
     const moved = currentResident.rawData || {};
-    const from = moveFromDate();
-    if (!(await HouseGuard.confirmSave([{ room_id: newRoomId, check_in: from, check_out: moved.check_out, retreat_id: moved.retreat_id }]))) return;
+    const { from, until } = movePeriod();
+    if (!(await HouseGuard.confirmSave([{ room_id: newRoomId, check_in: from, check_out: until, retreat_id: moved.retreat_id }]))) return;
 
-    // Переезд с даты (849): до неё — прежний номер, с неё — новый; Form III склеивает в один заезд
-    if (from > moved.check_in) {
+    // «Переселить» (849–850): до даты переезда — прежний номер, с неё — новый до «до»; Form III — один заезд
+    if (moveMode === 'resettle') {
+        if (!from || from <= moved.check_in) {
+            Layout.showNotification(tf('timeline_move_bad_from', 'Дата переезда — после дня заезда'), 'error');
+            return;
+        }
+        if (!until || until <= from) {
+            Layout.showNotification(tf('timeline_checkout_before_checkin', 'Выезд не может быть раньше заезда'), 'error');
+            return;
+        }
         const room = (Cache.get?.('buildings_with_rooms') || []).flatMap(b => b.rooms || []).find(r => r.id === newRoomId);
-        const q = tf('timeline_move_confirm', 'Переезд с {date} в №{room}: до этой даты — прежний номер, с неё — новый. Выписки в Form III не будет. Переселить?')
-            .replace('{date}', DateUtils.formatShort(from)).replace('{room}', room?.number || '');
+        const q = tf('timeline_move_confirm', 'Переезд с {date} в №{room} до {until}: до этой даты — прежний номер, с неё — новый. Выписки в Form III не будет. Переселить?')
+            .replace('{date}', DateUtils.formatShort(from)).replace('{room}', room?.number || '')
+            .replace('{until}', DateUtils.formatShort(until));
         if (!confirm(q)) return;
         const keep = document.querySelector('input[name="movePrice"]:checked')?.value !== 'new';
         const { error: mErr } = await Layout.db.rpc('resident_move_room', {
-            p_resident: currentResident.id, p_room: newRoomId, p_from: from, p_keep_price: keep });
-        if (mErr) { Layout.handleError(mErr, t('timeline_move')); return; }
+            p_resident: currentResident.id, p_room: newRoomId, p_from: from, p_until: until, p_keep_price: keep });
+        if (mErr) { Layout.handleError(mErr, tf('timeline_resettle', 'Переселить')); return; }
         document.getElementById('residentModal').close();
         await loadTimelineData();
         renderTable();
@@ -5183,7 +5215,8 @@ function setupTimelineDelegation() {
                 case 'convert-to-checkin': convertToCheckin(); break;
                 case 'edit-booking': openBookingEdit(); break;
                 case 'group-booking': openGroupBooking(btn.dataset.id); break;
-                case 'show-move-screen': showMoveScreen(); break;
+                case 'show-move-screen': showMoveScreen('whole'); break;
+                case 'show-resettle-screen': showMoveScreen('resettle'); break;
                 case 'no-show': showNoShowScreen(); break;
                 case 'past-stay-checkout': pastStayCheckout(); break;
                 case 'checkout-resident': showCheckoutScreen(); break;
