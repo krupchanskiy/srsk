@@ -20,6 +20,8 @@ const Form3Checkout = (() => {
     const BY_NAME_FROM = '2026-11-27'; // брони «на имя» — с этого выезда (ВГ 27.11); прежние выписаны по книге
 
     let items = [];     // все заезды иностранцев, пересекающие [сегодня − 30 дней, сегодня]
+    let staysByV = new Map();   // vaishnava_id → все заезды из шахматки (для подсказки даты прошлого приезда)
+    const DATA_START = '2026-01-01';   // с этой даты в ШРСК шахматка; заезд «с 01.01.2026» = приехал раньше
     let query = '';
     let portal = null;  // { source, rows, total, at } — список PENDING FOR CHECKOUT с портала
     let links = [], stale = [], notFound = [];
@@ -91,6 +93,7 @@ const Form3Checkout = (() => {
             resByV.get(r.vaishnava_id).push(r);
         });
 
+        staysByV = new Map(vs.data.map(v => [v.id, Form3.mergeStays(resByV.get(v.id) || [])]));
         items = [];
         for (const v of vs.data) {
             for (const stay of Form3.mergeStays(resByV.get(v.id) || [])) {
@@ -207,7 +210,7 @@ const Form3Checkout = (() => {
         if (!box) return;
         const queue = items.filter(inQueue);
         const urg = queue.filter(urgent);
-        const nReady = queue.filter(ready).length;
+        const nReady = queue.filter(ready).length + pastReady().length;
 
         // счётчик на вкладке
         const tab = document.querySelector('[data-tab="checkout"]');
@@ -448,7 +451,7 @@ const Form3Checkout = (() => {
         portal.known = new Map();
         for (let i = 0; i < ids.length; i += 200) {
             const { data, error } = await Layout.db.from('form3_entries')
-                .select('id, form3_id, checkout_marked_at, notes').in('form3_id', ids.slice(i, i + 200));
+                .select('id, form3_id, vaishnava_id, checkout_marked_at, checkout_at, next_destination, notes').in('form3_id', ids.slice(i, i + 200));
             if (error) { Layout.handleError(error, 'Сверка с порталом'); return; }
             (data || []).forEach(x => portal.known.set(x.form3_id, x));
         }
@@ -500,10 +503,9 @@ const Form3Checkout = (() => {
             if (markedAt) out.hanging.push({ r, it });
             else if (it) (it.ended ? out.queue : out.live).push({ r, it });
             else if (links.some(l => l.row.id === r.id)) out.confirm.push({ r, l: links.find(l => l.row.id === r.id) });
-            else if (kn) out.old.push({ r });
             else {
                 const it = prevVisitOf(r);
-                if (it) out.prev.push({ r, it }); else out.unknown.push({ r });
+                if (it) out.prev.push({ r, it }); else if (kn) out.old.push({ r }); else out.unknown.push({ r });
             }
         }
         return out;
@@ -559,12 +561,74 @@ const Form3Checkout = (() => {
                     <button class="btn btn-xs btn-ghost" data-co="no" data-id="${e(x.r.id)}">Нет, не он(а)</button>`)}
             ${sec('В ШРСК отмечены выписанными, а на портале висят', c.hanging, 'Отметку поставили, а на портале выписка не прошла (например, «Выписан вручную» без выписки на портале). Выпишите на портале.',
                 x => `${pr(x)}${x.it ? ' — ' + e(labelOf(x.it.v)) : ''}`)}
-            ${sec('Анкета в ШРСК есть, а проживания за последний месяц нет', c.old, 'Уехали давно — выпишите на портале по учётной книге.')}
-            ${sec('Прошлый приезд — выписать на портале по учётной книге', c.prev,
-                'Человек у нас есть, но к нынешнему проживанию привязана другая, более поздняя анкета. Эта — от прежнего приезда: выпишите её на портале датой того отъезда (из учётной книги).',
-                x => `${pr(x)} — у нас <b>${e(labelOf(x.it.v))}</b> <span class="text-xs opacity-70">(сейчас анкета ${e(x.it.entry.form3_id)}, заезд ${fmtDate(x.it.stay.check_in)})</span>`)}
+            ${sec('Анкета в ШРСК есть, а проживания за последний месяц нет', c.old, 'Уехали давно — впишите, когда был выезд (из учётной книги): строка уйдёт на портал вместе с остальными.',
+                x => pr(x) + pastFields(x))}
+            ${sec('Прошлый приезд — впишите, когда был выезд', c.prev,
+                'Человек у нас есть, но к нынешнему проживанию привязана другая, более поздняя анкета. Эта — от прежнего приезда. Дата подставлена из шахматки (если тот приезд в ней есть) — проверьте, впишите время и «куда», «Сохранить»: строка уйдёт на портал вместе с остальными.',
+                x => `${pr(x)} — у нас <b>${e(labelOf(x.it.v))}</b> <span class="text-xs opacity-70">(сейчас анкета ${e(x.it.entry.form3_id)}, заезд ${fmtDate(x.it.stay.check_in)})</span>` + pastFields(x))}
             ${sec('В ШРСК не опознаны', c.unknown, 'Анкета ни с кем у нас не связана. Выберите человека — анкета привяжется: уехал — встанет в очередь на выписку, живёт — выпишется, когда уедет.', x => pr(x) + pick(x))}
         </div>`;
+    }
+
+    // ==================== ВЫЕЗД ПРОШЛОГО ПРИЕЗДА (ВГ 02.12) ====================
+    // Не ставим выезд задним числом в шахматку (начисления, прасад, загрузка) — только в анкету form3_entries.
+    // Подсказка: заезд в шахматке, в который попадает дата заезда анкеты (±3 дня); заезд «с 01.01.2026» — начало
+    // данных ШРСК, значит, человек приехал раньше.
+    function suggestPast(r, it) {
+        if (!it || !r.arrival) return null;
+        const s = (staysByV.get(it.v.id) || []).find(st => st.check_out < it.stay.check_in &&
+            ((st.check_in <= r.arrival || dayDiff(st.check_in, r.arrival) <= 3) && st.check_out >= r.arrival ||
+             st.check_in === DATA_START && r.arrival < DATA_START));
+        if (!s) return null;
+        const last = [...s.rows].sort((a, b) => a.check_out.localeCompare(b.check_out)).pop();
+        return { date: s.check_out, time: last.departure_time ? last.departure_time.slice(0, 5) : '', dest: last.next_destination || '',
+            hint: `в шахматке ${fmtDate(s.check_in)}→${fmtDate(s.check_out)}${s.check_in === DATA_START ? ' (с 01.01.2026 — начало данных ШРСК)' : ''}` };
+    }
+    const pastDone = k => !!(k?.checkout_at && k.checkout_at.length >= 16 && k.next_destination && !k.checkout_marked_at);
+    function pastFields(x) {
+        const k = portal.known?.get(x.r.id);
+        const sg = k?.checkout_at ? null : suggestPast(x.r, x.it);
+        const date = k?.checkout_at ? k.checkout_at.slice(0, 10) : sg?.date || '';
+        const time = k?.checkout_at?.length >= 16 ? k.checkout_at.slice(11, 16) : sg?.time || '';
+        const dest = k?.next_destination || sg?.dest || '';
+        const id = e(x.r.id);
+        return `<div class="flex flex-wrap items-center gap-1 ml-4 mt-0.5">
+            <span class="text-xs opacity-70">выезд был:</span>
+            <input type="date" class="input input-bordered input-xs ${date ? '' : 'input-warning'}" data-past-date="${id}" value="${e(date)}" min="${e(x.r.arrival || '')}" max="${DateUtils.toISO(new Date())}">
+            <input type="time" step="300" class="input input-bordered input-xs w-24 ${time ? '' : 'input-warning'}" data-past-time="${id}" value="${e(time)}">
+            <input type="text" class="input input-bordered input-xs w-36 ${dest ? '' : 'input-warning'}" data-past-dest="${id}" value="${e(dest)}" placeholder="куда едет">
+            <button class="btn btn-xs" data-co="past" data-id="${id}">Сохранить</button>
+            ${pastDone(k) ? '<span class="badge badge-success badge-sm">готов — уйдёт на портал</span>' : sg ? `<span class="text-xs opacity-70">дата из шахматки: ${e(sg.hint)}</span>` : ''}
+        </div>`;
+    }
+    // Готовые к выписке анкеты прошлых приездов: всё вписано, анкета висит на портале, к нынешнему заезду не привязана
+    function pastReady() {
+        if (!portal?.known) return [];
+        return [...portal.known.values()].filter(k => pastDone(k) && !items.some(it => it.entry?.id === k.id))
+            .map(k => ({ k, r: portal.rows.find(x => x.id === k.form3_id) })).filter(x => x.r);
+    }
+    async function savePast(id) {
+        const r = portal?.rows.find(x => x.id === id);
+        if (!r) return;
+        const date = document.querySelector(`[data-past-date="${id}"]`).value;
+        const time = document.querySelector(`[data-past-time="${id}"]`).value;
+        const dest = document.querySelector(`[data-past-dest="${id}"]`).value.trim();
+        if (!date || !time || !dest) { Layout.showNotification('Нужны дата, время и «куда едет»', 'error'); return; }
+        if (r.arrival && date < r.arrival) { Layout.showNotification(`Выезд раньше заезда по анкете (${fmtDate(r.arrival)})`, 'error'); return; }
+        if (date > DateUtils.toISO(new Date())) { Layout.showNotification('Выезд в будущем — портал такой не примет', 'error'); return; }
+        const k = portal.known.get(id);
+        const it = prevVisitOf(r);
+        const note = `Выезд прошлого приезда вписан в «Выписке» ${new Date().toLocaleString('ru-RU')}`;
+        const row = { checkout_at: `${date}T${time}`, next_destination: dest, updated_at: new Date().toISOString() };
+        const { data, error } = k
+            ? await Layout.db.from('form3_entries').update({ ...row, notes: [k.notes, note].filter(Boolean).join('\n') }).eq('id', k.id).select('id, form3_id, vaishnava_id, checkout_marked_at, checkout_at, next_destination, notes')
+            : await Layout.db.from('form3_entries').insert({ ...row, notes: note, form3_id: id, vaishnava_id: it?.v.id || null, arrival_date: r.arrival || null })
+                .select('id, form3_id, vaishnava_id, checkout_marked_at, checkout_at, next_destination, notes');
+        if (error) { Layout.handleError(error, 'Выезд ' + id); return; }
+        if (data?.[0]) portal.known.set(id, data[0]);
+        Layout.showNotification(`${r.name}: сохранено`, 'success');
+        render();
+        if (portal.source && !portal.offline) sendQueue(true);
     }
 
     async function confirmLink(id) {
@@ -689,7 +753,10 @@ const Form3Checkout = (() => {
         const list = items.filter(ready).map(it => ({
             form3_id: it.entry.form3_id, who: latinOf(it) || nameOf(it.v), srsk_name: nameOf(it.v),
             arrival: it.stay.check_in, date: it.date, time: portalTime(it.time), dest: it.dest
-        }));
+        })).concat(pastReady().map(({ k, r }) => ({
+            form3_id: k.form3_id, who: r.name, srsk_name: r.name + ' (прошлый приезд)',
+            arrival: r.arrival, date: k.checkout_at.slice(0, 10), time: portalTime(k.checkout_at.slice(11, 16)), dest: k.next_destination
+        })));
         const waiting = items.filter(it => inQueue(it) && !ready(it)).length;
         // неуверенные связки по имени — подтвердить можно прямо на панели портала
         const ask = links.filter(l => !l.sure).map(l => ({
@@ -717,6 +784,19 @@ const Form3Checkout = (() => {
         const it = items.find(x => x.entry?.form3_id === m.form3_id);
         if (!m.ok) {
             log.push({ ok: false, text: `✗ ${it ? nameOf(it.v) : m.form3_id}: ${m.error}` });
+            render();
+            return;
+        }
+        const k = !it && portal?.known?.get(m.form3_id);
+        if (k) {   // прошлый приезд — анкета без нынешнего заезда
+            const at = new Date().toISOString();
+            const { error } = await Layout.db.from('form3_entries').update({
+                checkout_marked_at: at, checkout_marked_by: window.currentUser?.vaishnava_id || null,
+                checkout_at: `${m.date}T${m.time}`, next_destination: m.dest, updated_at: at
+            }).eq('id', k.id);
+            if (error) { log.push({ ok: false, text: `✓ ${m.form3_id} выписан на портале, но в ШРСК не записалось: ${error.message}` }); render(); return; }
+            k.checkout_marked_at = at;
+            log.push({ ok: true, text: `✓ ${m.form3_id} (прошлый приезд), ${fmtDate(m.date)} ${m.time}, ${m.dest}` });
             render();
             return;
         }
@@ -1213,6 +1293,7 @@ const Form3Checkout = (() => {
                 case 'goto': showTab(); break;
                 case 'bookmarks': document.querySelector('[data-tab="bookmarks"]')?.click(); break;
                 case 'save': saveRow(i); break;
+                case 'past': savePast(b.dataset.id); break;
                 case 'manual':
                     if (confirm(`${nameOf(items[i].v)}: выезд уже отмечен на портале вручную? Человек уйдёт из очереди.\n\nПри следующей сверке ШРСК проверит: если на портале он всё ещё не выписан — отметка снимется и он вернётся в очередь.`))
                         markDone([items[i]], `Выписан на портале вручную — отмечено ${new Date().toLocaleString('ru-RU')}`);
