@@ -82,7 +82,11 @@ const Form3Checkout = (() => {
 
         const docByV = new Map(docs.data.map(d => [d.vaishnava_id, d]));
         const resByV = new Map();
-        allRes.data.filter(r => r.has_housing !== false).forEach(r => {
+        // «Самостоятельное проживание» — только если анкету этого приезда подавали мы (ВГ 02.12: Зябловы живут
+        // за территорией за наш счёт), иначе в очередь попадут все, кого регистрирует чужой отель
+        const ourSelf = r => entries.data.some(en => en.vaishnava_id === r.vaishnava_id &&
+            (en.resident_id === r.id || (en.arrival_date && en.arrival_date >= r.check_in && en.arrival_date <= r.check_out)));
+        allRes.data.filter(r => r.has_housing !== false || ourSelf(r)).forEach(r => {
             if (!resByV.has(r.vaishnava_id)) resByV.set(r.vaishnava_id, []);
             resByV.get(r.vaishnava_id).push(r);
         });
