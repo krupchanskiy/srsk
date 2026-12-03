@@ -1457,10 +1457,11 @@
                             <span class="label-text text-sm" data-i18n="timeline_frro_next_destination">Куда едет (город, страна)</span>
                             <input type="text" id="checkoutNextDestination" class="input input-bordered input-sm" placeholder="Delhi / Moscow">
                         </label>
-                        <label id="checkoutFrroGroupRow" class="label cursor-pointer justify-start gap-2 py-0 hidden">
-                            <input type="checkbox" id="checkoutFrroGroup" class="checkbox checkbox-xs checkbox-primary">
-                            <span id="checkoutFrroGroupText" class="label-text text-sm"></span>
-                        </label>
+                    </div>
+                    <!-- Уезжают вместе: этот же номер или та же бронь (группа), тот же день выезда (ВГ 03.12) -->
+                    <div id="checkoutMatesBlock" class="hidden rounded-lg border border-base-300 p-3 space-y-2">
+                        <div class="text-sm font-medium" data-i18n="timeline_checkout_mates_title">Выселить вместе — с той же датой, временем и «куда едет»:</div>
+                        <div id="checkoutMatesList" class="space-y-1 max-h-48 overflow-y-auto"></div>
                     </div>
                 </div>
 
@@ -1529,7 +1530,7 @@
     <script src="../js/house-guard.js?v=5"></script>
     <script src="../js/arrival-time.js?v=2"></script>
     <script src="../js/group-booking.js?v=21"></script>
-    <script src="../js/pages/timeline.js?v=127"></script>
+    <script src="../js/pages/timeline.js?v=128"></script>
 
 </body>
 </html>

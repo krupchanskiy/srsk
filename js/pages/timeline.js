@@ -3152,6 +3152,15 @@ async function checkoutResident() {
         return;
     }
 
+    // Отмеченные «выселить вместе» — те же проверки даты, что и у самого человека
+    const checkedIds = new Set([...document.querySelectorAll('#checkoutMatesList input:checked')].map(i => i.value));
+    const mates = checkoutMatesList.filter(r => checkedIds.has(r.id));
+    const badMate = mates.find(m => checkoutDate < m.check_in || (stayPartners(m).pred && checkoutDate <= m.check_in));
+    if (badMate) {
+        alert(tf('timeline_checkout_mate_bad_date', 'Дата выезда раньше заезда у: %s. Снимите галочку или выберите другую дату.').replace('%s', selfSeatName(badMate)));
+        return;
+    }
+
     // Долг по финмодулю: предупреждаем, но не блокируем — решать долг проще,
     // пока гость ещё на месте (вопрос 9 интеграционных ответов). Флаг спрашиваем
     // свежий: подсветка могла устареть с момента загрузки шахматки.
@@ -3166,17 +3175,29 @@ async function checkoutResident() {
         const { data: флаги } = await Layout.db.rpc('fin_no_event_debt_flags', { p_participant: res.vaishnava_id });
         if (флаги?.some(f => f.is_debt) && !confirm(t('timeline_debt_warning'))) return;
     }
+    // Долги у выселяемых вместе — одним вопросом, с именами
+    const debtors = [];
+    for (const m of mates) {
+        if (!m.vaishnava_id) continue;
+        const mRetreat = m.retreat_id || stayPartners(m).pred?.retreat_id;
+        const { data } = mRetreat
+            ? await Layout.db.rpc('fin_has_debt', { p_participant: m.vaishnava_id, p_retreat: mRetreat })
+            : await Layout.db.rpc('fin_no_event_debt_flags', { p_participant: m.vaishnava_id });
+        if (mRetreat ? data === true : data?.some(f => f.is_debt)) debtors.push(selfSeatName(m));
+    }
+    if (debtors.length && !confirm(`${debtors.join(', ')}: ${t('timeline_debt_warning')}`)) return;
 
     // Иностранец: без времени и «куда едет» выписку на портале FRRO сделать нельзя — спрашиваем, но не держим
-    const foreign = isForeign(res);
-    const nextDest = askDestination(res) ? (document.getElementById('checkoutNextDestination').value.trim() || null) : undefined;
+    const foreign = isForeign(res) || mates.some(isForeign);
+    const destShown = !document.getElementById('checkoutFrroBlock').classList.contains('hidden');
+    const nextDest = destShown ? (document.getElementById('checkoutNextDestination').value.trim() || null) : undefined;
     if (foreign && (!dep.time || !nextDest)) {
         const miss = [!dep.time && tf('timeline_frro_no_time', 'время отъезда'), !nextDest && tf('timeline_frro_no_dest', 'куда едет')].filter(Boolean).join(', ');
         if (!confirm(tf('timeline_frro_missing', 'Иностранец: не указано — %s. Без этого его не выписать на портале FRRO (срок — сутки после отъезда). Выселить всё равно?').replace('%s', miss))) return;
     }
 
     const upd = { check_out: checkoutDate, departure_time: dep.time, late_checkout: dep.legacy, status: 'checked_out' };
-    if (nextDest !== undefined) upd.next_destination = nextDest;
+    if (nextDest !== undefined && askDestination(res)) upd.next_destination = nextDest;
     const { error } = await Layout.db
         .from('residents')
         .update(upd)
@@ -3191,13 +3212,16 @@ async function checkoutResident() {
         if (pErr) Layout.handleError(pErr, t('timeline_checkout_action'));
     }
 
-    // Группа: одно время и направление на всех иностранцев брони с тем же днём выезда (сами не выселяются)
-    if (foreign && document.getElementById('checkoutFrroGroup').checked) {
-        const ids = frroGroupMates(res, checkoutDate).map(r => r.id);
-        if (ids.length) {
-            const { error: gErr } = await Layout.db.from('residents')
-                .update({ departure_time: dep.time, next_destination: nextDest }).in('id', ids);
-            if (gErr) Layout.handleError(gErr, tf('timeline_frro_group', 'Группа'));
+    // Выселить вместе: та же дата, время и «куда едет» (ВГ 03.12)
+    for (const m of mates) {
+        const mUpd = { check_out: checkoutDate, departure_time: dep.time, late_checkout: dep.legacy, status: 'checked_out' };
+        if (nextDest !== undefined && askDestination(m)) mUpd.next_destination = nextDest;
+        const { error: mErr } = await Layout.db.from('residents').update(mUpd).eq('id', m.id);
+        if (mErr) { Layout.handleError(mErr, selfSeatName(m)); continue; }
+        const mPred = stayPartners(m).pred;
+        if (mPred && mPred.status !== 'checked_out') {
+            const { error: pErr } = await Layout.db.from('residents').update({ status: 'checked_out' }).eq('id', mPred.id);
+            if (pErr) Layout.handleError(pErr, selfSeatName(m));
         }
     }
 
@@ -3765,15 +3789,33 @@ function showCheckoutScreen() {
 
     // Иностранец: «куда едет» и время — для выписки на портале FRRO (Form III, ВГ 17.11, мигр. 788)
     // гражданство не указано — тоже спрашиваем «куда едет» (может оказаться иностранцем, ВГ 29.11)
-    const foreign = isForeign(res);
+    // Соседи по номеру и группа, уезжающие в тот же день, — галочкой на каждого (ВГ 03.12)
+    checkoutMatesList = checkoutMates(res, stayPartners(currentResident.rawData).pred || (res !== currentResident.rawData ? currentResident.rawData : null));
     const block = document.getElementById('checkoutFrroBlock');
-    block.classList.toggle('hidden', !askDestination(res));
+    block.classList.toggle('hidden', !askDestination(res) && !checkoutMatesList.some(askDestination));
     document.getElementById('checkoutNextDestination').value = res.next_destination || '';
-    const mates = foreign ? frroGroupMates(res) : [];
-    document.getElementById('checkoutFrroGroupRow').classList.toggle('hidden', !mates.length);
-    document.getElementById('checkoutFrroGroup').checked = mates.length > 0;
-    document.getElementById('checkoutFrroGroupText').textContent =
-        tf('timeline_frro_group', 'То же время и «куда едет» — всем иностранцам этой брони с тем же днём выезда') + ` (${mates.length})`;
+    document.getElementById('checkoutMatesBlock').classList.toggle('hidden', !checkoutMatesList.length);
+    document.getElementById('checkoutMatesList').innerHTML = checkoutMatesList.map(r => {
+        const place = r.room_id && r.room_id === res.room_id
+            ? tf('timeline_checkout_mate_room', 'этот номер')
+            : [r.bookings?.name ? `${tf('timeline_group', 'группа')} «${r.bookings.name}»` : tf('timeline_checkout_mate_booking', 'та же бронь'),
+               r.room_id ? `№${roomPlaceMap.get(r.room_id)?.room || ''}` : ''].filter(Boolean).join(' · ');
+        return `<label class="flex items-center gap-2 cursor-pointer text-sm">
+            <input type="checkbox" class="checkbox checkbox-sm" value="${e(r.id)}" checked>
+            <span>${e(selfSeatName(r))}</span><span class="text-xs opacity-70">${e(place)}</span></label>`;
+    }).join('');
+}
+
+// Кто уезжает вместе (ВГ 03.12): живут в этом же номере или из той же брони (группа),
+// уже заехали и по шахматке выезжают в тот же день. Первые части «продолжений» (844) не берём
+let checkoutMatesList = [];
+function checkoutMates(res, firstPart) {
+    if (!res.check_out) return [];
+    const { contByPred } = stayPairs(periodResidents);
+    return periodResidents.filter(r => r.id !== res.id && r.id !== firstPart?.id && !contByPred.has(r.id)
+        && r.status === 'confirmed' && r.arrived_at && r.check_out === res.check_out
+        && ((res.room_id && r.room_id === res.room_id) || (res.booking_id && r.booking_id === res.booking_id)))
+        .sort((a, b) => (b.room_id === res.room_id) - (a.room_id === res.room_id) || selfSeatName(a).localeCompare(selfSeatName(b)));
 }
 
 // Иностранец = гражданство указано и не Индия (как в Form III)
@@ -3785,13 +3827,6 @@ function isForeign(res) {
 // «Куда едет» в окне выселения: иностранцам и тем, у кого гражданство не указано
 function askDestination(res) {
     return isForeign(res) || !res?.vaishnavas?.citizenship;
-}
-
-// Иностранцы той же брони с тем же днём выезда (кроме самого человека) — им то же время и направление
-function frroGroupMates(res, checkoutDate = res.check_out) {
-    if (!res.booking_id) return [];
-    return periodResidents.filter(r => r.booking_id === res.booking_id && r.id !== res.id
-        && r.status !== 'cancelled' && r.check_out === checkoutDate && isForeign(r));
 }
 
 // Показать экран редактирования дат
