@@ -577,11 +577,10 @@ async function loadTimelineData() {
                     const predPart = predByCont.get(res.id);
                     if (contPart) endHalf = 0;
                     if (predPart) startHalf = 1;
-                    // Первая часть с заездом раньше видимого периода — от самого левого края. Иначе она
+                    // Заезд раньше видимого периода — полоса идёт от самого левого края. Иначе она
                     // начиналась с вечера первого дня и занимала место продолжения «гостем» (844),
-                    // и оно пряталось на другой строке (Нитая Чаран, 03.12). Только для частей:
-                    // у остальных утро первого дня занимает ранний заезд нового жильца
-                    if (contPart && dateToDayIndex(res.check_in) < 0) startHalf = 0;
+                    // и оно пряталось на другой строке (Нитая Чаран, 03.12)
+                    if (dateToDayIndex(res.check_in) < 0) startHalf = 0;
 
                     // Если заезд и выезд в один день, корректируем чтобы span был минимум 1
                     if (startDay === endDay && startHalf > endHalf) {
@@ -711,6 +710,16 @@ async function loadTimelineData() {
                         const пересечение = bed => bed.guests.reduce((sum, g) => g.isCleaning ? sum
                             : sum + Math.max(0, Math.min(rE, g.endDay * 2 + g.endHalf) - Math.max(rS, g.startDay * 2 + g.startHalf) + 1), 0);
                         placedBed = beds.reduce((best, bed) => пересечение(bed) < пересечение(best) ? bed : best, beds[0]);
+                        // Кто-то на этом месте начинается в той же половине дня — плашка спряталась бы
+                        // под ним (рисуется одна на клетку). Начинаем её с первой свободной половины
+                        // (ранний заезд Екатерины Малыгиной, пока четверо ещё уезжали, ГД 24, 03.12)
+                        const занятоДо = placedBed.guests.filter(g => !g.isCleaning
+                            && g.startDay * 2 + g.startHalf <= rS && g.endDay * 2 + g.endHalf >= rS)
+                            .reduce((m, g) => Math.max(m, g.endDay * 2 + g.endHalf), -1);
+                        if (занятоДо >= rS && занятоДо < rE) {
+                            guest.startDay = Math.floor((занятоДо + 1) / 2);
+                            guest.startHalf = (занятоДо + 1) % 2;
+                        }
                         placedBed.guests.push(guest);
                         guestsMap.set(guest.id, { ...guest, buildingName: Layout.getName(building), roomName: room.number });
                     }
