@@ -886,6 +886,10 @@ function expenseRowHtml(idx) {
                 <label class="label py-0"><span class="label-text text-xs">${t('fin_channel')}</span></label>
                 <select class="select select-bordered select-sm exp-channel">${каналыСписком(каналСчёта(первыйСчёт))}</select>
             </div>
+            <div class="form-control hidden">
+                <label class="label py-0"><span class="label-text text-xs">Чьи деньги</span></label>
+                <select class="select select-bordered select-sm exp-holder"></select>
+            </div>
         </div>
         ${idx > 0 ? `<button type="button" class="btn btn-ghost btn-sm text-error mt-1" aria-label="${t('fin_remove_row')}" onclick="this.closest('.exp-row').remove(); FinDds.updateRecap && FinDds.updateRecap()">${FinUtils.ICONS.x}</button>` : ''}
     </div>`;
@@ -895,6 +899,33 @@ function addExpenseRow() {
     expenseRowSeq++;
     document.getElementById('expRows').insertAdjacentHTML('beforeend', expenseRowHtml(expenseRowSeq));
     syncExpensePay();
+    syncExpenseHolders();
+}
+
+// «Чьи деньги»: у департамента счёта больше одного держателя — выбираем, из чьих
+// денег трата (как бот в чате). Иначе поле скрыто и расход ни на кого (ВГ 03.12.2026)
+function syncExpenseHolders() {
+    document.querySelectorAll('#expRows .exp-row').forEach(row => {
+        const sel = row.querySelector('.exp-holder');
+        const dept = FinUtils.refs.accounts.find(a => a.account_id === row.querySelector('.exp-account').value)?.department_id || '';
+        const list = deptHolders?.[dept] || [];
+        const show = list.length > 1;
+        sel.closest('.form-control').classList.toggle('hidden', !show);
+        sel.required = show;
+        if (sel.dataset.dept === dept) return;
+        sel.dataset.dept = dept;
+        // Никого не отмечаем заранее — выбор осознанный
+        sel.innerHTML = `<option value="">—</option>` + list.map(h => {
+            const v = h.vaishnavas || {};
+            const name = v.spiritual_name || `${v.first_name || ''} ${v.last_name || ''}`.trim();
+            return `<option value="${h.vaishnava_id}">${e(name)}${h.nickname ? ` (${e(h.nickname)})` : ''}</option>`;
+        }).join('') + (isFloatDept(dept) ? `<option value="${FLOAT_PICK}">Из сдачи (ни с кого)</option>` : '');
+    });
+}
+
+function expenseHolderValue(row) {
+    const sel = row.querySelector('.exp-holder');
+    return sel.required && sel.value && sel.value !== FLOAT_PICK ? sel.value : null;
 }
 
 // Ретрит для трат кафе подсказываем по дате — счёт кафе выдаёт саму принадлежность
@@ -918,6 +949,7 @@ function openExpense() {
     updateExpenseRecap();
     syncExpensePay();
     loadPayPositions().then(() => { expPay.key = ''; syncExpensePay(); });
+    loadDeptHolders().then(syncExpenseHolders);
     document.getElementById('expenseModal').showModal();
 }
 
@@ -931,7 +963,8 @@ async function submitExpense(ev) {
         cost_center_id: row.querySelector('.exp-cc').value || null,
         object_id: row.querySelector('.exp-object').value || null,
         contractor_id: row.querySelector('.exp-contractor').value || null,
-        payment_channel: row.querySelector('.exp-channel').value || null
+        payment_channel: row.querySelector('.exp-channel').value || null,
+        ...(expenseHolderValue(row) ? { holder_person_id: expenseHolderValue(row) } : {})
     }));
 
     const opId = requestIds.expense;
@@ -2417,6 +2450,7 @@ async function init() {
     document.getElementById('expenseModal').addEventListener('change', ev => {
         if (!ev.target.classList.contains('exp-account')) return;
         ev.target.closest('.exp-row').querySelector('.exp-channel').value = каналСчёта(ev.target.value);
+        syncExpenseHolders();
     });
     document.getElementById('expenseModal').addEventListener('change', ev => {
         if (ev.target.classList.contains('exp-object')) {
