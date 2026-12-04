@@ -300,6 +300,8 @@ async function loadOccupancy() {
         .select('id, room_id, check_in, check_out, booking_id, whole_room')
         .in('status', ['confirmed', 'booked'])
         .not('room_id', 'is', null)
+        // временная доп. кровать (854) — сверх мест номера, свободные места не занимает
+        .eq('extra_bed', false)
         .lte('check_in', to)
         .or(`check_out.is.null,check_out.gte.${from}`);
     if (error) { Layout.handleError?.(error, 'Занятость номеров'); return; }

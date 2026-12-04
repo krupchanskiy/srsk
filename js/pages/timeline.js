@@ -37,6 +37,7 @@ const SELF_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="11" height="11
 // Есть примечание у брони или места — значок «записка», текст в подсказке плашки (ТЗ 01.10, п. 6)
 const NOTE_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline;margin-left:3px;vertical-align:-1px"><path d="M8 10h8M8 14h5M21 12a9 9 0 01-13.5 7.8L3 21l1.2-4.5A9 9 0 1121 12z"/></svg>';
 const GUEST_CATEGORY_ID = '6ad3bfdd-cb95-453a-b589-986717615736'; // resident_categories: «Гость»
+let extraBedRetreat = null;  // мероприятие с «Доп. кроватями» в видимом периоде (854)
 let allRetreats = [];         // для выбора ретрита при заселении (наши и сторонние мероприятия)
 let retreatTags = new Map();  // retreat_id → { tag, name } только для ретритов, пересекающихся с другими в периоде
 let creditorsSet = new Set(); // `${vaishnava_id}_${retreat_id}` — ашрам должен участнику (переплата при начисленной карточке)
@@ -260,7 +261,7 @@ async function loadTimelineData() {
     // его люди; обычный — не дольше конца + 3 дня.
     const [{ data: selectableRetreats }, { data: factEnds }] = await Promise.all([
         Layout.db.from('retreats')
-            .select('id, name_ru, name_en, name_hi, short_name, start_date, end_date, color, is_external, contact_vaishnava_id, meals_self')
+            .select('id, name_ru, name_en, name_hi, short_name, start_date, end_date, color, is_external, contact_vaishnava_id, meals_self, no_names, extra_beds')
             .order('start_date'),
         Layout.db.from('retreat_fact_end').select('retreat_id, fact_end, is_internal')
     ]);
@@ -502,6 +503,12 @@ async function loadTimelineData() {
                         guests: []
                     });
                 }
+                // Временная доп. кровать мероприятия (854): строка есть, только пока на ней кто-то стоит
+                const tempExtraBed = roomResidents.some(r => r.extra_bed)
+                    ? { name: '', roomId: room.id, bedIndex: capacity, isExtra: true, isTempExtra: true, guests: [] }
+                    : null;
+                const regularBeds = beds.slice();
+                if (tempExtraBed) beds.push(tempExtraBed);
 
                 // Массив уборок на уровне комнаты
                 const roomCleaningsList = [];
@@ -530,6 +537,11 @@ async function loadTimelineData() {
                     // Если это бронирование - показываем название брони или имя контакта
                     if (!guestName && res.bookings) {
                         guestName = res.bookings.name || res.bookings.contact_name || '';
+                    }
+                    // Мероприятие «без списка имён» (853): место без брони подписано мероприятием
+                    if (!guestName && res.retreat_id) {
+                        const nr = allRetreats.find(r => r.id === res.retreat_id);
+                        if (nr?.no_names) guestName = nr.short_name || Layout.getName(nr);
                     }
 
                     // Определяем, это бронирование или заселение.
@@ -681,7 +693,9 @@ async function loadTimelineData() {
                     let placed = false;
                     let placedBed = null;
                     const predBed = predPart && bedOf.get(predPart.id);
-                    for (const bed of (predBed ? [predBed, ...beds.filter(b => b !== predBed)] : beds)) {
+                    // На доп. кровати — только её строка, остальные — только основные места (854)
+                    const pool = res.extra_bed && tempExtraBed ? [tempExtraBed] : regularBeds;
+                    for (const bed of (predBed && pool.includes(predBed) ? [predBed, ...pool.filter(b => b !== predBed)] : pool)) {
                         const hasOverlap = bed.guests.some(g => {
                             if (g.isCleaning) return false; // Уборка не блокирует
                             const gStart = g.startDay * 2 + g.startHalf;
@@ -705,11 +719,11 @@ async function loadTimelineData() {
                     // Раньше клали всех на первую: при смене жильцов в один день (старые выезжают
                     // после 14:00, новые заезжают днём) новые плашки ложились друг на друга и
                     // пропадали из вида (ГД №1 и №22, 16.11.2026)
-                    if (!placed && beds.length > 0) {
+                    if (!placed && pool.length > 0) {
                         const rS = guest.startDay * 2 + guest.startHalf, rE = guest.endDay * 2 + guest.endHalf;
                         const пересечение = bed => bed.guests.reduce((sum, g) => g.isCleaning ? sum
                             : sum + Math.max(0, Math.min(rE, g.endDay * 2 + g.endHalf) - Math.max(rS, g.startDay * 2 + g.startHalf) + 1), 0);
-                        placedBed = beds.reduce((best, bed) => пересечение(bed) < пересечение(best) ? bed : best, beds[0]);
+                        placedBed = pool.reduce((best, bed) => пересечение(bed) < пересечение(best) ? bed : best, pool[0]);
                         // Кто-то на этом месте начинается в той же половине дня — плашка спряталась бы
                         // под ним (рисуется одна на клетку). Начинаем её с первой свободной половины
                         // (ранний заезд Екатерины Малыгиной, пока четверо ещё уезжали, ГД 24, 03.12)
@@ -913,7 +927,7 @@ function formatDateForInput(date) {
 }
 
 // Открыть модалку действий
-function openActionModal(dayIndex, roomId, buildingName, roomName, bedName, halfIndex = 0) {
+function openActionModal(dayIndex, roomId, buildingName, roomName, bedName, halfIndex = 0, extraBed = false) {
     // Проверка прав на редактирование
     if (!canEditTimeline()) return;
 
@@ -921,10 +935,14 @@ function openActionModal(dayIndex, roomId, buildingName, roomName, bedName, half
     const checkOutDate = getDateForDay(dayIndex + 1);
 
     // Сохраняем контекст (сбрасываем флаг конвертации)
-    modalContext = { dayIndex, halfIndex, roomId, buildingName, roomName, bedName, isConversion: false };
+    // extraBed — место на временной доп. кровати мероприятия (854)
+    modalContext = { dayIndex, halfIndex, roomId, buildingName, roomName, bedName, isConversion: false,
+        extraBed, extraRetreatId: extraBed ? extraBedRetreat?.id || null : null };
 
     // Заполняем поля
-    const location = bedName
+    const location = extraBed
+        ? `${buildingName} → ${roomName} → ${tf('timeline_extra_bed', 'Доп. кровать')}`
+        : bedName
         ? `${buildingName} → ${roomName} → ${t('timeline_bed')} ${bedName}`
         : `${buildingName} → ${roomName}`;
     document.getElementById('modalLocation').textContent = location;
@@ -1091,6 +1109,11 @@ function showCheckinForm() {
         const team = categories.find(c => c.slug === 'team');
         if (team) document.getElementById('checkinCategory').value = team.id;
     }
+    // Доп. кровать (854) — сразу мероприятие с «Доп. кроватями»
+    if (modalContext.extraRetreatId) {
+        fillRetreatSelect(modalContext.extraRetreatId);
+        document.getElementById('checkinRetreat').dataset.touched = '1';
+    }
     toggleCheckinDept();
     document.getElementById('checkinSubmit').textContent = isSelf ? tf('timeline_self_add', 'Добавить') : t('timeline_checkin');
 }
@@ -1179,6 +1202,11 @@ function showBookingForm() {
     if (isSelf && modalContext.selfKind === 'team' && bookingCatSel) {
         const team = categories.find(c => c.slug === 'team');
         if (team) { bookingCatSel.value = team.id; bookingCatSel.dataset.touched = '1'; }
+    }
+    // Доп. кровать (854) — сразу мероприятие с «Доп. кроватями», одно место
+    if (modalContext?.extraRetreatId && bookingRetreatSel) {
+        fillBookingRetreatSelect(modalContext.extraRetreatId);
+        bookingRetreatSel.dataset.touched = '1';
     }
     toggleBookingStaffFields();
     setBookingEditMode(false);
@@ -2241,7 +2269,7 @@ function clearVaishnavSelection() {
     updateCheckinDest();
     const sel = document.getElementById('checkinRetreat');
     // Заселение по брони с ретритом — ретрит брони не сбрасываем при смене человека
-    if (sel && !(modalContext?.isConversion && modalContext.bookingRetreatId)) delete sel.dataset.touched;
+    if (sel && !(modalContext?.isConversion && modalContext.bookingRetreatId) && !modalContext?.extraRetreatId) delete sel.dataset.touched;
     suggestRetreat();
 }
 
@@ -2311,11 +2339,15 @@ async function saveCheckin(e) {
         breakfast: form.breakfast?.checked ?? true,
         lunch: form.lunch?.checked ?? true,
         notes: form.notes.value || null,
-        status: 'confirmed'
+        status: 'confirmed',
+        // Место на временной доп. кровати мероприятия (854)
+        ...(modalContext.extraBed ? { extra_bed: true } : {})
     };
 
     // Проверка: должен быть либо вайшнав из БД, либо имя нового гостя
-    if (!data.vaishnava_id && !data.guest_name) {
+    // У мероприятия «без списка имён» (853) место заселяется без имени
+    const noNamesRetreat = !!allRetreats.find(r => r.id === data.retreat_id)?.no_names;
+    if (!data.vaishnava_id && !data.guest_name && !noNamesRetreat) {
         alert(Layout.t('select_vaishnava_or_enter_name'));
         return;
     }
@@ -2331,7 +2363,7 @@ async function saveCheckin(e) {
     if (!(await HouseGuard.confirmSave([data]))) return;
 
     // Новое имя — черновая карточка (842), телефон — в неё
-    if (!data.vaishnava_id) {
+    if (!data.vaishnava_id && data.guest_name) {
         data.vaishnava_id = await ensurePerson(null, data.guest_name.trim(), null, data.category_id,
             data.guest_phone ? { phone: data.guest_phone } : {});
         if (!data.vaishnava_id) return;
@@ -2521,6 +2553,8 @@ async function saveBooking(e) {
             ...(i === 0 || !person ? mainTimes : person.times),
             // Примечание поварам — одно на бронь, у первого места
             kitchen_note: i === 0 ? kitchenNote : null,
+            // Доп. кровать мероприятия (854) — одна на номер: первое место брони
+            ...(modalContext.extraBed && i === 0 ? { extra_bed: true } : {}),
             // Без номера — живёт вне ашрама, только питание (окно «Начислить группе» не берёт ночи)
             has_housing: !!modalContext.roomId,
             // В номере «питается?» уточняют при заселении; без номера бронь и есть питание
@@ -4247,6 +4281,7 @@ async function loadMoveRooms() {
             .select('room_id, check_in, check_out, booking_id, whole_room')
             .in('status', ['confirmed', 'booked'])
             .neq('id', currentResident.id) // исключаем текущего резидента
+            .eq('extra_bed', false)        // доп. кровать мероприятия (854) — сверх мест
             .lte('check_in', checkOut)
             .or(`check_out.is.null,check_out.gte.${checkIn}`)
     ]);
@@ -4587,7 +4622,9 @@ async function convertToCheckin() {
     // просто меняем статус на confirmed без открытия формы
     // Человек в броне уже назван — заселение сводится к отметке о приезде,
     // переспрашивать имя незачем.
-    if (!res.arrived_at && (res.vaishnava_id || res.guest_name)) {
+    // Мероприятие «без списка имён» (853, ВГ 04.12): место заселяется без имени — тоже отметка
+    const noNames = !!allRetreats.find(r => r.id === res.retreat_id)?.no_names;
+    if (!res.arrived_at && (res.vaishnava_id || res.guest_name || noNames)) {
         // Даты — как в шахматке (ВГ 29.10): приехал позже — правят через «Даты»
         const update = { status: 'confirmed', arrived_at: new Date().toISOString() };
         const { error } = await Layout.db
@@ -4847,6 +4884,10 @@ function syncScroll() {
 
 function renderTable() {
     const table = document.getElementById('timelineTable');
+    // Мероприятие с «Доп. кроватями» (854), идущее в видимом периоде и не закончившееся
+    const visFrom = formatDateYMD(getDateForDay(Math.max(0, TODAY_INDEX)));
+    const visTo = formatDateYMD(getDateForDay(DAYS_TO_SHOW - 1));
+    extraBedRetreat = allRetreats.find(r => r.extra_beds && r.end_date >= visFrom && r.start_date <= visTo) || null;
 
     let html = '<thead>';
 
@@ -4928,7 +4969,11 @@ function renderTable() {
             // Заголовок номера — показываем сводку по занятости
             html += `<tr class="row-room ${hiddenClass}">`;
             html += `<td class="sticky-col" data-action="toggle-room" data-id="${room.id}">`;
-            html += `<span class="toggle-arrow ${roomArrowClass}">▼</span> ${t('timeline_room')} ${room.name}</td>`;
+            html += `<span class="toggle-arrow ${roomArrowClass}">▼</span> ${t('timeline_room')} ${room.name}`;
+            // Мероприятие с «Доп. кроватями» в видимом периоде (854) — кнопка поставить её в номер
+            if (extraBedRetreat && !room.beds.some(b => b.isTempExtra) && canEditTimeline())
+                html += ` <button type="button" class="btn btn-ghost btn-xs px-1 h-auto min-h-0 font-normal opacity-70" data-action="add-extra-bed" data-room-id="${room.id}" data-building-name="${e(building.name)}" data-room-name="${e(room.name)}">${e(tf('timeline_add_extra_bed', '+ доп. кровать'))}</button>`;
+            html += `</td>`;
 
             // Вычисляем сегменты занятости только для свёрнутых номеров
             let segments = [];
@@ -5069,7 +5114,7 @@ function renderTable() {
                     const rName = room.name.replace(/'/g, "\\'");
                     const bedName = bed.name.replace(/'/g, "\\'");
 
-                    html += `<td class="half-day clickable ${dayStart} ${weekend} ${today} ${ekadashi}"${isOutsideRental ? ' style="background: #e5e7eb;"' : ''} data-action="open-action-modal" data-day-index="${dayIndex}" data-room-id="${room.id}" data-building-name="${bName}" data-room-name="${rName}" data-bed-name="${bedName}" data-half-index="${halfIndex}">`;
+                    html += `<td class="half-day clickable ${dayStart} ${weekend} ${today} ${ekadashi}"${isOutsideRental ? ' style="background: #e5e7eb;"' : ''} data-action="open-action-modal" data-day-index="${dayIndex}" data-room-id="${room.id}" data-building-name="${bName}" data-room-name="${rName}" data-bed-name="${bedName}" data-half-index="${halfIndex}"${bed.isTempExtra ? ' data-extra-bed="1"' : ''}>`;
 
                     // Место закрыто «номером целиком» соседа — штриховка с подписью, клик не открывает бронь
                     if (guest?.isWholeShadow) {
@@ -5269,9 +5314,17 @@ function setupTimelineDelegation() {
                         el.dataset.buildingName,
                         el.dataset.roomName,
                         el.dataset.bedName,
-                        Number(el.dataset.halfIndex)
+                        Number(el.dataset.halfIndex),
+                        el.dataset.extraBed === '1'
                     );
                     break;
+                case 'add-extra-bed': {
+                    // С первого дня мероприятия в видимом периоде, но не раньше сегодня (854)
+                    const r = extraBedRetreat;
+                    const day = Math.max(TODAY_INDEX, dateToDayIndex(r.start_date), 0);
+                    openActionModal(day, el.dataset.roomId, el.dataset.buildingName, el.dataset.roomName, '', 0, true);
+                    break;
+                }
                 case 'open-resident-from-map': openResidentFromMap(id, ev); break;
                 case 'add-self-stay': openSelfStayModal(el.dataset.kind); break;
                 case 'open-self-stay': openSelfStay(id); break;

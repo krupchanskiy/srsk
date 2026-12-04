@@ -246,6 +246,26 @@
                     <p class="text-xs opacity-50 mt-1" data-i18n="retreats_is_external_hint">Организовано не нами (аренда площадки, свадьба, чужой ретрит) — та же инфраструктура, но отдельно от наших ретритов в списках и выпадающих меню</p>
                 </div>
 
+                <!-- Без списка имён (ВГ 04.12.2026, мигр. 853): свадьба, местные гости без Form III —
+                     места заселяются без имён, платит контактное лицо -->
+                <div class="form-control">
+                    <label class="label cursor-pointer justify-start gap-3">
+                        <input type="checkbox" name="no_names" class="toggle toggle-primary" />
+                        <span class="label-text font-medium" data-i18n="retreats_no_names">Без списка имён</span>
+                    </label>
+                    <p class="text-xs opacity-50 mt-1" data-i18n="retreats_no_names_hint">Местные гости, Form III не нужен: места в шахматке заселяются без имён, за всех платит контактное лицо</p>
+                </div>
+
+                <!-- Доп. кровати (ВГ 04.12.2026, мигр. 854): в любой номер — временная доп. кровать
+                     людям мероприятия, одна на номер, по тарифу доп. кровати -->
+                <div class="form-control">
+                    <label class="label cursor-pointer justify-start gap-3">
+                        <input type="checkbox" name="extra_beds" class="toggle toggle-primary" />
+                        <span class="label-text font-medium" data-i18n="retreats_extra_beds">Доп. кровати</span>
+                    </label>
+                    <p class="text-xs opacity-50 mt-1" data-i18n="retreats_extra_beds_hint">В любой номер можно поставить людям мероприятия временную доп. кровать (одну на номер) по тарифу доп. кровати</p>
+                </div>
+
                 <!-- Внутренний проект ШРСК (ВГ 20.11.2026, мигр. 820): делаем для себя и финансируем сами
                      («Ретрит Художников»); в «Расписании» — своим цветом. Со «Сторонним» вместе нельзя -->
                 <div class="form-control">
@@ -889,6 +909,8 @@
                     form.expected_participants.value = retreat.expected_participants || 0;
                     form.is_external.checked = retreat.is_external || false;
                     form.is_internal.checked = retreat.is_internal || false;
+                    form.no_names.checked = retreat.no_names || false;
+                    form.extra_beds.checked = retreat.extra_beds || false;
                     form.cafe_eligible.checked = retreat.cafe_eligible !== false;
                     form.meals_self.checked = retreat.meals_self || false;
                     if (retreat.occupies_guesthouse != null)
@@ -1113,6 +1135,8 @@
                 expected_participants: parseInt(form.expected_participants.value) || 0,
                 is_external: form.is_external.checked,
                 is_internal: form.is_internal.checked,
+                no_names: form.no_names.checked,
+                extra_beds: form.extra_beds.checked,
                 cafe_eligible: form.cafe_eligible.checked,
                 meals_self: form.meals_self.checked,
                 occupies_guesthouse: guesthouse === 'true',

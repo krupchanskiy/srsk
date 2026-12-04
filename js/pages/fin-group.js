@@ -19,6 +19,7 @@ const днейМежду = (a, b) => Math.round((DateUtils.parseDate(b) - DateUt
 
 let ret = null;           // событие
 let payer = null;         // {id, name} — организатор, если уже выбран
+let contactDefault = null; // {id, name} — контактное лицо мероприятия: подсказка организатора
 let lines = [];           // строки листа
 let removed = 0;          // мест из прошлого листа больше нет в шахматке
 let marked = new Set();   // отмеченные строки — для «сразу всем»
@@ -251,6 +252,16 @@ async function open() {
     if (!tariff) { Layout.showNotification('Сначала заведите тарифы (Гости без события → Тарифы)', 'warning'); modal.close(); return; }
     ret = data.retreat;
     payer = data.payer;
+    // Организатор не выбран — подставляем контактное лицо мероприятия (ВГ 04.12, 853)
+    contactDefault = null;
+    if (!payer) {
+        const { data: rc } = await Layout.db.from('retreats').select('contact_vaishnava_id').eq('id', retreatId).maybeSingle();
+        if (rc?.contact_vaishnava_id) {
+            const { data: v } = await Layout.db.from('vaishnavas')
+                .select('id, spiritual_name, first_name, last_name').eq('id', rc.contact_vaishnava_id).maybeSingle();
+            if (v) contactDefault = { id: v.id, name: v.spiritual_name || `${v.first_name || ''} ${v.last_name || ''}`.trim() };
+        }
+    }
     advances = data.advances || [];
     payerKey = null;
     marked = new Set(); expanded = null; dirty = false; draft = !!data.sheet?.draft;
@@ -338,7 +349,8 @@ async function buildLines(data) {
             // меньшая вместимость типа = доп. кровать; цена не задана — вписать вручную
             roomType: тип,
             roomPrice: s ? Number(s.room_price) : p.room_id ? Number(тип?.price) || 0 : 0,
-            extraBed: !!s?.extra_bed,
+            // место на временной доп. кровати мероприятия (854) — галочка сама, пока лист не сохранён
+            extraBed: s ? !!s.extra_bed : !!p.extra_bed,
             extraBedPrice: s?.extra_bed_price != null ? Number(s.extra_bed_price) : Number(tariff.extra_bed_price) || 0,
             bPrice: s ? Number(s.b_price) : Number(tariff.breakfast_price),
             lPrice: s ? Number(s.l_price) : Number(tariff.lunch_price),
@@ -429,6 +441,10 @@ function renderPayer() {
         </div>
     </div>`;
     FinUtils.attachPersonSearch(document.getElementById('grPayerSearch'), document.getElementById('grPayerId'));
+    if (contactDefault) {
+        document.getElementById('grPayerSearch').value = contactDefault.name;
+        document.getElementById('grPayerId').value = contactDefault.id;
+    }
     перевести(el);
 }
 
