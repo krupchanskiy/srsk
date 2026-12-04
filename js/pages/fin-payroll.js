@@ -1055,6 +1055,9 @@ async function init() {
     // вторая вкладка — «Наёмные рабочие» (fin-hired.js)
     window.FinHired?.init();
     await load();
+    // ?pay=<позиция> — сразу окно «Выплатить» (переход из «Уехал», 04.12)
+    const payId = new URLSearchParams(location.search).get('pay');
+    if (payId && groupByPosition(payId)) openPayModal(payId);
 }
 
 init();

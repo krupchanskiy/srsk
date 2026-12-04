@@ -148,7 +148,19 @@
 <script src="../js/fin-utils.js?v=25"></script>
 <script src="../js/translit.js"></script>
 <script src="../js/auto-translate.js"></script>
-<script src="../js/pages/fin-dictionaries.js?v=29"></script>
+<!-- Итог отъезда (ВГ 04.12): что начислено и сколько выдать, переход к выплате -->
+<dialog id="departDoneModal" class="modal">
+    <div class="modal-box max-w-md">
+        <h3 class="font-bold text-lg mb-3" id="departDoneTitle"></h3>
+        <div id="departDoneBody" class="text-sm"></div>
+        <div class="modal-action">
+            <button type="button" class="btn" onclick="document.getElementById('departDoneModal').close()" data-i18n="close">Закрыть</button>
+            <a id="departDonePay" class="btn btn-primary" href="#" data-i18n="fin_payroll_go_pay">Перейти к выплате</a>
+        </div>
+    </div>
+    <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+<script src="../js/pages/fin-dictionaries.js?v=30"></script>
 
 </body>
 </html>

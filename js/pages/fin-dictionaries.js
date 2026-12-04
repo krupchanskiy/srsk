@@ -744,9 +744,40 @@ async function submitDepart(ev) {
         reason: document.getElementById('departReason').value || null
     });
     if (FinUtils.handleResult(res)) {
+        const positionId = document.getElementById('departPositionId').value;
         document.getElementById('departModal').close();
         await refreshEmployeesBlock(editingId);
+        if (k === 'left') await showDepartDone(positionId);
     }
+}
+
+// После «Надолго»: что начислено и сколько выдать — сразу к выплате (ВГ 04.12)
+async function showDepartDone(positionId) {
+    const { data, error } = await Layout.db.from('fin_v_payroll_positions')
+        .select('employee_name, effective_to, currency_code, balance, person_debt, housing_balance')
+        .eq('id', positionId);
+    if (error) { Layout.handleError(error, 'Уехал'); return; }
+    const p = (data || [])[0];
+    if (!p) return;
+    const c = p.currency_code;
+    const r2 = x => Math.round(Number(x || 0) * 100) / 100;
+    const due = Math.max(r2(p.balance), 0);
+    const wh = Math.min(Math.max(r2(p.person_debt), 0), due);
+    const hb = r2(p.housing_balance);
+    const line = (l, v, cls = '') => `<div class="flex justify-between gap-4 ${cls}"><span>${e(l)}</span><span class="font-mono whitespace-nowrap">${FinUtils.fmtMoney(v, c)}</span></div>`;
+    document.getElementById('departDoneTitle').textContent = `${tr('fin_payroll_depart_done', 'Расчёт при отъезде')} — ${p.employee_name}`;
+    document.getElementById('departDoneBody').innerHTML = due > 0.005 || hb > 0.005
+        ? `<div class="mb-2">${e(tr('fin_payroll_accrued_until', 'Начислено по'))} ${DateUtils.formatShort(DateUtils.parseDate(p.effective_to))}</div>`
+          + `<div class="text-2xl font-bold mb-1">${FinUtils.fmtMoney(r2(due - wh), c)}</div>`
+          + `<div class="opacity-70 mb-3">${e(tr('fin_payroll_on_hand', 'на руки'))}</div>`
+          + line(tr('fin_payroll_salary_due', 'Оклад к выплате'), due)
+          + (wh > 0 ? line(tr('fin_payroll_withheld_prasad', 'Удержать за прасад семьи'), -wh) : '')
+          + (hb > 0.005 ? line(tr('fin_payroll_housing_due', 'Жильё к оплате') + ' (' + tr('fin_payroll_separately', 'отдельно') + ')', hb, 'mt-2') : '')
+        : `<div>${e(tr('fin_payroll_nothing_due', 'Всё выплачено — выдавать нечего.'))}</div>`;
+    const btn = document.getElementById('departDonePay');
+    btn.classList.toggle('hidden', !(due > 0.005));
+    btn.href = `payroll.html?pay=${encodeURIComponent(positionId)}`;
+    document.getElementById('departDoneModal').showModal();
 }
 
 function openReturnModal(positionId) {
