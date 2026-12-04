@@ -223,5 +223,6 @@ $do$;
 insert into translations (key, ru, en, hi, context) values
 ('retreats_extra_beds', 'Доп. кровати', 'Extra beds', 'अतिरिक्त बिस्तर', 'Ретриты'),
 ('retreats_extra_beds_hint', 'В любой номер можно поставить людям мероприятия временную доп. кровать (одну на номер) по тарифу доп. кровати', 'A temporary extra bed (one per room) can be added to any room for this event''s people, at the extra-bed rate', 'इस कार्यक्रम के लोगों के लिए किसी भी कमरे में अस्थायी अतिरिक्त बिस्तर (एक प्रति कमरा) अतिरिक्त-बिस्तर दर पर', 'Ретриты'),
-('timeline_add_extra_bed', '+ доп. кровать', '+ extra bed', '+ अतिरिक्त बिस्तर', 'Шахматка')
+('timeline_add_extra_bed', '+ доп. кровать', '+ extra bed', '+ अतिरिक्त बिस्तर', 'Шахматка'),
+('timeline_add_extra_bed_short', '+ доп.', '+ extra', '+ अति.', 'Шахматка')
 on conflict (key) do update set ru = excluded.ru, en = excluded.en, hi = excluded.hi, context = excluded.context;

@@ -4972,7 +4972,7 @@ function renderTable() {
             html += `<span class="toggle-arrow ${roomArrowClass}">▼</span> ${t('timeline_room')} ${room.name}`;
             // Мероприятие с «Доп. кроватями» в видимом периоде (854) — кнопка поставить её в номер
             if (extraBedRetreat && !room.beds.some(b => b.isTempExtra) && canEditTimeline())
-                html += ` <button type="button" class="btn btn-ghost btn-xs px-1 h-auto min-h-0 font-normal opacity-70" data-action="add-extra-bed" data-room-id="${room.id}" data-building-name="${e(building.name)}" data-room-name="${e(room.name)}">${e(tf('timeline_add_extra_bed', '+ доп. кровать'))}</button>`;
+                html += ` <button type="button" class="btn btn-ghost btn-xs px-1 h-auto min-h-0 font-normal opacity-70" data-action="add-extra-bed" data-room-id="${room.id}" data-building-name="${e(building.name)}" data-room-name="${e(room.name)}" title="${e(tf('timeline_add_extra_bed', '+ доп. кровать'))}">${e(tf('timeline_add_extra_bed_short', '+ доп.'))}</button>`;
             html += `</td>`;
 
             // Вычисляем сегменты занятости только для свёрнутых номеров
