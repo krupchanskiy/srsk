@@ -361,7 +361,9 @@ function housingDetailHtml(g) {
 // историей; действующие видны всегда, даже когда всё выплачено
 function visibleGroups() {
     const showEnded = document.getElementById('showEnded')?.checked;
-    return groups.filter(g => g.is_current || showEnded || (tracksBalance(g) && Math.round(g.balance * 100) !== 0));
+    // закрытый период виден, пока есть долг по окладу или неоплаченное жильё (04.12)
+    return groups.filter(g => g.is_current || showEnded || (tracksBalance(g) && Math.round(g.balance * 100) !== 0)
+        || Math.round(g.housing_balance * 100) > 0);
 }
 
 function render() {
