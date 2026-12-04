@@ -3927,7 +3927,7 @@ function showArrivalScreen(res) {
 
 function updateArrivalSubmit() {
     const n = 1 + document.querySelectorAll('#arrivalMatesList input:checked').length;
-    document.getElementById('arrivalSubmit').textContent = `${t('timeline_checkin')} (${n})`;
+    document.getElementById('arrivalSubmit').textContent = `${tf('timeline_arrival_submit', 'Заселить')} (${n})`;
 }
 
 async function arriveTogether() {
