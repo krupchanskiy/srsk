@@ -3530,6 +3530,7 @@ function showResidentInfoScreen() {
     document.getElementById('editDatesScreen').classList.add('hidden');
     document.getElementById('checkoutScreen').classList.add('hidden');
     document.getElementById('extendScreen').classList.add('hidden');
+    document.getElementById('arrivalScreen').classList.add('hidden');
 }
 
 // ==================== ДЕТИ БЕЗ КРОВАТИ ====================
@@ -3878,6 +3879,70 @@ function showCheckoutScreen() {
             <input type="checkbox" class="checkbox checkbox-sm" value="${e(r.id)}" checked>
             <span>${e(selfSeatName(r))}</span><span class="text-xs opacity-70">${e(place)}</span></label>`;
     }).join('');
+}
+
+// ── Заселить вместе (ВГ 04.12): как «Выселить вместе» — номер и группа, тот же день заезда ──
+let arrivalMatesList = [];
+// Место можно заселить без формы: есть человек или имя, либо мероприятие «без списка имён» (853)
+const canQuickArrive = r => !!(r.vaishnava_id || r.guest_name || allRetreats.find(x => x.id === r.retreat_id)?.no_names);
+function arrivalMates(res) {
+    return periodResidents.filter(r => r.id !== res.id && !r.arrived_at
+        && ['confirmed', 'booked'].includes(r.status) && r.check_in === res.check_in && canQuickArrive(r)
+        && ((res.room_id && r.room_id === res.room_id) || (res.booking_id && r.booking_id === res.booking_id)))
+        .sort((a, b) => (b.room_id === res.room_id) - (a.room_id === res.room_id)
+            || String(roomPlaceMap.get(a.room_id)?.room || '').localeCompare(String(roomPlaceMap.get(b.room_id)?.room || ''), 'ru', { numeric: true })
+            || selfSeatName(a).localeCompare(selfSeatName(b)));
+}
+
+function showArrivalScreen(res) {
+    ['residentInfoScreen', 'moveScreen', 'editDatesScreen', 'checkoutScreen', 'extendScreen'].forEach(id =>
+        document.getElementById(id).classList.add('hidden'));
+    document.getElementById('arrivalScreen').classList.remove('hidden');
+    document.getElementById('arrivalGuestName').textContent = currentResident.name;
+    const list = document.getElementById('arrivalMatesList');
+    list.innerHTML = arrivalMatesList.map(r => {
+        const same = r.room_id && r.room_id === res.room_id;
+        const place = same ? tf('timeline_checkout_mate_room', 'этот номер')
+            : [r.bookings?.name ? `${tf('timeline_group', 'группа')} «${r.bookings.name}»` : tf('timeline_checkout_mate_booking', 'та же бронь'),
+               r.room_id ? `№${roomPlaceMap.get(r.room_id)?.room || ''}` : ''].filter(Boolean).join(' · ');
+        return `<label class="flex items-center gap-2 cursor-pointer text-sm">
+            <input type="checkbox" class="checkbox checkbox-sm" value="${e(r.id)}" data-same-room="${same ? 1 : 0}" ${same ? 'checked' : ''}>
+            <span>${e(selfSeatName(r))}</span><span class="text-xs opacity-70">${e(place)}</span></label>`;
+    }).join('');
+    const box = document.getElementById('arrivalScreen');
+    if (!box._delegated) {
+        box._delegated = true;
+        box.addEventListener('click', ev => {
+            const kind = ev.target.closest('[data-arrival-pick]')?.dataset.arrivalPick;
+            if (!kind) return;
+            box.querySelectorAll('#arrivalMatesList input').forEach(i => {
+                i.checked = kind === 'all' || (kind === 'room' && i.dataset.sameRoom === '1');
+            });
+            updateArrivalSubmit();
+        });
+        box.addEventListener('change', updateArrivalSubmit);
+    }
+    updateArrivalSubmit();
+}
+
+function updateArrivalSubmit() {
+    const n = 1 + document.querySelectorAll('#arrivalMatesList input:checked').length;
+    document.getElementById('arrivalSubmit').textContent = `${t('timeline_checkin')} (${n})`;
+}
+
+async function arriveTogether() {
+    if (!currentResident || !canEditTimeline()) return;
+    const ids = [currentResident.id, ...[...document.querySelectorAll('#arrivalMatesList input:checked')].map(i => i.value)];
+    // Даты — как в шахматке (ВГ 29.10): приехал позже — правят через «Даты»
+    const { error } = await Layout.db.from('residents')
+        .update({ status: 'confirmed', arrived_at: new Date().toISOString() })
+        .in('id', ids).is('arrived_at', null);
+    if (error) { alert(Layout.t('error') + ': ' + error.message); return; }
+    Layout.showNotification(`${tf('timeline_arrival_done', 'Заселено')}: ${ids.length}`, 'success');
+    document.getElementById('residentModal').close();
+    await loadTimelineData();
+    renderTable();
+    loadStayAlerts();
 }
 
 // Кто уезжает вместе (ВГ 03.12): живут в этом же номере или из той же брони (группа),
@@ -4649,6 +4714,9 @@ async function convertToCheckin() {
     // Мероприятие «без списка имён» (853, ВГ 04.12): место заселяется без имени — тоже отметка
     const noNames = !!allRetreats.find(r => r.id === res.retreat_id)?.no_names;
     if (!res.arrived_at && (res.vaishnava_id || res.guest_name || noNames)) {
+        // Приехали вместе (ВГ 04.12): соседи по номеру и группа с тем же заездом — одним нажатием
+        arrivalMatesList = arrivalMates(res);
+        if (arrivalMatesList.length) { showArrivalScreen(res); return; }
         // Даты — как в шахматке (ВГ 29.10): приехал позже — правят через «Даты»
         const update = { status: 'confirmed', arrived_at: new Date().toISOString() };
         const { error } = await Layout.db
