@@ -515,7 +515,10 @@ async function loadTimelineData() {
 
                 // Распределяем резидентов по местам
                 // Сортируем по дате заселения
-                roomResidents.sort((a, b) => DateUtils.parseDate(a.check_in) - DateUtils.parseDate(b.check_in));
+                // При одинаковом заезде — сначала кто живёт дольше: короткий приезд ложится ниже,
+                // на «Доп. кровать» номера «2+1» (ВГ 04.12: на 1 день должна быть доп. кровать)
+                roomResidents.sort((a, b) => DateUtils.parseDate(a.check_in) - DateUtils.parseDate(b.check_in)
+                    || (b.check_out || '9999-12-31').localeCompare(a.check_out || '9999-12-31'));
 
                 // «Остаётся как гость с …» (844): продолжение встык к первой части — одна полоса
                 const { contByPred, predByCont } = stayPairs(roomResidents);
@@ -4992,7 +4995,8 @@ function renderTable() {
             html += `<td class="sticky-col" data-action="toggle-room" data-id="${room.id}">`;
             html += `<span class="toggle-arrow ${roomArrowClass}">▼</span> ${t('timeline_room')} ${room.name}`;
             // Мероприятие с «Доп. кроватями» в видимом периоде (854) — кнопка поставить её в номер
-            if (extraBedRetreat && !room.beds.some(b => b.isTempExtra) && canEditTimeline())
+            // У номера «2+1» своя доп. кровать — временная не нужна
+            if (extraBedRetreat && !room.beds.some(b => b.isTempExtra || b.isExtra) && canEditTimeline())
                 html += ` <button type="button" class="btn btn-ghost btn-xs px-1 h-auto min-h-0 font-normal opacity-70" data-action="add-extra-bed" data-room-id="${room.id}" data-building-name="${e(building.name)}" data-room-name="${e(room.name)}" title="${e(tf('timeline_add_extra_bed', '+ доп. кровать'))}">${e(tf('timeline_add_extra_bed_short', '+ доп.'))}</button>`;
             html += `</td>`;
 
