@@ -595,9 +595,11 @@
             const { data } = await Layout.db.rpc('fin_get_stay_tariffs', { p_on: DateUtils.toISO(new Date()) });
             const cur = data?.current;
             if (!cur) return;
+            // старый словарь в кэше браузера — запасное слово
+            const общий = t('retreats_price_general') === 'retreats_price_general' ? 'общий' : t('retreats_price_general');
             document.querySelectorAll('#retreatForm [data-tariff]').forEach(inp => {
                 const v = cur[inp.dataset.tariff];
-                if (v != null) inp.placeholder = `${t('retreats_price_general')}: ${Number(v)}`;
+                if (v != null) inp.placeholder = `${общий}: ${Number(v)}`;
             });
         }
 
