@@ -3065,6 +3065,15 @@ function openResidentModal(guestData, buildingName, roomName) {
                 ${e(tf('timeline_no_show', 'Не приехал / отказ'))}
             </button>`;
         }
+        // Нажали «Заселить» по ошибке — вернуть в бронь, даты не трогаем (ВГ 04.12)
+        if (!isBooking && !isCheckedOut && res.arrived_at && !res.arrived_auto) {
+            actionsHtml += `<button class="btn btn-warning btn-outline" data-action="undo-arrival">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h10a5 5 0 015 5v2M3 10l5-5M3 10l5 5" />
+                </svg>
+                ${e(tf('timeline_undo_arrival', 'Отменить заезд — ещё не приехал'))}
+            </button>`;
+        }
         // Выселили по ошибке или человек остался (ВГ 02.12, случаи единичные) — вернуть «живёт»
         if (isCheckedOut) {
             actionsHtml += `<button class="btn btn-warning btn-outline" data-action="undo-checkout">
@@ -3282,6 +3291,20 @@ async function checkoutResident() {
 // Удалить резидента
 // Отменить выселение (ВГ 02.12): статус обратно «живёт», даты и отметка заезда остаются.
 // Выезд уже прошёл — сразу открываем «Изменить даты», иначе ночная задача выселит снова
+// «Заселить» нажали раньше времени — место снова бронь (пунктир, у повара «ожидаются»), даты прежние
+async function undoArrival() {
+    if (!currentResident || !canEditTimeline()) return;
+    const res = currentResident.rawData;
+    if (!confirm(tf('timeline_undo_arrival_confirm', 'Отменить заезд «{name}»? Место снова станет бронью, даты останутся.').replace('{name}', currentResident.name))) return;
+    const { error } = await Layout.db.from('residents').update({ arrived_at: null })
+        .eq('id', res.id).neq('status', 'checked_out');
+    if (error) { Layout.handleError(error, tf('timeline_undo_arrival', 'Отменить заезд')); return; }
+    document.getElementById('residentModal').close();
+    await loadTimelineData();
+    renderTable();
+    loadStayAlerts();
+}
+
 async function undoCheckout() {
     if (!currentResident || !canEditTimeline()) return;
     const res = currentResident.rawData;
@@ -3904,7 +3927,7 @@ function showEditDatesScreen() {
 // Группа — места этой брони и броней с тем же названием группы, пересекающихся по датам.
 // Даты и время вводятся точно и ставятся отмеченным галочкой. Отмечены сразу те, у кого
 // даты как у выбранного; у кого свои — видны в списке, отмечаются вручную.
-// Заехавшим заезд не меняется (только выезд), выехавшие не меняются.
+// Выехавшие не меняются; заехавшим заезд меняется тоже (ВГ 04.12).
 let datesScope = { kind: 'one', room: [], group: [], groupName: '' };
 
 const DATES_COLS = 'id, room_id, booking_id, retreat_id, status, arrived_at, check_in, check_out, arrival_time, departure_time, guest_name, rooms(number), vaishnavas(first_name, last_name, spiritual_name), bookings(name)';
@@ -4022,7 +4045,8 @@ function datesFieldTouched(ev) {
 // Что станет у строки: null — не меняется
 function datesNewFor(row) {
     if (!row.checked || row.checkedOut) return null;
-    const inApply = document.getElementById('editInApply').checked && !row.arrived;
+    // Заехавшим заезд тоже меняется (ВГ 04.12: приехали раньше) — видно в списке «было → станет»
+    const inApply = document.getElementById('editInApply').checked;
     const outApply = document.getElementById('editOutApply').checked;
     if (!inApply && !outApply) return null;
     const times = ArrivalTime.toPlace(document.getElementById('editArrivalTime'), document.getElementById('editDepartureTime'));
@@ -4049,22 +4073,19 @@ function datesLabel(ci, ti, co, to) {
 function renderDatesPeople() {
     const box = document.getElementById('editDatesPeople');
     const multi = datesScope.kind !== 'one';
-    document.querySelectorAll('#editDatesScreen .edit-dates-apply').forEach(el => el.classList.toggle('hidden', !multi));
+    // Галочки «менять» не показываем (ВГ 04.12): меняется то, что исправили, — они ставятся сами при правке поля
     // «Куда едет» — только у одного человека (у группы — на экране выселения)
     const dest = document.getElementById('editNextDestWrap');
     dest.classList.toggle('hidden', multi || !dest.dataset.ask);
     box.classList.toggle('hidden', !multi);
     if (!multi) { box.innerHTML = ''; return; }
     const rows = datesScopeRows();
-    const inApply = document.getElementById('editInApply').checked;
-    const arrivedSkip = rows.filter(r => r.checked && r.arrived && inApply);
     const outSkip = rows.filter(r => r.checkedOut);
     const changes = rows.filter(r => datesNewFor(r)).length;
     // Имена — первые пять, остальные видны в списке с пометкой
     const names = list => list.slice(0, 5).map(r => r.name).join(', ')
         + (list.length > 5 ? ` ${tf('timeline_and_more', 'и ещё')} ${list.length - 5}` : '');
     const warn = [];
-    if (arrivedSkip.length) warn.push(`${arrivedSkip.length} ${tf('timeline_dates_arrived_skip', 'уже заехали — заезд у них не меняется, только выезд')}: ${names(arrivedSkip)}`);
     if (outSkip.length) warn.push(`${outSkip.length} ${tf('timeline_dates_out_skip', 'уже выехали — не меняются')}: ${names(outSkip)}`);
     const all = rows.filter(r => !r.checkedOut);
     box.innerHTML = `
@@ -4078,7 +4099,7 @@ function renderDatesPeople() {
             const nw = datesNewFor(r);
             const was = datesLabel(r.check_in, r.arrival_time, r.check_out, r.departure_time);
             const note = r.checkedOut ? tf('timeline_dates_note_out', 'выехал')
-                : r.arrived ? tf('timeline_dates_note_arrived', 'заехал — только выезд') : '';
+                : r.arrived ? tf('timeline_dates_note_arrived_v2', 'заехал') : '';
             return `<label class="flex items-start gap-2 px-2 py-1.5 ${r.checkedOut ? 'opacity-60' : 'cursor-pointer'}">
                 <input type="checkbox" data-dp="${e(r.id)}" class="checkbox checkbox-sm checkbox-primary mt-0.5"${r.checked && !r.checkedOut ? ' checked' : ''}${r.checkedOut ? ' disabled' : ''}>
                 <div class="flex-1 min-w-0 text-sm">
@@ -4098,7 +4119,7 @@ async function saveDatesBulk() {
     if (inApply && !document.getElementById('editCheckIn').value) { alert(Layout.t('specify_checkin_date')); return; }
     const changed = rows.map(r => ({ r, nw: datesNewFor(r) })).filter(x => x.nw);
     if (!changed.length) {
-        Layout.showNotification(tf('timeline_dates_nothing', 'Ничего не меняется: отметьте людей и поставьте галочку «менять» у заезда или выезда'), 'warning');
+        Layout.showNotification(tf('timeline_dates_nothing_v2', 'Ничего не меняется: исправьте дату или время и отметьте людей'), 'warning');
         return;
     }
     const bad = changed.filter(x => x.nw.check_out && x.nw.check_out < x.nw.check_in);
@@ -5364,6 +5385,7 @@ function setupTimelineDelegation() {
                 case 'meal-days': showMealDaysScreen(); break;
                 case 'delete-resident': deleteResident(); break;
                 case 'undo-checkout': undoCheckout(); break;
+                case 'undo-arrival': undoArrival(); break;
             }
         });
     }
