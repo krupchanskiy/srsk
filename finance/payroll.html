@@ -76,7 +76,7 @@
 
 <!-- Модалка выплаты (окладная или разовая) -->
 <dialog id="payModal" class="modal">
-    <div class="modal-box max-w-sm">
+    <div class="modal-box max-w-lg">
         <h3 class="font-bold text-lg mb-4" id="payModalTitle"></h3>
         <form id="payForm">
             <input type="hidden" id="payPositionId">
@@ -91,6 +91,8 @@
                 <div class="text-xs opacity-70 mt-1" id="payWithholdHint"></div>
             </div>
             <div class="text-sm mb-2 hidden" id="paySummary"></div>
+            <!-- «Из чего сложилось» (ВГ 04.12): оклад по месяцам, удержание по людям, жильё отдельно -->
+            <div id="payBreakdown"></div>
             <!-- За какой месяц (828): строки «месяц — сумма», итог = сумма выплаты -->
             <div class="form-control mb-2">
                 <label class="label py-0"><span class="label-text" data-i18n="fin_payroll_for_months">За какой месяц</span></label>
@@ -308,7 +310,7 @@
 <script src="../js/layout.js?v=136"></script>
 <script src="../js/date-utils.js?v=5"></script>
 <script src="../js/fin-utils.js?v=25"></script>
-<script src="../js/pages/fin-payroll.js?v=23"></script>
+<script src="../js/pages/fin-payroll.js?v=24"></script>
 <script src="../js/pages/fin-hired.js?v=2"></script>
 
 </body>

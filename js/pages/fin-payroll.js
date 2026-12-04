@@ -450,7 +450,7 @@ function openPayModal(positionId) {
     // Долг человека (прасад семьи) — удержание подставляется само, можно поправить (790)
     const debt = round2(g.person_debt);
     const withhold = debt > 0 && due ? Math.min(debt, due) : 0;
-    payState = { debt, currency: g.currency_code };
+    payState = { debt, currency: g.currency_code, g, charges: null };
     document.getElementById('payWithholdWrap').classList.toggle('hidden', !(debt > 0));
     document.getElementById('payWithhold').value = debt > 0 ? withhold : '';
     document.getElementById('payWithholdHint').textContent = debt > 0
@@ -459,18 +459,124 @@ function openPayModal(positionId) {
     document.getElementById('payAmountLabel').textContent = debt > 0 ? tr('fin_payroll_on_hand_label', 'На руки') : t('fin_payroll_amount');
     document.getElementById('payAmount').value = due != null ? round2(due - withhold) : '';
     document.getElementById('payDate').value = FinUtils.todayISO();
+    // Сумма сама раскладывается по неоплаченным месяцам, от старого (ВГ 04.12);
+    // правка строк руками выключает раскладку
     setupPeriodEditor('payPeriods', {
-        g, exceptId: null,
-        rows: [{ month: oldestUnpaidMonth(g, null, FinUtils.todayISO()), amount: due != null ? round2(due) : null }],
+        g, exceptId: null, auto: true,
+        rows: splitByMonths(g, due != null ? round2(due) : null, FinUtils.todayISO()),
         getTotal: payTotal,
         getDate: () => document.getElementById('payDate').value || FinUtils.todayISO()
     });
     updatePaySummary();
     document.getElementById('payComment').value = '';
     document.getElementById('payModal').showModal();
+    if (debt > 0) loadDebtCharges(g);
 }
 
-let payState = { debt: 0, currency: 'INR' };
+// Раскладка суммы по месяцам: сначала остаток самого старого неоплаченного,
+// сверх начисленного — аванс месяцем даты выплаты
+function splitByMonths(g, total, dateISO) {
+    if (!(total > 0)) return [{ month: oldestUnpaidMonth(g, null, dateISO), amount: null }];
+    const rem = monthRemaining(g, null);
+    const rows = [];
+    let left = round2(total);
+    for (const k of [...rem.keys()].sort()) {
+        const r = round2(rem.get(k));
+        if (r <= 0.005 || left <= 0.005) continue;
+        const a = Math.min(r, left);
+        rows.push({ month: k, amount: round2(a) });
+        left = round2(left - a);
+    }
+    if (left > 0.005) {
+        const k = monthKey(dateISO);
+        const row = rows.find(x => x.month === k);
+        if (row) row.amount = round2(row.amount + left); else rows.push({ month: k, amount: left });
+    }
+    return rows;
+}
+
+// Долг за прасад — по строкам начислений (жена, дочка, месяц, дни).
+// Оплачено гасит самые старые; остаток — то, что удерживается
+async function loadDebtCharges(g) {
+    const { data: ret, error: e1 } = await Layout.db.rpc('fin_get_no_event_retreat');
+    if (e1 || !ret) return;
+    const { data, error } = await Layout.db.from('fin_v_charges')
+        .select('id, description, net_amount, occurred_on, created_at')
+        .eq('participant_id', g.vaishnava_id).eq('retreat_id', ret).eq('is_cancelled', false)
+        .order('occurred_on').order('created_at');
+    if (error) { Layout.handleError(error, 'Долг за прасад'); return; }
+    const total = (data || []).reduce((s, c) => s + Number(c.net_amount || 0), 0);
+    let paid = round2(total - payState.debt);
+    const open = [];
+    for (const c of data || []) {
+        const amt = Number(c.net_amount || 0);
+        if (paid >= amt - 0.005) { paid = round2(paid - amt); continue; }
+        open.push({ description: c.description, amount: round2(amt - Math.max(paid, 0)), partial: paid > 0.005 });
+        paid = 0;
+    }
+    if (payState.g !== g) return;   // окно уже открыто для другого человека
+    payState.charges = open;
+    updatePaySummary();
+}
+
+// Даты начисления оклада/жилья за месяц: «01.12–14.12, 14 из 31 дн.»
+function accrualSpan(g, a, periodISO) {
+    if (a.days_worked == null || a.days_worked >= a.days_in_month) return '';
+    const pos = g.positions.find(p => p.id === a.position_id);
+    const start = DateUtils.parseDate(periodISO);
+    const end = new Date(start.getFullYear(), start.getMonth() + 1, 0);
+    let from = start, to = end;
+    if (pos?.effective_from && DateUtils.parseDate(pos.effective_from) > from) from = DateUtils.parseDate(pos.effective_from);
+    if (pos?.effective_to && DateUtils.parseDate(pos.effective_to) < to) to = DateUtils.parseDate(pos.effective_to);
+    return ` (${DateUtils.formatShort(from)}–${DateUtils.formatShort(to)}, ${a.days_worked} ${e(tr('fin_payroll_of', 'из'))} ${a.days_in_month} ${t('fin_payroll_days')})`;
+}
+
+// «Из чего сложилось»: оклад по месяцам, удержание по людям, жильё отдельно
+function payBreakdownHtml(g) {
+    const c = g.currency_code;
+    const line = (l, r, cls = '') => `<div class="flex justify-between gap-4 ${cls}"><span class="min-w-0">${l}</span><span class="font-mono whitespace-nowrap">${r}</span></div>`;
+    const out = [];
+    // Оклад: начислено − выплачено по каждому месяцу с остатком
+    const rem = monthRemaining(g, null);
+    const salRows = [];
+    let salTotal = 0;
+    for (const k of [...rem.keys()].sort()) {
+        const left = round2(rem.get(k));
+        if (left <= 0.005) continue;
+        const acc = g.accruals.filter(a => monthKey(a.period) === k);
+        const accrued = round2(acc.reduce((s, a) => s + Number(a.amount), 0));
+        const span = acc.length === 1 ? accrualSpan(g, acc[0], acc[0].period) : '';
+        const paidPart = round2(accrued - left);
+        salRows.push(line(`${e(monthLabel(k))}${span}${paidPart > 0.005
+            ? ` <span class="opacity-70">— ${e(tr('fin_payroll_accrued_lc', 'начислено'))} ${FinUtils.fmtMoney(accrued, c)}, ${e(tr('fin_payroll_paid_lc', 'выплачено'))} ${FinUtils.fmtMoney(paidPart, c)}</span>` : ''}`,
+            FinUtils.fmtMoney(left, c)));
+        salTotal += left;
+    }
+    if (salRows.length) {
+        out.push(`<div class="font-semibold">${e(tr('fin_payroll_bd_salary', 'Оклад к выплате'))}: ${FinUtils.fmtMoney(round2(salTotal), c)}</div>${salRows.join('')}`);
+    }
+    // Удержание за прасад: строки начислений, ещё не погашенные
+    if (payState.debt > 0) {
+        const head = `<div class="font-semibold mt-2">${e(tr('fin_payroll_bd_withhold', 'Долг за прасад (удерживается)'))}: ${FinUtils.fmtMoney(payState.debt, c)}</div>`;
+        const body = payState.charges == null
+            ? `<div class="opacity-60">${e(t('loading') || 'Загрузка…')}</div>`
+            : payState.charges.map(x => line(`${e(x.description)}${x.partial ? ` <span class="opacity-70">(${e(tr('fin_payroll_bd_rest', 'остаток'))})</span>` : ''}`, FinUtils.fmtMoney(x.amount, c))).join('');
+        out.push(head + body);
+    }
+    // Жильё: из этой выплаты не удерживается — платится отдельно «Оплатить жильё»
+    const hb = round2(g.housing_balance);
+    if (hb > 0.005) {
+        const acc = g.housing.filter(h => h.kind === 'accrual' && !h.cancelled_reason).sort((a, b) => a.on_date.localeCompare(b.on_date));
+        const paid = round2(acc.reduce((s, h) => s + Number(h.amount), 0) - hb);
+        out.push(`<div class="font-semibold mt-2">${e(tr('fin_payroll_bd_housing', 'Жильё к оплате'))}: ${FinUtils.fmtMoney(hb, c)}</div>
+            <div class="text-xs opacity-70">${e(tr('fin_payroll_bd_housing_note', 'Не из этой выплаты и не на руки — платится отдельно кнопкой «Оплатить жильё»'))}</div>`
+            + acc.map(h => line(`${e(periodLabel(h.on_date))}${h.is_manual && h.comment ? ` — ${e(h.comment)}` : accrualSpan(g, h, h.on_date)}`, FinUtils.fmtMoney(h.amount, c))).join('')
+            + (paid > 0.005 ? line(e(tr('fin_payroll_paid_lc', 'выплачено')), `−${FinUtils.fmtMoney(paid, c)}`) : ''));
+    }
+    return out.length ? `<div class="text-sm border rounded-lg p-2 mb-2 bg-base-200/40">${out.join('')}</div>` : '';
+}
+
+let payState = { debt: 0, currency: 'INR', g: null, charges: null };
 
 // «Оклад 35 000 = на руки 17 000 + удержано 18 000» — видно, что уйдёт из кассы
 // Сумма выплаты = на руки + удержано; одна строка месяца идёт за суммой сама
@@ -482,12 +588,17 @@ function payTotal() {
 
 function updatePaySummary() {
     const ed = periodEditors.payPeriods;
-    if (ed && ed.rows.length === 1) {
+    if (ed && ed.auto) {
+        ed.rows = splitByMonths(ed.g, payTotal() || null, ed.getDate());
+        renderPeriodEditor('payPeriods');
+    } else if (ed && ed.rows.length === 1) {
         ed.rows[0].amount = payTotal() || null;
         const inp = document.querySelector('#payPeriods [data-pf="amount"]');
         if (inp) inp.value = ed.rows[0].amount ?? '';
     }
     if (ed) updatePeriodStatus('payPeriods');
+    const bd = document.getElementById('payBreakdown');
+    if (bd && payState.g) bd.innerHTML = payBreakdownHtml(payState.g);
     const box = document.getElementById('paySummary');
     const hand = Number(document.getElementById('payAmount').value || 0);
     const wh = payState.debt > 0 ? Number(document.getElementById('payWithhold').value || 0) : 0;
@@ -614,12 +725,13 @@ function periodEditorPayload(id) {
 
 function bindPeriodEditor(id) {
     const box = document.getElementById(id);
-    box.addEventListener('input', () => { readPeriodRows(id); updatePeriodStatus(id); });
-    box.addEventListener('change', () => { readPeriodRows(id); updatePeriodStatus(id); });
+    box.addEventListener('input', () => { periodEditors[id].auto = false; readPeriodRows(id); updatePeriodStatus(id); });
+    box.addEventListener('change', () => { periodEditors[id].auto = false; readPeriodRows(id); updatePeriodStatus(id); });
     box.addEventListener('click', ev => {
         const btn = ev.target.closest('[data-pf]');
         if (!btn || btn.tagName !== 'BUTTON') return;
         const ed = periodEditors[id];
+        ed.auto = false;
         readPeriodRows(id);
         if (btn.dataset.pf === 'add') {
             const last = ed.rows[ed.rows.length - 1]?.month || monthKey(ed.getDate());
