@@ -317,6 +317,25 @@
                     </div>
                 </div>
 
+                <!-- Цены мероприятия за сутки (ВГ 04.12.2026, мигр. 855): номер — за номер; пусто — общий
+                     тариф (виден подсказкой в поле). «Начислить группе» подставляет их сразу -->
+                <div class="form-control">
+                    <div class="label-text font-medium" data-i18n="retreats_day_prices">Цены за сутки, ₹</div>
+                    <p class="text-xs opacity-50 mt-1 mb-2" data-i18n="retreats_day_prices_hint">Для «Начислить группе». Номер — за номер в сутки. Пусто — общий тариф</p>
+                    <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                        <label class="form-control"><span class="label-text text-xs mb-1" data-i18n="retreats_price_room2">2-местный номер</span>
+                            <input type="number" min="0" step="50" name="price_room2" data-tariff="room2_price" class="input input-bordered input-sm"></label>
+                        <label class="form-control"><span class="label-text text-xs mb-1" data-i18n="retreats_price_room4">4-местный номер</span>
+                            <input type="number" min="0" step="50" name="price_room4" data-tariff="room4_price" class="input input-bordered input-sm"></label>
+                        <label class="form-control"><span class="label-text text-xs mb-1" data-i18n="retreats_price_extra_bed">Доп. кровать</span>
+                            <input type="number" min="0" step="50" name="price_extra_bed" data-tariff="extra_bed_price" class="input input-bordered input-sm"></label>
+                        <label class="form-control"><span class="label-text text-xs mb-1" data-i18n="retreats_price_breakfast">Завтрак</span>
+                            <input type="number" min="0" step="10" name="price_breakfast" data-tariff="breakfast_price" class="input input-bordered input-sm"></label>
+                        <label class="form-control"><span class="label-text text-xs mb-1" data-i18n="retreats_price_lunch">Обед</span>
+                            <input type="number" min="0" step="10" name="price_lunch" data-tariff="lunch_price" class="input input-bordered input-sm"></label>
+                    </div>
+                </div>
+
                 <!-- Контактное лицо группы (ВГ 08.10): бронь в шахматке подставляет
                      его имя, телефон и телеграм из карточки -->
                 <div class="form-control">
@@ -570,6 +589,18 @@
         }
 
         // ==================== DATA ====================
+        // Цены мероприятия за сутки (855); общий тариф — подсказкой в пустом поле
+        const PRICE_FIELDS = ['price_room2', 'price_room4', 'price_extra_bed', 'price_breakfast', 'price_lunch'];
+        async function loadGeneralTariff() {
+            const { data } = await Layout.db.rpc('fin_get_stay_tariffs', { p_on: DateUtils.toISO(new Date()) });
+            const cur = data?.current;
+            if (!cur) return;
+            document.querySelectorAll('#retreatForm [data-tariff]').forEach(inp => {
+                const v = cur[inp.dataset.tariff];
+                if (v != null) inp.placeholder = `${t('retreats_price_general')}: ${Number(v)}`;
+            });
+        }
+
         async function loadRetreats() {
             const { data, error } = await Layout.db
                 .from('retreats')
@@ -911,6 +942,7 @@
                     form.is_internal.checked = retreat.is_internal || false;
                     form.no_names.checked = retreat.no_names || false;
                     form.extra_beds.checked = retreat.extra_beds || false;
+                    PRICE_FIELDS.forEach(f => { form[f].value = retreat[f] ?? ''; });
                     form.cafe_eligible.checked = retreat.cafe_eligible !== false;
                     form.meals_self.checked = retreat.meals_self || false;
                     if (retreat.occupies_guesthouse != null)
@@ -1137,6 +1169,8 @@
                 is_internal: form.is_internal.checked,
                 no_names: form.no_names.checked,
                 extra_beds: form.extra_beds.checked,
+                // цены за сутки (855): пусто — общий тариф
+                ...Object.fromEntries(PRICE_FIELDS.map(f => [f, form[f].value === '' ? null : Math.max(0, Number(form[f].value))])),
                 cafe_eligible: form.cafe_eligible.checked,
                 meals_self: form.meals_self.checked,
                 occupies_guesthouse: guesthouse === 'true',
@@ -1350,6 +1384,7 @@
                 window.location.href = '../index.html';
                 return;
             }
+            loadGeneralTariff();
 
             Layout.showLoader();
 
