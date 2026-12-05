@@ -456,7 +456,9 @@ function openPayModal(positionId) {
     document.getElementById('payWithholdHint').textContent = debt > 0
         ? tr('fin_payroll_withhold_hint', 'Долг: {debt}. Удержание — приход «Оплата от участника» без кассы, гасит долг.').replace('{debt}', FinUtils.fmtMoney(debt, g.currency_code))
         : '';
-    document.getElementById('payAmountLabel').textContent = debt > 0 ? tr('fin_payroll_on_hand_label', 'На руки') : t('fin_payroll_amount');
+    const hasHousing = g.housing_amount != null || round2(g.housing_balance) > 0.005;
+    document.getElementById('payAmountLabel').textContent = debt > 0 ? tr('fin_payroll_on_hand_label', 'На руки')
+        : hasHousing ? tr('fin_payroll_salary', 'Оклад') : t('fin_payroll_amount');
     document.getElementById('payAmount').value = due != null ? round2(due - withhold) : '';
     document.getElementById('payDate').value = FinUtils.todayISO();
     // Сумма сама раскладывается по неоплаченным месяцам, от старого (ВГ 04.12);
@@ -469,8 +471,54 @@ function openPayModal(positionId) {
     });
     updatePaySummary();
     document.getElementById('payComment').value = '';
+    setupPayHousing(g);
     document.getElementById('payModal').showModal();
     if (debt > 0) loadDebtCharges(g);
+}
+
+// Жильё в окне выплаты — рядом с окладом. Сумма = долг по жилью (можно
+// поправить: цена могла поменяться), месяц — самый старый неоплаченный.
+// Галочка «Выдать на руки»: жильё выдаём сотруднику сразу; без неё хозяину
+// отдаём сами, отдельно кнопкой «Оплатить жильё».
+function setupPayHousing(g) {
+    const has = g.housing_amount != null || round2(g.housing_balance) > 0.005;
+    document.getElementById('payHousingWrap').classList.toggle('hidden', !has);
+    if (!has) return;
+    const hb = round2(g.housing_balance);
+    const sel = document.getElementById('payHousingPeriod');
+    sel.innerHTML = monthOptions(g.positions[0].effective_from);
+    const oldest = housingUnpaid(g)[0];
+    if (oldest && [...sel.options].some(o => o.value === monthKey(oldest.on_date))) sel.value = monthKey(oldest.on_date);
+    document.getElementById('payHousingAmount').value = hb > 0.005 ? hb : (g.housing_amount ?? '');
+    document.getElementById('payHousingHand').checked = g.housing_paid_to === 'employee';
+    updatePayHousing();
+}
+
+function updatePayHousing() {
+    const hand = document.getElementById('payHousingHand').checked;
+    document.getElementById('payHousingAmount').disabled = !hand;
+    document.getElementById('payHousingPeriod').disabled = !hand;
+    const hint = document.getElementById('payHousingHint');
+    if (!hand) { hint.textContent = tr('fin_payroll_housing_not_hand_hint', 'Хозяину отдаём сами — кнопкой «Оплатить жильё».'); return; }
+    const sal = Number(document.getElementById('payAmount').value || 0);
+    const h = Number(document.getElementById('payHousingAmount').value || 0);
+    const c = payState.currency;
+    hint.textContent = h > 0
+        ? `${tr('fin_payroll_hand_total', 'Всего на руки')}: ${FinUtils.fmtMoney(round2(sal + h), c)} (${tr('fin_payroll_salary', 'Оклад').toLowerCase()} ${FinUtils.fmtMoney(sal, c)} + ${tr('fin_payroll_housing_short', 'жильё')} ${FinUtils.fmtMoney(h, c)})`
+        : '';
+}
+
+// Неоплаченные месяцы жилья: оплаты гасят начисления от старых к новым
+function housingUnpaid(g) {
+    const acc = g.housing.filter(h => h.kind === 'accrual' && !h.cancelled_reason).sort((a, b) => a.on_date.localeCompare(b.on_date));
+    let paid = round2(acc.reduce((s, h) => s + Number(h.amount), 0) - round2(g.housing_balance));
+    const out = [];
+    for (const h of acc) {
+        const left = round2(Number(h.amount) - Math.max(0, Math.min(paid, Number(h.amount))));
+        paid = round2(paid - Number(h.amount));
+        if (left > 0.005) out.push({ ...h, left });
+    }
+    return out;
 }
 
 // Раскладка суммы по месяцам: сначала остаток самого старого неоплаченного,
@@ -563,15 +611,11 @@ function payBreakdownHtml(g) {
             : payState.charges.map(x => line(`${e(x.description)}${x.partial ? ` <span class="opacity-70">(${e(tr('fin_payroll_bd_rest', 'остаток'))})</span>` : ''}`, FinUtils.fmtMoney(x.amount, c))).join('');
         out.push(head + body);
     }
-    // Жильё: из этой выплаты не удерживается — платится отдельно «Оплатить жильё»
+    // Жильё: только неоплаченные месяцы; выдаётся полем «Жильё» выше
     const hb = round2(g.housing_balance);
     if (hb > 0.005) {
-        const acc = g.housing.filter(h => h.kind === 'accrual' && !h.cancelled_reason).sort((a, b) => a.on_date.localeCompare(b.on_date));
-        const paid = round2(acc.reduce((s, h) => s + Number(h.amount), 0) - hb);
-        out.push(`<div class="font-semibold mt-2">${e(tr('fin_payroll_bd_housing', 'Жильё к оплате'))}: ${FinUtils.fmtMoney(hb, c)}</div>
-            <div class="text-xs opacity-70">${e(tr('fin_payroll_bd_housing_note', 'Не из этой выплаты и не на руки — платится отдельно кнопкой «Оплатить жильё»'))}</div>`
-            + acc.map(h => line(`${e(periodLabel(h.on_date))}${h.is_manual && h.comment ? ` — ${e(h.comment)}` : accrualSpan(g, h, h.on_date)}`, FinUtils.fmtMoney(h.amount, c))).join('')
-            + (paid > 0.005 ? line(e(tr('fin_payroll_paid_lc', 'выплачено')), `−${FinUtils.fmtMoney(paid, c)}`) : ''));
+        out.push(`<div class="font-semibold mt-2">${e(tr('fin_payroll_bd_housing', 'Жильё к оплате'))}: ${FinUtils.fmtMoney(hb, c)}</div>`
+            + housingUnpaid(g).map(h => line(`${e(periodLabel(h.on_date))}${h.is_manual && h.comment ? ` — ${e(h.comment)}` : accrualSpan(g, h, h.on_date)}${h.left < Number(h.amount) - 0.005 ? ` <span class="opacity-70">(${e(tr('fin_payroll_bd_rest', 'остаток'))})</span>` : ''}`, FinUtils.fmtMoney(h.left, c))).join(''));
     }
     return out.length ? `<div class="text-sm border rounded-lg p-2 mb-2 bg-base-200/40">${out.join('')}</div>` : '';
 }
@@ -963,10 +1007,25 @@ async function submitPay(ev) {
         occurred_on: document.getElementById('payDate').value,
         comment: document.getElementById('payComment').value || null
     });
-    if (FinUtils.handleResult(res)) {
-        document.getElementById('payModal').close();
-        await load();
+    if (!FinUtils.handleResult(res)) return;
+    // Жильё сразу на руки — второй проводкой, тем же днём и комментарием
+    const hAmount = Number(document.getElementById('payHousingAmount').value || 0);
+    if (!document.getElementById('payHousingWrap').classList.contains('hidden') && document.getElementById('payHousingHand').checked && hAmount > 0) {
+        const hres = await FinUtils.rpc('fin_pay_payroll_housing', {
+            position_id: document.getElementById('payPositionId').value,
+            amount: hAmount,
+            occurred_on: document.getElementById('payDate').value,
+            paid_to: 'employee',
+            payee: null,
+            period: document.getElementById('payHousingPeriod').value + '-01',
+            comment: document.getElementById('payComment').value || null
+        });
+        if (!FinUtils.handleResult(hres)) {
+            Layout.showNotification(tr('fin_payroll_housing_not_saved', 'Оклад проведён, а жильё — нет. Проведите его кнопкой «Оплатить жильё».'), 'error');
+        }
     }
+    document.getElementById('payModal').close();
+    await load();
 }
 
 // Начисление по расписанию срабатывает 1-го числа; сотруднику, заведённому
@@ -1047,6 +1106,9 @@ async function init() {
     document.getElementById('housingForm').addEventListener('submit', FinUtils.lockedSubmit(submitHousing));
     document.getElementById('housingLineForm').addEventListener('submit', FinUtils.lockedSubmit(submitHousingLine));
     document.getElementById('payAmount').addEventListener('input', updatePaySummary);
+    document.getElementById('payAmount').addEventListener('input', updatePayHousing);
+    document.getElementById('payHousingAmount').addEventListener('input', updatePayHousing);
+    document.getElementById('payHousingHand').addEventListener('change', updatePayHousing);
     document.getElementById('payWithhold').addEventListener('input', updatePaySummary);
     document.getElementById('runAccrualBtn').addEventListener('click', runAccrualNow);
     document.getElementById('showEnded').addEventListener('change', render);
