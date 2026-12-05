@@ -456,9 +456,13 @@ function openPayModal(positionId) {
     document.getElementById('payWithholdHint').textContent = debt > 0
         ? tr('fin_payroll_withhold_hint', 'Долг: {debt}. Удержание — приход «Оплата от участника» без кассы, гасит долг.').replace('{debt}', FinUtils.fmtMoney(debt, g.currency_code))
         : '';
-    const hasHousing = g.housing_amount != null || round2(g.housing_balance) > 0.005;
-    document.getElementById('payAmountLabel').textContent = debt > 0 ? tr('fin_payroll_on_hand_label', 'На руки')
-        : hasHousing ? tr('fin_payroll_salary', 'Оклад') : t('fin_payroll_amount');
+    // Без удержания оклад вводится прямо строками «месяц — сумма» — как жильё
+    // (ВГ 05.12); отдельное поле «На руки» — только при удержании
+    document.getElementById('payAmountLabel').textContent = tr('fin_payroll_on_hand_label', 'На руки');
+    document.getElementById('payAmountWrap').classList.toggle('hidden', !(debt > 0));
+    document.getElementById('payAmount').required = debt > 0;
+    document.getElementById('payPeriodsLabel').textContent = debt > 0
+        ? tr('fin_payroll_salary_by_months', 'Оклад по месяцам') : tr('fin_payroll_salary', 'Оклад');
     document.getElementById('payAmount').value = due != null ? round2(due - withhold) : '';
     document.getElementById('payDate').value = FinUtils.todayISO();
     // Сумма сама раскладывается по неоплаченным месяцам, от старого (ВГ 04.12);
@@ -484,28 +488,90 @@ function setupPayHousing(g) {
     const has = g.housing_amount != null || round2(g.housing_balance) > 0.005;
     document.getElementById('payHousingWrap').classList.toggle('hidden', !has);
     if (!has) return;
-    const hb = round2(g.housing_balance);
-    const sel = document.getElementById('payHousingPeriod');
-    sel.innerHTML = monthOptions(g.positions[0].effective_from);
-    const oldest = housingUnpaid(g)[0];
-    if (oldest && [...sel.options].some(o => o.value === monthKey(oldest.on_date))) sel.value = monthKey(oldest.on_date);
-    document.getElementById('payHousingAmount').value = hb > 0.005 ? hb : (g.housing_amount ?? '');
+    // Строка на каждый неоплаченный месяц (как раскладка оклада); долга нет —
+    // текущий месяц по ставке жилья
+    const unpaid = housingUnpaid(g);
+    payHousingRows = unpaid.length
+        ? unpaid.map(h => ({ month: monthKey(h.on_date), amount: h.left }))
+        : [{ month: monthKey(FinUtils.todayISO()), amount: g.housing_amount ?? null }];
     document.getElementById('payHousingHand').checked = g.housing_paid_to === 'employee';
+    renderPayHousingRows();
+}
+
+// Строки жилья «месяц — сумма» + «Добавить месяц»; каждая строка — своя оплата жилья
+let payHousingRows = [];
+
+function renderPayHousingRows() {
+    const g = payState.g;
+    document.getElementById('payHousingRows').innerHTML = payHousingRows.map((r, i) => `
+        <div class="flex gap-2 mb-1" data-ph-row="${i}">
+            <select class="select select-bordered select-sm flex-1 min-w-0" data-ph="month">${periodMonthOptions(g, r.month)}</select>
+            <input type="number" class="input input-bordered input-sm w-28" min="0" step="0.01" placeholder="0" data-ph="amount" value="${r.amount ?? ''}">
+            ${payHousingRows.length > 1 ? `<button type="button" class="btn btn-ghost btn-sm px-2" data-ph="del" title="${e(t('delete'))}">✕</button>` : ''}
+        </div>`).join('')
+        + `<button type="button" class="link link-primary text-sm" data-ph="add">+ ${e(tr('fin_payroll_add_month', 'Добавить месяц'))}</button>`;
     updatePayHousing();
+}
+
+function readPayHousingRows() {
+    document.querySelectorAll('#payHousingRows [data-ph-row]').forEach(row => {
+        const r = payHousingRows[Number(row.dataset.phRow)];
+        r.month = row.querySelector('[data-ph="month"]').value;
+        const v = row.querySelector('[data-ph="amount"]').value;
+        r.amount = v === '' ? null : round2(v);
+    });
+}
+
+// Что выдаём за жильё: только строки с суммой; один месяц дважды — ошибка
+function payHousingToPay() {
+    if (document.getElementById('payHousingWrap').classList.contains('hidden')
+        || !document.getElementById('payHousingHand').checked) return { rows: [] };
+    readPayHousingRows();
+    const rows = payHousingRows.filter(r => r.month && r.amount > 0);
+    if (new Set(rows.map(r => r.month)).size !== rows.length) return { rows, error: tr('fin_payroll_month_twice', 'Один и тот же месяц указан дважды') };
+    return { rows };
+}
+
+function bindPayHousingRows() {
+    const box = document.getElementById('payHousingRows');
+    box.addEventListener('input', () => { readPayHousingRows(); updatePayHousing(); });
+    box.addEventListener('change', () => { readPayHousingRows(); updatePayHousing(); });
+    box.addEventListener('click', ev => {
+        const btn = ev.target.closest('[data-ph]');
+        if (!btn || btn.tagName !== 'BUTTON') return;
+        readPayHousingRows();
+        if (btn.dataset.ph === 'add') {
+            const last = payHousingRows[payHousingRows.length - 1]?.month || monthKey(FinUtils.todayISO());
+            const d = DateUtils.parseDate(`${last}-01`);
+            const next = DateUtils.toISO(new Date(d.getFullYear(), d.getMonth() + 1, 1)).slice(0, 7);
+            payHousingRows.push({ month: next, amount: payState.g?.housing_amount ?? null });
+        } else {
+            payHousingRows.splice(Number(btn.closest('[data-ph-row]').dataset.phRow), 1);
+        }
+        renderPayHousingRows();
+    });
 }
 
 function updatePayHousing() {
     const hand = document.getElementById('payHousingHand').checked;
-    document.getElementById('payHousingAmount').disabled = !hand;
-    document.getElementById('payHousingPeriod').disabled = !hand;
-    const hint = document.getElementById('payHousingHint');
-    if (!hand) { hint.textContent = tr('fin_payroll_housing_not_hand_hint', 'Хозяину отдаём сами — кнопкой «Оплатить жильё».'); return; }
+    document.querySelectorAll('#payHousingRows select, #payHousingRows input, #payHousingRows button').forEach(x => { x.disabled = !hand; });
+    document.getElementById('payHousingHint').textContent = hand ? ''
+        : tr('fin_payroll_housing_not_hand_hint', 'Хозяину отдаём сами — кнопкой «Оплатить жильё».');
+    // Итого на руки — крупно сверху, только когда есть жильё (иначе это просто оклад)
+    const box = document.getElementById('payTotal');
+    if (document.getElementById('payHousingWrap').classList.contains('hidden')) { box.classList.add('hidden'); return; }
     const sal = Number(document.getElementById('payAmount').value || 0);
-    const h = Number(document.getElementById('payHousingAmount').value || 0);
-    const c = payState.currency;
-    hint.textContent = h > 0
-        ? `${tr('fin_payroll_hand_total', 'Всего на руки')}: ${FinUtils.fmtMoney(round2(sal + h), c)} (${tr('fin_payroll_salary', 'Оклад').toLowerCase()} ${FinUtils.fmtMoney(sal, c)} + ${tr('fin_payroll_housing_short', 'жильё')} ${FinUtils.fmtMoney(h, c)})`
-        : '';
+    const h = hand ? payHousingRows.reduce((s, r) => s + (r.amount || 0), 0) : 0;
+    box.textContent = `${tr('fin_payroll_hand_total', 'Итого на руки')}: ${FinUtils.fmtMoney(round2(sal + h), payState.currency)}`;
+    box.classList.remove('hidden');
+}
+
+// Без удержания поле «На руки» скрыто: оклад = сумма строк по месяцам
+function syncPayFromRows() {
+    if (payState.debt > 0) return;
+    const ed = periodEditors.payPeriods;
+    document.getElementById('payAmount').value = round2(ed.rows.reduce((s, r) => s + (r.amount || 0), 0)) || '';
+    updatePayHousing();
 }
 
 // Неоплаченные месяцы жилья: оплаты гасят начисления от старых к новым
@@ -769,8 +835,9 @@ function periodEditorPayload(id) {
 
 function bindPeriodEditor(id) {
     const box = document.getElementById(id);
-    box.addEventListener('input', () => { periodEditors[id].auto = false; readPeriodRows(id); updatePeriodStatus(id); });
-    box.addEventListener('change', () => { periodEditors[id].auto = false; readPeriodRows(id); updatePeriodStatus(id); });
+    const after = () => { if (id === 'payPeriods') syncPayFromRows(); };
+    box.addEventListener('input', () => { periodEditors[id].auto = false; readPeriodRows(id); updatePeriodStatus(id); after(); });
+    box.addEventListener('change', () => { periodEditors[id].auto = false; readPeriodRows(id); updatePeriodStatus(id); after(); });
     box.addEventListener('click', ev => {
         const btn = ev.target.closest('[data-pf]');
         if (!btn || btn.tagName !== 'BUTTON') return;
@@ -787,6 +854,7 @@ function bindPeriodEditor(id) {
             ed.rows.splice(Number(btn.closest('[data-pf-row]').dataset.pfRow), 1);
         }
         renderPeriodEditor(id);
+        after();
     });
 }
 
@@ -999,6 +1067,8 @@ async function submitPay(ev) {
     readPeriodRows('payPeriods');
     const perr = periodEditorError('payPeriods');
     if (perr) { Layout.showNotification(perr, 'error'); return; }
+    const housingPay = payHousingToPay();
+    if (housingPay.error) { Layout.showNotification(housingPay.error, 'error'); return; }
     const res = await FinUtils.rpc('fin_pay_payroll', {
         periods: periodEditorPayload('payPeriods'),
         position_id: document.getElementById('payPositionId').value,
@@ -1008,20 +1078,20 @@ async function submitPay(ev) {
         comment: document.getElementById('payComment').value || null
     });
     if (!FinUtils.handleResult(res)) return;
-    // Жильё сразу на руки — второй проводкой, тем же днём и комментарием
-    const hAmount = Number(document.getElementById('payHousingAmount').value || 0);
-    if (!document.getElementById('payHousingWrap').classList.contains('hidden') && document.getElementById('payHousingHand').checked && hAmount > 0) {
+    // Жильё сразу на руки — отдельной оплатой на каждый месяц, тем же днём и комментарием
+    for (const r of housingPay.rows) {
         const hres = await FinUtils.rpc('fin_pay_payroll_housing', {
             position_id: document.getElementById('payPositionId').value,
-            amount: hAmount,
+            amount: r.amount,
             occurred_on: document.getElementById('payDate').value,
             paid_to: 'employee',
             payee: null,
-            period: document.getElementById('payHousingPeriod').value + '-01',
+            period: r.month + '-01',
             comment: document.getElementById('payComment').value || null
         });
         if (!FinUtils.handleResult(hres)) {
             Layout.showNotification(tr('fin_payroll_housing_not_saved', 'Оклад проведён, а жильё — нет. Проведите его кнопкой «Оплатить жильё».'), 'error');
+            break;
         }
     }
     document.getElementById('payModal').close();
@@ -1107,7 +1177,7 @@ async function init() {
     document.getElementById('housingLineForm').addEventListener('submit', FinUtils.lockedSubmit(submitHousingLine));
     document.getElementById('payAmount').addEventListener('input', updatePaySummary);
     document.getElementById('payAmount').addEventListener('input', updatePayHousing);
-    document.getElementById('payHousingAmount').addEventListener('input', updatePayHousing);
+    bindPayHousingRows();
     document.getElementById('payHousingHand').addEventListener('change', updatePayHousing);
     document.getElementById('payWithhold').addEventListener('input', updatePaySummary);
     document.getElementById('runAccrualBtn').addEventListener('click', runAccrualNow);
