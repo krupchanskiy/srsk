@@ -187,7 +187,7 @@ function rowHtml(g) {
         <td class="text-right">
             <div class="payroll-actions">
                 <button type="button" class="btn btn-primary btn-xs" data-pay="${g.payPositionId}">${t(tracks ? 'fin_payroll_pay' : 'fin_payroll_adhoc_pay')}</button>
-                ${g.housing_amount != null || hasHousingDue(g) ? `<button type="button" class="btn btn-outline btn-xs" data-pay-housing="${g.payPositionId}">${e(tr('fin_payroll_pay_housing', 'Оплатить жильё'))}</button>` : '<span></span>'}
+                ${g.housing_amount != null || hasHousingDue(g) ? `<button type="button" class="btn btn-outline btn-xs" data-pay-housing="${g.payPositionId}">${e(tr('fin_payroll_pay_housing', 'Оплатить жильё отдельно'))}</button>` : '<span></span>'}
                 ${g.is_current ? `<button type="button" class="btn btn-outline btn-xs" data-accrue="${g.current.id}">${t('fin_payroll_accrue')}</button>` : '<span></span>'}
             </div>
         </td>
@@ -483,7 +483,7 @@ function openPayModal(positionId) {
 // Жильё в окне выплаты — рядом с окладом. Сумма = долг по жилью (можно
 // поправить: цена могла поменяться), месяц — самый старый неоплаченный.
 // Галочка «Выдать на руки»: жильё выдаём сотруднику сразу; без неё хозяину
-// отдаём сами, отдельно кнопкой «Оплатить жильё».
+// отдаём сами, отдельно кнопкой «Оплатить жильё отдельно».
 function setupPayHousing(g) {
     const has = g.housing_amount != null || round2(g.housing_balance) > 0.005;
     document.getElementById('payHousingWrap').classList.toggle('hidden', !has);
@@ -556,7 +556,7 @@ function updatePayHousing() {
     const hand = document.getElementById('payHousingHand').checked;
     document.querySelectorAll('#payHousingRows select, #payHousingRows input, #payHousingRows button').forEach(x => { x.disabled = !hand; });
     document.getElementById('payHousingHint').textContent = hand ? ''
-        : tr('fin_payroll_housing_not_hand_hint', 'Хозяину отдаём сами — кнопкой «Оплатить жильё».');
+        : tr('fin_payroll_housing_not_hand_hint', 'Хозяину отдаём сами — кнопкой «Оплатить жильё отдельно».');
     // Итого на руки — крупно сверху, только когда есть жильё (иначе это просто оклад)
     const box = document.getElementById('payTotal');
     if (document.getElementById('payHousingWrap').classList.contains('hidden')) { box.classList.add('hidden'); return; }
@@ -931,7 +931,7 @@ function openHousingModal(positionId) {
     const g = groupByPosition(positionId);
     if (!g) return;
     document.getElementById('housingPositionId').value = positionId;
-    document.getElementById('housingModalTitle').textContent = `${tr('fin_payroll_pay_housing', 'Оплатить жильё')} — ${g.employee_name}`;
+    document.getElementById('housingModalTitle').textContent = `${tr('fin_payroll_pay_housing', 'Оплатить жильё отдельно')} — ${g.employee_name}`;
     const hb = round2(g.housing_balance);
     document.getElementById('housingAmount').value = hb > 0 ? hb : (g.housing_amount ?? '');
     document.getElementById('housingPaidTo').value = g.housing_paid_to || 'landlord';
@@ -1090,7 +1090,7 @@ async function submitPay(ev) {
             comment: document.getElementById('payComment').value || null
         });
         if (!FinUtils.handleResult(hres)) {
-            Layout.showNotification(tr('fin_payroll_housing_not_saved', 'Оклад проведён, а жильё — нет. Проведите его кнопкой «Оплатить жильё».'), 'error');
+            Layout.showNotification(tr('fin_payroll_housing_not_saved', 'Оклад проведён, а жильё — нет. Проведите его кнопкой «Оплатить жильё отдельно».'), 'error');
             break;
         }
     }
