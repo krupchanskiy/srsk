@@ -14,6 +14,8 @@ const ShopInventory = (() => {
 
     let ведомость = null, строки = [], товары = [], списания = [], общийСчёт = 'us';
     let занято = false;   // проведение и списание необратимы — второй клик недопустим
+    // Автосохранение: 05.12 ввели цифры, перезагрузили страницу — всё пропало, «Сохранить» не нажимали
+    let несохранено = false, таймер = null;
     const $ = s => document.querySelector(s);
     const можно = () => !!window.hasPermission?.('shop_manage');
 
@@ -140,10 +142,18 @@ const ShopInventory = (() => {
     }
 
     async function сохранить(тихо = false) {
+        clearTimeout(таймер);
+        if (!ведомость) return false;
+        const данные = собратьСтроки();
+        несохранено = false;
         const { error } = await Layout.db.rpc('shop_save_inventory', {
-            payload: { inventory_id: ведомость.id, items: собратьСтроки() },
+            payload: { inventory_id: ведомость.id, items: данные },
         });
-        if (error) { Layout.handleError(error, t('shop_err_save_sheet')); return false; }
+        if (error) { несохранено = true; Layout.handleError(error, t('shop_err_save_sheet')); return false; }
+        данные.forEach(д => {
+            const стр = строки.find(с => с.item_id === д.item_id);
+            if (стр) стр.actual_qty = д.actual_qty === '' ? null : д.actual_qty;
+        });
         if (!тихо) Layout.showNotification(t('shop_sheet_saved'), 'success');
         return true;
     }
@@ -236,12 +246,14 @@ const ShopInventory = (() => {
             if (b.id === 'saveInv') return сохранить();
             if (b.id === 'applyInv') return провести();
             if (b.id === 'dropInv') {
+                clearTimeout(таймер);
                 const посчитано = строки.filter(с => с.actual_qty !== null).length;
                 if (!confirm(посчитано
                         ? t('shop_confirm_drop').replace('%s', посчитано)
                         : t('shop_confirm_drop_plain'))) return;
                 const { error } = await Layout.db.rpc('shop_drop_inventory', { p_inventory: ведомость.id });
                 if (error) return Layout.handleError(error, t('shop_err_drop_inv'));
+                несохранено = false;
                 Layout.showNotification(t('shop_sheet_deleted'), 'success');
                 return перерисовать();
             }
@@ -250,6 +262,12 @@ const ShopInventory = (() => {
         });
 
         document.addEventListener('input', ev => {
+            const д = ev.target.dataset;
+            if (ведомость && можно() && (д.fact !== undefined || д.reason !== undefined || д.cost !== undefined)) {
+                несохранено = true;
+                clearTimeout(таймер);
+                таймер = setTimeout(() => { if (!занято) сохранить(true); }, 1000);
+            }
             if (ev.target.dataset.fact === undefined) return;
             // пересчитываем только разницу, чтобы не сбить ввод
             const id = ev.target.dataset.fact;
@@ -266,6 +284,12 @@ const ShopInventory = (() => {
 
         document.addEventListener('change', ev => {
             if (ev.target.id === 'bulkCost') общийСчёт = ev.target.value;
+        });
+
+        window.addEventListener('beforeunload', ev => {
+            if (!несохранено) return;
+            ev.preventDefault();
+            ev.returnValue = '';
         });
     }
 
