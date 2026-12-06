@@ -861,13 +861,17 @@
             const slug = r.resident_categories?.slug;
             if (slug === 'team') return 'team';
             if (slug === 'volunteer') return 'volunteers';
-            return r.retreat_id ? 'retreat:' + r.retreat_id : 'none';
+            if (r.retreat_id) return 'retreat:' + r.retreat_id;
+            // Гости без события без номера — живут не у нас (бронь без номера в шахматке): своя ветка,
+            // чтобы было видно, сколько живёт в ШРСК и сколько приходит со стороны (ВГ 06.12.2026)
+            return r.rooms ? 'none' : 'none_self';
         }
 
         function branchLabel(key) {
             if (key === 'team') return tr('prasad_branch_team', 'Команда');
             if (key === 'volunteers') return tr('prasad_branch_volunteers', 'Волонтёры');
             if (key === 'none') return tr('cost_guests_no_event', 'Гости без события');
+            if (key === 'none_self') return tr('prasad_branch_none_self', 'Гости без события — самостоятельное проживание');
             if (key === 'groups_none') return tr('cost_groups_no_event', 'Группы без события');
             const ret = retreatsById[key.slice(8)];
             return ret ? Layout.getName(ret) : '—';
@@ -886,7 +890,7 @@
                     : d.retreat_id ? 'retreat:' + d.retreat_id : 'none').regs.push(d));
 
             const rank = key => key === 'team' ? 0 : key === 'volunteers' ? 1
-                : key === 'none' ? 3 : key === 'groups_none' ? 4 : 2;
+                : key === 'none' ? 3 : key === 'none_self' ? 3.5 : key === 'groups_none' ? 4 : 2;
             return [...map.values()].sort((a, b) => {
                 if (rank(a.key) !== rank(b.key)) return rank(a.key) - rank(b.key);
                 const ra = retreatsById[a.key.slice(8)], rb = retreatsById[b.key.slice(8)];
@@ -1042,7 +1046,8 @@
         function residentRow(r, brKey, canEdit) {
             const name = getDisplayName(r);
             const personId = r.vaishnava_id;
-            const building = r.rooms?.buildings ? Layout.getName(r.rooms.buildings) : '—';
+            // без номера — живёт не у нас (бронь без номера в шахматке)
+            const building = r.rooms?.buildings ? Layout.getName(r.rooms.buildings) : r.rooms ? '—' : tr('self_accommodation', 'Самостоятельно');
             const room = r.rooms?.number || '—';
             const cat = r.resident_categories;
             const catName = cat ? Layout.getName(cat) : '—';
@@ -1194,7 +1199,8 @@
         function residentCardHtml(r, brKey, canEdit) {
             const name = getDisplayName(r);
             const personId = r.vaishnava_id;
-            const building = r.rooms?.buildings ? Layout.getName(r.rooms.buildings) : '—';
+            // без номера — живёт не у нас (бронь без номера в шахматке)
+            const building = r.rooms?.buildings ? Layout.getName(r.rooms.buildings) : r.rooms ? '—' : tr('self_accommodation', 'Самостоятельно');
             const room = r.rooms?.number || '—';
             const cat = r.resident_categories;
             const catName = cat ? Layout.getName(cat) : '—';
