@@ -41,6 +41,31 @@
             <span data-i18n="shop_inventory_readonly">Инвентаризацию и списания оформляет заведующий. Страница доступна для просмотра.</span>
         </div>
 
+        <!-- вкладки: товары / журнал подсчётов (ссылка на журнал — inventory.html#log) -->
+        <div role="tablist" class="tabs tabs-boxed bg-base-100 shadow mb-5 w-fit">
+            <a role="tab" class="tab tab-active" href="#items" data-tab="items" data-i18n="shop_tab_items">Товары</a>
+            <a role="tab" class="tab" href="#log" data-tab="log" data-i18n="shop_tab_log">Журнал</a>
+        </div>
+
+        <!-- журнал: каждое «Сохранить», «Пересчитать» и «Исправить» -->
+        <div class="card bg-base-100 shadow" id="tabLog" style="display:none;">
+            <div class="px-4 md:px-6 pt-4 pb-2 flex flex-wrap items-center gap-3">
+                <h2 class="card-title text-base" data-i18n="shop_tab_log">Журнал</h2>
+                <input type="search" class="input input-bordered input-sm w-full sm:w-64 sm:ml-auto" id="logSearch"
+                       data-i18n-placeholder="shop_log_search" placeholder="Найти товар">
+            </div>
+            <div class="px-4 md:px-6 text-sm opacity-60" id="logHint"></div>
+            <div class="overflow-x-auto" tabindex="0">
+                <table class="table table-sm stack" id="logTbl">
+                    <thead><tr><th id="logThWhen"></th><th id="logThItem"></th>
+                        <th class="text-right" id="logThWas"></th><th class="text-right" id="logThCounted"></th>
+                        <th class="text-right" id="logThDiff"></th><th id="logThReason"></th><th id="logThWho"></th></tr></thead>
+                    <tbody><tr><td colspan="7" class="opacity-60 py-6 text-center" data-i18n="loading">Загрузка…</td></tr></tbody>
+                </table>
+            </div>
+        </div>
+
+        <div id="tabItems">
         <!-- ведомость -->
         <div class="card bg-base-100 shadow mb-5">
             <div class="px-4 md:px-6 pt-4 pb-2 flex flex-wrap items-center gap-3">
@@ -70,6 +95,7 @@
                     <tbody></tbody>
                 </table>
             </div>
+        </div>
         </div>
     </main>
 
@@ -127,7 +153,7 @@
     <script src="../js/date-utils.js?v=5"></script>
     <script src="../js/auth-check.js?v=18"></script>
     <script src="../js/shop-utils.js?v=2"></script>
-    <script src="../js/pages/shop-inventory.js?v=7"></script>
+    <script src="../js/pages/shop-inventory.js?v=8"></script>
     <script>
         async function init() {
             await Layout.init({ module: 'shop', menuId: 'shop_goods', itemId: 'shop_inventory' });

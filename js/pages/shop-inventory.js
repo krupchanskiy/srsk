@@ -54,6 +54,21 @@ const ShopInventory = (() => {
         shop_enter_count: { ru: 'Введите, сколько посчитали', en: 'Enter the counted quantity', hi: 'गिनी गई संख्या लिखें' },
         shop_counted_on: { ru: 'Пересчитано', en: 'Counted', hi: 'गिना गया' },
         shop_last_counted: { ru: 'Прошлый пересчёт', en: 'Last count', hi: 'पिछली गिनती' },
+        shop_tab_items: { ru: 'Товары', en: 'Items', hi: 'सामान' },
+        shop_tab_log: { ru: 'Журнал', en: 'Log', hi: 'लॉग' },
+        shop_log_hint: { ru: 'Каждое «Сохранить», «Пересчитать» и «Исправить» по товару: что было в учёте, сколько посчитали и что ушло в учёт.',
+            en: 'Every “Save”, “Recount” and “Correct”: what was in stock, what was counted and what went to stock.',
+            hi: 'हर «सहेजें», «फिर से गिनें» और «सुधारें»: स्टॉक में क्या था, कितना गिना और स्टॉक में क्या गया।' },
+        shop_log_when: { ru: 'Когда', en: 'When', hi: 'कब' },
+        shop_log_was: { ru: 'Было', en: 'Was', hi: 'था' },
+        shop_log_counted: { ru: 'Посчитано', en: 'Counted', hi: 'गिना' },
+        shop_log_who: { ru: 'Кто', en: 'Who', hi: 'किसने' },
+        shop_log_correction: { ru: 'исправление', en: 'correction', hi: 'सुधार' },
+        shop_log_empty: { ru: 'Пока ни одного подсчёта', en: 'No counts yet', hi: 'अभी तक कोई गिनती नहीं' },
+        shop_log_search: { ru: 'Найти товар', en: 'Find item', hi: 'सामान खोजें' },
+        shop_log_written_off: { ru: 'списано', en: 'written off', hi: 'बट्टे खाते में' },
+        shop_log_to_shelf: { ru: 'на полку', en: 'to shelf', hi: 'शेल्फ पर' },
+        shop_log_matched: { ru: 'сошлось', en: 'matched', hi: 'मेल खाया' },
     };
     const тз = key => {
         const v = t(key);
@@ -281,6 +296,7 @@ const ShopInventory = (() => {
             actual_qty: факт, reason: причина || null, counted_at: сейчас,
             applied_at: стр.applied_at || сейчас, current_qty: data?.остаток ?? стр.current_qty,
         });
+        журнал = null;   // журнал перечитается при следующем открытии вкладки
         delete черновик[id];
         режим.delete(id);
         писатьЧерновик();
@@ -360,6 +376,76 @@ const ShopInventory = (() => {
         await перерисовать();
     }
 
+    // Журнал подсчётов (ВГ 06.12): каждое «Сохранить», «Пересчитать», «Исправить» —
+    // было в учёте → посчитано → что ушло в учёт, причина, кто и когда
+    let журнал = null;   // null — ещё не загружали (или устарел после сохранения)
+    async function загрузитьЖурнал() {
+        const { data, error } = await Layout.db.from('shop_inventory_log')
+            .select('id, created_at, was_qty, counted_qty, diff, is_correction, reason, created_by, shop_items(name_ru, name_en, name_hi, photo_url, sample_photo_url)')
+            .order('created_at', { ascending: false }).limit(1000);
+        if (error) { Layout.handleError(error, t('shop_err_load_inventory')); return; }
+        const кто = [...new Set((data || []).map(з => з.created_by).filter(Boolean))];
+        const имена = {};
+        if (кто.length) {
+            const { data: люди } = await Layout.db.from('vaishnavas')
+                .select('user_id, spiritual_name, first_name, last_name').in('user_id', кто);
+            (люди || []).forEach(в => {
+                имена[в.user_id] = в.spiritual_name || `${в.first_name || ''} ${в.last_name || ''}`.trim();
+            });
+        }
+        журнал = (data || []).map(з => ({ ...з, кто: имена[з.created_by] || '' }));
+    }
+
+    function рисоватьЖурнал() {
+        $('#logHint').textContent = тз('shop_log_hint');
+        [['#logThWhen', 'shop_log_when'], ['#logThWas', 'shop_log_was'], ['#logThCounted', 'shop_log_counted'],
+         ['#logThWho', 'shop_log_who']].forEach(([s, k]) => { $(s).textContent = тз(k); });
+        $('#logThItem').textContent = t('shop_item_col');
+        $('#logThDiff').textContent = t('shop_difference');
+        $('#logThReason').textContent = t('reason');
+        $('#logSearch').placeholder = тз('shop_log_search');
+
+        const искать = ($('#logSearch').value || '').trim().toLowerCase();
+        const строкиЖ = (журнал || []).filter(з => !искать || [з.shop_items?.name_ru, з.shop_items?.name_en, з.shop_items?.name_hi]
+            .some(и => (и || '').toLowerCase().includes(искать)));
+        $('#logTbl').tBodies[0].innerHTML = строкиЖ.map(з => {
+            const р = Number(з.diff);
+            const фото = з.shop_items?.photo_url || з.shop_items?.sample_photo_url;
+            const когда = new Date(з.created_at);
+            return `
+            <tr>
+                <td data-label="${тз('shop_log_when')}" class="nums whitespace-nowrap">${DateUtils.formatShort(когда)}
+                    <span class="opacity-60">${String(когда.getHours()).padStart(2, '0')}:${String(когда.getMinutes()).padStart(2, '0')}</span></td>
+                <td class="head" data-label="">
+                    <div class="flex items-center gap-3">
+                        ${фото ? `<img src="${e(фото)}" alt="" loading="lazy" class="w-10 h-10 rounded object-cover bg-base-200 shrink-0">`
+                               : '<span class="shrink-0 w-10 h-10 rounded bg-base-200"></span>'}
+                        <div>${e(Layout.getName(з.shop_items || {}))}
+                            ${з.is_correction ? `<span class="badge badge-sm badge-warning">${тз('shop_log_correction')}</span>` : ''}</div>
+                    </div></td>
+                <td data-label="${тз('shop_log_was')}" class="text-right nums opacity-70">${з.was_qty === null ? '—' : штук(з.was_qty)}</td>
+                <td data-label="${тз('shop_log_counted')}" class="text-right nums">${штук(з.counted_qty)}</td>
+                <td data-label="${t('shop_difference')}" class="text-right nums ${р < 0 ? 'diff-neg' : р > 0 ? 'diff-pos' : 'opacity-50'}">${
+                    р === 0 ? тз('shop_log_matched')
+                        : `${р > 0 ? '+' : ''}${штук(р)} <span class="font-normal text-xs">${тз(р < 0 ? 'shop_log_written_off' : 'shop_log_to_shelf')}</span>`}</td>
+                <td data-label="${t('reason')}">${e(з.reason || '')}</td>
+                <td data-label="${тз('shop_log_who')}">${e(з.кто)}</td>
+            </tr>`;
+        }).join('') || `<tr><td colspan="7" class="text-center opacity-60 py-6">${тз('shop_log_empty')}</td></tr>`;
+    }
+
+    async function показатьВкладку() {
+        const лог = location.hash === '#log';
+        $('#tabLog').style.display = лог ? '' : 'none';
+        $('#tabItems').style.display = лог ? 'none' : '';
+        document.querySelectorAll('[data-tab]').forEach(т =>
+            т.classList.toggle('tab-active', т.dataset.tab === (лог ? 'log' : 'items')));
+        document.querySelectorAll('[data-tab]').forEach(т => { т.textContent = тз('shop_tab_' + т.dataset.tab); });
+        if (!лог) return;
+        if (журнал === null) await загрузитьЖурнал();
+        рисоватьЖурнал();
+    }
+
     async function перерисовать() {
         if (!await загрузить()) return;
         рисоватьВедомость();
@@ -431,6 +517,9 @@ const ShopInventory = (() => {
                 (разница < 0 ? 'diff-neg' : разница > 0 ? 'diff-pos' : 'opacity-50');
         });
 
+        window.addEventListener('hashchange', показатьВкладку);
+        document.addEventListener('input', ev => { if (ev.target.id === 'logSearch' && журнал) рисоватьЖурнал(); });
+
         document.addEventListener('change', ev => {
             if (ev.target.id === 'bulkCost') общийСчёт = ev.target.value;
             if (ev.target.dataset.cost && ведомость && можно()) запомнитьСтроку(ev.target.dataset.cost);
@@ -449,6 +538,7 @@ const ShopInventory = (() => {
     async function init() {
         слушать();
         await перерисовать();
+        await показатьВкладку();
     }
 
     return { init };

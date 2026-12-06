@@ -102,7 +102,7 @@ const ShopTill = (() => {
     // ---------- загрузка ----------
     async function загрузить() {
         const [{ data: ит, error: ош }, { data: ост }, { data: кат }, { data: ц }, { data: кур }] = await Promise.all([
-            Layout.db.from('shop_items').select('id, name_ru, name_en, name_hi, translit, price, source, photo_url, category_id, unit')
+            Layout.db.from('shop_items').select('id, name_ru, name_en, name_hi, translit, price, source, photo_url, sample_photo_url, category_id, unit')
                 .eq('is_active', true).order('name_ru'),
             Layout.db.from('shop_v_stock').select('item_id, qty'),
             Layout.db.from('shop_categories').select('id, name_ru, name_en, name_hi, sort_order').eq('is_active', true).order('sort_order'),
@@ -262,8 +262,8 @@ const ShopTill = (() => {
             const нет = i.остаток <= 0;
             return `
             <button type="button" class="tile card bg-base-100 border border-base-300 ${n ? 'picked' : ''}" data-add="${i.id}">
-                <span class="shot bg-base-200">${i.photo_url
-                    ? `<img src="${e(i.photo_url)}" alt="" loading="lazy">`
+                <span class="shot bg-base-200">${(i.photo_url || i.sample_photo_url)
+                    ? `<img src="${e(i.photo_url || i.sample_photo_url)}" alt="" loading="lazy">`
                     : `<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2"
                             stroke-linejoin="round" stroke-linecap="round">${РИСУНКИ[i.кат] || РИСУНКИ['Книги']}</svg>`}</span>
                 ${i.source === 'own' ? `<span class="own-mark bg-base-100 opacity-80 border border-base-300">${t('shop_ours')}</span>` : ''}
