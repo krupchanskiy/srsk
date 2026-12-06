@@ -57,42 +57,24 @@ function eventLabel(g) {
 // кухня посчитает его дважды. Узнаём по имени записи = имя в карточке (у «Группы 10 человек»
 // проверить нечего). Только текущие и будущие записи на одного человека: в записи на несколько
 // человек имя — это тот, кто бронирует и платит, а едят его гости.
-const norm = s => (s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9\u0900-\u097f]+/g, ' ').trim();
+// Заявка и те же люди в шахматке с питанием — кухня считает дважды. Сравнение по фамилии —
+// общее с окном заявки (MealGroupEditor.findDoubles, ВГ 06.12.2026: раньше ловили только заявки на одного)
 async function checkDoubleCount() {
     const el = Layout.$('#doubleCountAlert');
     if (!el) return;
     const today = DateUtils.toISO(new Date());
-    const actual = groups.filter(g => g.end_date >= today && (g.people_count || 1) <= 1);
+    const actual = groups.filter(g => g.end_date >= today);
     el.classList.add('hidden');
     if (!actual.length) return;
-    const from = actual.map(g => g.start_date).sort()[0];
-    const to = actual.map(g => g.end_date).sort().pop();
-    const { data, error } = await Layout.db.from('residents')
-        .select('check_in, check_out, meal_start_date, meal_end_date, vaishnavas(spiritual_name, first_name, last_name)')
-        .in('status', ['confirmed', 'checked_out'])
-        .not('vaishnava_id', 'is', null)
-        .not('has_meals', 'is', false)
-        .lte('check_in', to)
-        .or(`check_out.is.null,check_out.gte.${from}`);
-    if (error || !data?.length) return;
-    const hits = [];
-    for (const g of actual) {
-        const name = norm(g.name);
-        if (!name) continue;
-        const r = data.find(x => {
-            const v = x.vaishnavas || {};
-            const names = [v.spiritual_name, `${v.first_name || ''} ${v.last_name || ''}`].map(norm).filter(Boolean);
-            const s = x.meal_start_date || x.check_in, f = x.meal_end_date || x.check_out;
-            return names.includes(name) && s <= g.end_date && (!f || f >= g.start_date);
-        });
-        if (r) hits.push({ g, r });
-    }
+    const found = await MealGroupEditor.findDoubles(actual);
+    const hits = actual.filter(g => found.has(g.id)).map(g => ({ g, people: found.get(g.id) }));
     if (!hits.length) return;
     el.innerHTML = `<div><b>⚠ ${e(tr('one_time_meals_double_title', 'Записаны и здесь, и в шахматке с питанием'))}: ${hits.length}</b>
         <span class="opacity-80">— ${e(tr('one_time_meals_double_hint', 'кухня считает их дважды. Уберите запись здесь или сократите даты.'))}</span>
-        <ul class="list-disc ml-5 mt-1">${hits.map(({ g, r }) =>
-            `<li><a class="link" data-action="edit-group" data-id="${g.id}">${e(g.name)}</a> · ${formatDate(g.start_date)} — ${formatDate(g.end_date)}`
-            + ` <span class="opacity-70">(${e(tr('one_time_meals_in_timeline', 'в шахматке'))}: ${formatDate(r.check_in)} — ${formatDate(r.check_out)})</span></li>`).join('')}</ul></div>`;
+        <ul class="list-disc ml-5 mt-1">${hits.map(({ g, people }) =>
+            `<li><a class="link" data-action="edit-group" data-id="${g.id}">${e(g.name)}</a> × ${g.people_count} · ${formatDate(g.start_date)} — ${formatDate(g.end_date)}`
+            + ` <span class="opacity-70">(${e(tr('one_time_meals_in_timeline', 'в шахматке'))}: ${people.map(p =>
+                `${e(p.name)} ${formatDate(p.check_in)} — ${formatDate(p.check_out)}`).join('; ')})</span></li>`).join('')}</ul></div>`;
     el.classList.remove('hidden');
 }
 

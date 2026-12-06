@@ -80,6 +80,8 @@
 
         <!-- ⚠ детское питание без даты рождения: кухня считает как взрослого (652) -->
         <div id="childNoBirthWarn" class="hidden mb-4"></div>
+        <!-- ⚠ заявка на питание и те же люди в шахматке с питанием: кухня считает дважды (06.12) -->
+        <div id="doubleMealWarn" class="hidden mb-4"></div>
 
         <!-- Счётчики: Питание -->
         <div class="mb-2 text-sm font-semibold uppercase tracking-wide opacity-60" data-i18n="col_meal">Питание</div>
@@ -205,6 +207,7 @@
     <script src="../js/date-utils.js?v=5"></script>
     <script src="../js/layout.js?v=136"></script>
     <script src="../js/eating-utils.js?v=14"></script>
+    <script src="../js/meal-group-editor.js?v=3"></script>
     <script>
         // ==================== STATE ====================
         let residents = [];
@@ -220,6 +223,10 @@
         // поэтому совпадают с тем, что видит повар.
         let detailRows = [];
         let detailByRef = {};
+        // Отлучка из шахматки (resident_meal_skips): id проживания → { breakfast, lunch, until }.
+        // Галочки ниже — общая настройка проживания; в день отлучки показываем не её, а «отлучку»
+        // (Ниламани Прия, 06.12.2026: стояла с галочками, хотя кухня её уже не считала)
+        let skipsByRes = {};
         let cardFilter = null;     // карточка категории: 'guest' | 'team' | 'volunteer' | 'vip' | 'group' | 'expected'
         const deptFilter = {};     // ветка → id департамента | '_none'
         const expanded = new Set(); // раскрытые ветки и свёрнутые «Ожидается заезд»
@@ -459,7 +466,7 @@
             detailRows = detailResult.data || [];
             detailByRef = {};
             detailRows.forEach(d => { detailByRef[d.ref_id] = d; });
-            await loadChildNoBirth();
+            await Promise.all([loadChildNoBirth(), loadDoubleMeal(), loadSkips(today)]);
 
             // Кухня кормит и тех, у кого даты питания шире проживания (уже выехал,
             // а обедать ходит) — догружаем их, иначе итоги не сойдутся с поваром
@@ -549,6 +556,59 @@
                 ${line(tr('prasad_child_no_birth', 'Детское питание без даты рождения'), noBirth)}
                 ${line(tr('prasad_child_unconfirmed', 'Детская дата без подтверждения'), unconfirmed)}
                 <span class="opacity-80">${e(tr('prasad_child_no_birth_hint', 'кухня считает их как взрослых; до 7 лет ребёнок не порция'))}</span>
+            </div>`;
+            box.classList.remove('hidden');
+        }
+
+        async function loadSkips(today) {
+            skipsByRes = {};
+            const ids = residents.map(r => r.id);
+            if (!ids.length) return;
+            const { data, error } = await Layout.db.from('resident_meal_skips')
+                .select('resident_id, d, breakfast, lunch')
+                .in('resident_id', ids).gte('d', today).order('d');
+            if (error) { console.error('resident_meal_skips:', error); return; }
+            const byRes = {};
+            (data || []).forEach(x => (byRes[x.resident_id] ||= []).push(x));
+            Object.entries(byRes).forEach(([id, list]) => {
+                if (list[0].d !== today) return;
+                // конец отлучки — последний день подряд, начиная с сегодняшнего
+                let until = list[0].d;
+                for (const x of list.slice(1)) {
+                    const next = DateUtils.parseDate(until); next.setDate(next.getDate() + 1);
+                    if (x.d !== DateUtils.toISO(next)) break;
+                    until = x.d;
+                }
+                skipsByRes[id] = { breakfast: list[0].breakfast, lunch: list[0].lunch, until };
+            });
+        }
+
+        // Приём снят отлучкой на этот день — вместо галочки прочерк (правится в шахматке)
+        function skipMark(r, field) {
+            const sk = skipsByRes[r.id];
+            if (!sk?.[field]) return null;
+            return `<span class="opacity-60" title="${e(tr('prasad_skip_hint', 'Снято отлучкой в шахматке'))}">—</span>`;
+        }
+        function skipNote(r) {
+            const sk = skipsByRes[r.id];
+            if (!sk) return '';
+            return `<span class="badge badge-sm badge-outline whitespace-nowrap" title="${e(tr('prasad_skip_hint', 'Снято отлучкой в шахматке'))}">${e(tr('prasad_skip_until', 'Отлучка до'))} ${e(formatShortDate(sk.until))}</span>`;
+        }
+
+        // Заявка на питание (без имён) и те же люди в шахматке с питанием — кухня считает
+        // их дважды (Зябловы, 06.12.2026). Сравнение по фамилии — MealGroupEditor.findDoubles.
+        async function loadDoubleMeal() {
+            const box = document.getElementById('doubleMealWarn');
+            const counted = mealGroups.filter(g => detailByRef[g.id]);
+            const found = counted.length ? await MealGroupEditor.findDoubles(counted) : new Map();
+            const hits = counted.filter(g => found.has(g.id));
+            if (!hits.length) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+            box.innerHTML = `<div class="alert alert-warning py-2 text-sm flex-col items-start gap-1">
+                <span class="font-semibold">⚠ ${e(tr('prasad_double_meal', 'Заявка на питание и те же люди в шахматке'))}: ${hits.length}</span>
+                ${hits.map(g => `<div class="flex flex-wrap items-center gap-2">
+                    <button type="button" class="badge badge-outline cursor-pointer" data-action="open-groups">${e(g.name)} × ${g.people_count}</button>
+                    <span>= ${found.get(g.id).map(p => e(p.name)).join(', ')}</span></div>`).join('')}
+                <span class="opacity-80">${e(tr('prasad_double_meal_hint', 'кухня считает их дважды — уберите заявку или людей из шахматки'))}</span>
             </div>`;
             box.classList.remove('hidden');
         }
@@ -1006,14 +1066,14 @@
                 : `<span>${meal ? t('meal_' + meal) : '—'}</span>`;
 
             const brkfChecked = r.breakfast !== false;
-            const brkfCell = canEdit
+            const brkfCell = skipMark(r, 'breakfast') || (canEdit
                 ? `<input type="checkbox" class="checkbox checkbox-xs checkbox-warning" ${brkfChecked ? 'checked' : ''} data-id="${r.id}" data-field="breakfast" onchange="updateCheckbox(this)">`
-                : `<span>${brkfChecked ? '&#10003;' : ''}</span>`;
+                : `<span>${brkfChecked ? '&#10003;' : ''}</span>`);
 
             const lunchChecked = r.lunch !== false;
-            const lunchCell = canEdit
+            const lunchCell = skipMark(r, 'lunch') || (canEdit
                 ? `<input type="checkbox" class="checkbox checkbox-xs checkbox-info" ${lunchChecked ? 'checked' : ''} data-id="${r.id}" data-field="lunch" onchange="updateCheckbox(this)">`
-                : `<span>${lunchChecked ? '&#10003;' : ''}</span>`;
+                : `<span>${lunchChecked ? '&#10003;' : ''}</span>`);
 
             return `<tr class="row-child">
                 <td class="tbl-lvl-1">${nameCell}${eventMark}</td>
@@ -1026,7 +1086,7 @@
                 <td>${mealCell}</td>
                 <td class="text-center">${brkfCell}</td>
                 <td class="text-center">${lunchCell}</td>
-                <td>${r.notes ? `<span class="text-xs italic opacity-50">${e(r.notes)}</span>` : ''}</td>
+                <td>${skipNote(r)}${r.notes ? `<span class="text-xs italic opacity-50">${e(r.notes)}</span>` : ''}</td>
             </tr>`;
         }
 
@@ -1157,11 +1217,11 @@
             const brkfChecked = r.breakfast !== false;
             const lunchChecked = r.lunch !== false;
 
-            const brkfHtml = canEdit
+            const brkfHtml = skipMark(r, 'breakfast') ? `<span class="text-sm">&#9728;&#65039; ${skipMark(r, 'breakfast')}</span>` : canEdit
                 ? `<label class="flex items-center gap-1 text-sm"><input type="checkbox" class="checkbox checkbox-xs checkbox-warning" ${brkfChecked ? 'checked' : ''} data-id="${r.id}" data-field="breakfast" onchange="updateCheckbox(this)"> &#9728;&#65039;</label>`
                 : `<span class="text-sm">${brkfChecked ? '&#9728;&#65039;' : ''}</span>`;
 
-            const lunchHtml = canEdit
+            const lunchHtml = skipMark(r, 'lunch') ? `<span class="text-sm">&#127869;&#65039; ${skipMark(r, 'lunch')}</span>` : canEdit
                 ? `<label class="flex items-center gap-1 text-sm"><input type="checkbox" class="checkbox checkbox-xs checkbox-info" ${lunchChecked ? 'checked' : ''} data-id="${r.id}" data-field="lunch" onchange="updateCheckbox(this)"> &#127869;&#65039;</label>`
                 : `<span class="text-sm">${lunchChecked ? '&#127869;&#65039;' : ''}</span>`;
 
@@ -1183,6 +1243,7 @@
                     <span>${t('col_checkin')}: ${formatShortDate(r.check_in)}</span>
                     <span class="${getCheckoutClasses(r.check_out)}">${t('col_checkout')}: ${formatShortDate(r.check_out)}</span>
                 </div>
+                ${skipNote(r) ? `<div class="mt-1">${skipNote(r)}</div>` : ''}
                 ${r.notes ? `<div class="text-xs italic opacity-50 mt-1">${e(r.notes)}</div>` : ''}
             </div>`;
         }
@@ -1299,6 +1360,10 @@
                         // закрывается, а эта страница перечитывает данные
                         refreshOnReturn = true;
                         window.open(adjustHref('vaishnavas/person.html?id=' + el.dataset.person + '&edit=department'), '_blank');
+                        break;
+                    case 'open-groups':
+                        refreshOnReturn = true;
+                        window.open(adjustHref('vaishnavas/groups.html'), '_blank');
                         break;
                     case 'set-birth':
                         refreshOnReturn = true;

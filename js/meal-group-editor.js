@@ -444,6 +444,15 @@ async function save(ev) {
         return;
     }
 
+    // Те же люди уже в шахматке с питанием — кухня посчитает их второй раз (ВГ, 06.12.2026)
+    const dbl = (await findDoubles([data])).get(data.name) || [];
+    if (dbl.length && !confirm(tr('mge_double_ask',
+        'Похоже, эти люди уже стоят в шахматке с питанием — кухня посчитает их дважды:') + '\n\n'
+        + dbl.map(h => `• ${h.name} (${DateUtils.formatShort(h.check_in)} — ${h.check_out ? DateUtils.formatShort(h.check_out) : '…'})`).join('\n')
+        + '\n\n' + tr('mge_double_ask_end', 'Всё равно сохранить заявку?'))) {
+        return;
+    }
+
     try {
         let id = editing?.id;
         if (id) {
@@ -523,6 +532,54 @@ function onClick(ev) {
     }
 }
 
-window.MealGroupEditor = { open, close };
+// ==================== ДВОЙНОЙ УЧЁТ ====================
+// Заявка без имён («Семья Василия Зяблова (жена и сын)» × 2), а те же люди стоят в шахматке
+// с питанием (бронь, в т. ч. без номера) — кухня считает их дважды (ВГ, 06.12.2026).
+// Сравниваем по фамилии: «Зяблова» в названии ↔ «Зяблов»/«Зяблова» в карточке; духовное имя — целиком.
+// Это подсказка, а не запрет: однофамильцы возможны.
+const normName = s => (s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9ऀ-ॿ]+/g, ' ').trim();
+const stemOf = s => { const n = normName(s); return n.length >= 5 ? n.replace(/[аяи]$/, '') : n; };
+
+// groups: [{id?, name, start_date, end_date}] → Map(id|name → [{name, check_in, check_out}])
+async function findDoubles(groups) {
+    const out = new Map();
+    const list = (groups || []).filter(g => g?.name && g.start_date && g.end_date);
+    if (!list.length) return out;
+    const from = list.map(g => g.start_date).sort()[0];
+    const to = list.map(g => g.end_date).sort().pop();
+    const { data, error } = await Layout.db.from('residents')
+        .select('vaishnava_id, check_in, check_out, meal_start_date, meal_end_date, vaishnavas(spiritual_name, first_name, last_name)')
+        .in('status', ['confirmed', 'checked_out'])
+        .not('vaishnava_id', 'is', null)
+        .not('has_meals', 'is', false)
+        .lte('check_in', to)
+        .or(`check_out.is.null,check_out.gte.${from}`);
+    if (error || !data?.length) return out;
+    for (const g of list) {
+        const words = normName(g.name).split(' ').filter(Boolean);
+        const text = ' ' + words.join(' ') + ' ';
+        const seen = new Set();
+        const hits = [];
+        for (const r of data) {
+            const s = r.meal_start_date || r.check_in, f = r.meal_end_date || r.check_out;
+            if (s > g.end_date || (f && f < g.start_date) || seen.has(r.vaishnava_id)) continue;
+            const v = r.vaishnavas || {};
+            const stem = stemOf(v.last_name);
+            const spiritual = normName(v.spiritual_name);
+            const bySurname = stem.length >= 4 && words.some(w => w.startsWith(stem));
+            const bySpiritual = spiritual.length >= 4 && text.includes(' ' + spiritual + ' ');
+            if (!bySurname && !bySpiritual) continue;
+            seen.add(r.vaishnava_id);
+            hits.push({
+                name: v.spiritual_name || `${v.first_name || ''} ${v.last_name || ''}`.trim(),
+                check_in: r.check_in, check_out: r.check_out
+            });
+        }
+        if (hits.length) out.set(g.id || g.name, hits);
+    }
+    return out;
+}
+
+window.MealGroupEditor = { open, close, findDoubles };
 
 })();
