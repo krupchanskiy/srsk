@@ -231,7 +231,9 @@ const Form3Checkout = (() => {
             <a class="link text-sm" data-co="goto">Открыть «Выписку»</a></div></div>` : '');
 
         const shown = items.filter(it => inQueue(it) && matches(it));
-        const done = items.filter(it => marked(it) && matches(it));
+        // Выписанные — по порядку выписки на портале, последние сверху (ВГ 06.12)
+        const done = items.filter(it => marked(it) && matches(it))
+            .sort((a, b) => b.entry.checkout_marked_at.localeCompare(a.entry.checkout_marked_at));
 
         // по дням выезда
         const days = new Map();

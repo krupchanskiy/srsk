@@ -4003,9 +4003,14 @@ let checkoutMatesList = [];
 function checkoutMates(res, firstPart) {
     if (!res.check_out) return [];
     const { contByPred } = stayPairs(periodResidents);
+    // Номера группы: доп. кровати и места, добавленные в номер вне брони, своей брони не имеют —
+    // выселяются вместе с группой, если стоят в её номерах на то же событие (ВГ 06.12, свадьба)
+    const groupRooms = new Set(res.booking_id
+        ? periodResidents.filter(r => r.booking_id === res.booking_id && r.room_id).map(r => r.room_id) : []);
     return periodResidents.filter(r => r.id !== res.id && r.id !== firstPart?.id && !contByPred.has(r.id)
         && r.status === 'confirmed' && r.arrived_at && r.check_out === res.check_out
-        && ((res.room_id && r.room_id === res.room_id) || (res.booking_id && r.booking_id === res.booking_id)))
+        && ((res.room_id && r.room_id === res.room_id) || (res.booking_id && r.booking_id === res.booking_id)
+            || (!r.booking_id && groupRooms.has(r.room_id) && r.retreat_id === res.retreat_id)))
         .sort((a, b) => (b.room_id === res.room_id) - (a.room_id === res.room_id) || selfSeatName(a).localeCompare(selfSeatName(b)));
 }
 
