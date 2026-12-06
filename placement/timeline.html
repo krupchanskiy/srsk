@@ -1288,6 +1288,9 @@
                 <!-- «Перенос» — всё проживание целиком (ошибка при заселении) -->
                 <div id="moveWholeHint" class="text-xs opacity-70 mb-3" data-i18n="timeline_move_whole_hint">Всё проживание целиком — если при заселении поставили не в тот номер. Переехал с какой-то даты — кнопка «Переселить».</div>
 
+                <!-- Перенос номера целиком: соседи с теми же датами едут вместе (ВГ 06.12) -->
+                <div id="moveScopeBlock" class="hidden mb-3 space-y-1"></div>
+
                 <!-- «Переселить» с даты до даты (мигр. 849–850): до неё — прежний номер, Form III не выписывает -->
                 <div id="moveFromBlock" class="mb-3 hidden">
                     <div class="flex flex-wrap items-center gap-2 text-sm">
@@ -1552,7 +1555,7 @@
     <script src="../js/house-guard.js?v=5"></script>
     <script src="../js/arrival-time.js?v=2"></script>
     <script src="../js/group-booking.js?v=22"></script>
-    <script src="../js/pages/timeline.js?v=139"></script>
+    <script src="../js/pages/timeline.js?v=140"></script>
 
 </body>
 </html>

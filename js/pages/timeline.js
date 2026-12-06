@@ -4298,9 +4298,13 @@ async function saveDates() {
 // «Перенос» (mode 'whole') — всё проживание целиком в другой номер (ошиблись при заселении);
 // «Переселить» (mode 'resettle', ВГ 02.12, мигр. 850) — с даты и до даты, прежний номер до даты переезда
 let moveMode = 'whole';
+// Соседи по номеру с теми же датами — переносятся вместе, если выбрано «Номер целиком»
+let moveMates = [], moveWithRoom = false;
 async function showMoveScreen(mode = 'whole') {
     if (!currentResident) return;
     moveMode = mode;
+    moveMates = []; moveWithRoom = false;
+    document.getElementById('moveScopeBlock').classList.add('hidden');
 
     document.getElementById('residentInfoScreen').classList.add('hidden');
     document.getElementById('moveScreen').classList.remove('hidden');
@@ -4332,7 +4336,37 @@ async function showMoveScreen(mode = 'whole') {
         });
         untilEl.addEventListener('change', () => loadMoveRooms());
     }
+    if (!resettle) await loadMoveMates(res0);
     await loadMoveRooms();
+}
+
+async function loadMoveMates(res) {
+    const block = document.getElementById('moveScopeBlock');
+    if (!res.room_id) return;
+    let q = Layout.db.from('residents').select('id')
+        .eq('room_id', res.room_id).eq('check_in', res.check_in)
+        .in('status', ['confirmed', 'booked']).neq('id', res.id);
+    q = res.check_out ? q.eq('check_out', res.check_out) : q.is('check_out', null);
+    const { data, error } = await q;
+    if (error) { console.error('move mates:', error); return; }
+    moveMates = (data || []).map(r => r.id);
+    if (!moveMates.length) return;
+    const ppl = n => Layout.pluralize(n, { ru: ['человек', 'человека', 'человек'], en: ['person', 'people'], hi: 'लोग' });
+    const radio = (val, text, on) => `<label class="flex items-center gap-2 cursor-pointer text-sm">
+        <input type="radio" name="moveKind" value="${val}" class="radio radio-sm radio-primary"${on ? ' checked' : ''}>
+        <span>${e(text)}</span></label>`;
+    block.innerHTML = `<div class="text-sm font-medium">${e(tf('timeline_dates_scope', 'У кого менять'))}</div>`
+        + radio('one', `${tf('timeline_dates_scope_one', 'Только')} ${currentResident.name}`, true)
+        + radio('room', `${tf('timeline_dates_scope_room', 'Номер целиком — едут вместе')} (№${currentResident.roomName || ''}, ${ppl(moveMates.length + 1)})`.replace('(№, ', '('), false);
+    block.classList.remove('hidden');
+    if (!block._bound) {
+        block._bound = true;
+        block.addEventListener('change', ev => {
+            if (ev.target.name !== 'moveKind') return;
+            moveWithRoom = ev.target.value === 'room';
+            loadMoveRooms();
+        });
+    }
 }
 
 // Период нового номера: «Перенос» — всё проживание, «Переселить» — с/до из окна
@@ -4369,7 +4403,7 @@ async function loadMoveRooms() {
             .from('residents')
             .select('room_id, check_in, check_out, booking_id, whole_room')
             .in('status', ['confirmed', 'booked'])
-            .neq('id', currentResident.id) // исключаем текущего резидента
+            .not('id', 'in', `(${[currentResident.id, ...(moveWithRoom ? moveMates : [])].join(',')})`) // исключаем переносимых
             .eq('extra_bed', false)        // доп. кровать мероприятия (854) — сверх мест
             // Пересечение по ночам: выехавший в день заезда и заехавший в день выезда — не соседи
             .lt('check_in', checkOut)
@@ -4415,6 +4449,7 @@ async function loadMoveRooms() {
     }
 
     const currentRoomId = res.room_id;
+    const need = 1 + (moveWithRoom ? moveMates.length : 0); // сколько мест нужно в новом номере
 
     let html = '';
     buildings.forEach(building => {
@@ -4436,7 +4471,7 @@ async function loadMoveRooms() {
             const capacity = room.capacity || 1;
             // 999 — номер снят целиком другой бронью: показываем как полный
             const occupied = roomOccupancy[room.id] === 999 ? capacity : (roomOccupancy[room.id] || 0);
-            const isFull = occupied >= capacity;
+            const isFull = capacity - occupied < need;
 
             let btnClass, label, disabled;
 
@@ -4529,7 +4564,7 @@ async function moveToRoom(newRoomId) {
     const { error } = await Layout.db
         .from('residents')
         .update({ room_id: newRoomId, has_housing: true })
-        .eq('id', currentResident.id);
+        .in('id', [currentResident.id, ...(moveWithRoom ? moveMates : [])]);
 
     if (error) {
         alert(Layout.t('error') + ': ' + error.message);
