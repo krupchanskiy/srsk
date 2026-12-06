@@ -69,6 +69,11 @@ const ShopInventory = (() => {
         shop_log_written_off: { ru: 'списано', en: 'written off', hi: 'बट्टे खाते में' },
         shop_log_to_shelf: { ru: 'на полку', en: 'to shelf', hi: 'शेल्फ पर' },
         shop_log_matched: { ru: 'сошлось', en: 'matched', hi: 'मेल खाया' },
+        shop_log_edit: { ru: 'Изменить', en: 'Edit', hi: 'बदलें' },
+        shop_log_edit_title: { ru: 'Изменить подсчёт', en: 'Edit count', hi: 'गिनती बदलें' },
+        shop_log_edit_hint: { ru: 'Было посчитано %s. Впишите, сколько на самом деле, — в учёт уйдёт только разница между подсчётами.',
+            en: 'Counted %s. Enter the real quantity — only the difference between counts goes to stock.',
+            hi: '%s गिना गया था। असली संख्या लिखें — स्टॉक में केवल गिनतियों का अंतर जाएगा।' },
     };
     const тз = key => {
         const v = t(key);
@@ -381,7 +386,7 @@ const ShopInventory = (() => {
     let журнал = null;   // null — ещё не загружали (или устарел после сохранения)
     async function загрузитьЖурнал() {
         const { data, error } = await Layout.db.from('shop_inventory_log')
-            .select('id, created_at, was_qty, counted_qty, diff, is_correction, reason, created_by, shop_items(name_ru, name_en, name_hi, photo_url, sample_photo_url)')
+            .select('id, inventory_id, item_id, created_at, was_qty, counted_qty, diff, is_correction, reason, created_by, shop_items(name_ru, name_en, name_hi, photo_url, sample_photo_url)')
             .order('created_at', { ascending: false }).limit(1000);
         if (error) { Layout.handleError(error, t('shop_err_load_inventory')); return; }
         const кто = [...new Set((data || []).map(з => з.created_by).filter(Boolean))];
@@ -405,6 +410,17 @@ const ShopInventory = (() => {
         $('#logThReason').textContent = t('reason');
         $('#logSearch').placeholder = тз('shop_log_search');
 
+        // «Изменить» — у последней записи товара в текущей ведомости: исправление идёт
+        // от последнего подсчёта, старые записи остаются историей
+        const правимые = new Set();
+        if (можно() && ведомость) {
+            const видели = new Set();
+            (журнал || []).forEach(з => {
+                if (з.inventory_id !== ведомость.id || видели.has(з.item_id)) return;
+                видели.add(з.item_id);
+                правимые.add(з.id);
+            });
+        }
         const искать = ($('#logSearch').value || '').trim().toLowerCase();
         const строкиЖ = (журнал || []).filter(з => !искать || [з.shop_items?.name_ru, з.shop_items?.name_en, з.shop_items?.name_hi]
             .some(и => (и || '').toLowerCase().includes(искать)));
@@ -414,8 +430,8 @@ const ShopInventory = (() => {
             const когда = new Date(з.created_at);
             return `
             <tr>
-                <td data-label="${тз('shop_log_when')}" class="nums whitespace-nowrap">${DateUtils.formatShort(когда)}
-                    <span class="opacity-60">${String(когда.getHours()).padStart(2, '0')}:${String(когда.getMinutes()).padStart(2, '0')}</span></td>
+                <td data-label="${тз('shop_log_when')}" class="nums whitespace-nowrap"><span>${DateUtils.formatShort(когда)}
+                    <span class="opacity-60">${String(когда.getHours()).padStart(2, '0')}:${String(когда.getMinutes()).padStart(2, '0')}</span></span></td>
                 <td class="head" data-label="">
                     <div class="flex items-center gap-3">
                         ${фото ? `<img src="${e(фото)}" alt="" loading="lazy" class="w-10 h-10 rounded object-cover bg-base-200 shrink-0">`
@@ -427,11 +443,81 @@ const ShopInventory = (() => {
                 <td data-label="${тз('shop_log_counted')}" class="text-right nums">${штук(з.counted_qty)}</td>
                 <td data-label="${t('shop_difference')}" class="text-right nums ${р < 0 ? 'diff-neg' : р > 0 ? 'diff-pos' : 'opacity-50'}">${
                     р === 0 ? тз('shop_log_matched')
-                        : `${р > 0 ? '+' : ''}${штук(р)} <span class="font-normal text-xs">${тз(р < 0 ? 'shop_log_written_off' : 'shop_log_to_shelf')}</span>`}</td>
+                        : `<span>${р > 0 ? '+' : ''}${штук(р)} <span class="font-normal text-xs">${тз(р < 0 ? 'shop_log_written_off' : 'shop_log_to_shelf')}</span></span>`}</td>
                 <td data-label="${t('reason')}">${e(з.reason || '')}</td>
                 <td data-label="${тз('shop_log_who')}">${e(з.кто)}</td>
+                <td data-label="">${правимые.has(з.id) ? `<button class="btn btn-sm btn-outline w-full desktop:w-auto"
+                        data-log-edit="${з.id}">${тз('shop_log_edit')}</button>` : ''}</td>
             </tr>`;
-        }).join('') || `<tr><td colspan="7" class="text-center opacity-60 py-6">${тз('shop_log_empty')}</td></tr>`;
+        }).join('') || `<tr><td colspan="8" class="text-center opacity-60 py-6">${тз('shop_log_empty')}</td></tr>`;
+    }
+
+    // окно «Изменить подсчёт» из журнала — то же, что «Исправить» в карточке товара
+    let правкаЖурнала = null;
+    function открытьПравкуЖурнала(id) {
+        правкаЖурнала = (журнал || []).find(з => String(з.id) === String(id));
+        if (!правкаЖурнала) return;
+        let окно = $('#logEditModal');
+        if (!окно) {
+            document.body.insertAdjacentHTML('beforeend', `
+            <dialog id="logEditModal" class="modal">
+                <div class="modal-box">
+                    <h3 class="font-bold text-lg mb-1" id="leTitle"></h3>
+                    <div class="mb-3" id="leItem"></div>
+                    <p class="text-sm opacity-70 mb-4" id="leHint"></p>
+                    <div class="flex flex-col gap-3">
+                        <label class="form-control">
+                            <div class="label py-1"><span class="label-text text-sm" id="leQtyLbl"></span></div>
+                            <input type="number" class="input input-bordered nums" id="leQty" min="0" step="0.001" inputmode="decimal">
+                        </label>
+                        <label class="form-control">
+                            <div class="label py-1"><span class="label-text text-sm" id="leReasonLbl"></span></div>
+                            <input type="text" class="input input-bordered" id="leReason">
+                        </label>
+                    </div>
+                    <div class="modal-action">
+                        <button class="btn btn-ghost" id="leCancel"></button>
+                        <button class="btn" id="leGo" style="background: var(--current-color); color:#fff;"></button>
+                    </div>
+                </div>
+                <form method="dialog" class="modal-backdrop"><button>close</button></form>
+            </dialog>`);
+            окно = $('#logEditModal');
+        }
+        $('#leTitle').textContent = тз('shop_log_edit_title');
+        $('#leItem').textContent = Layout.getName(правкаЖурнала.shop_items || {});
+        $('#leHint').textContent = тз('shop_log_edit_hint').replace('%s', штук(правкаЖурнала.counted_qty));
+        $('#leQtyLbl').textContent = тз('shop_log_counted');
+        $('#leReasonLbl').textContent = тз('shop_fix_reason');
+        $('#leCancel').textContent = t('cancel');
+        $('#leGo').textContent = t('save');
+        $('#leQty').value = Number(правкаЖурнала.counted_qty);
+        $('#leReason').value = '';
+        окно.showModal();
+        $('#leQty').select();
+    }
+
+    async function сохранитьПравкуЖурнала() {
+        const з = правкаЖурнала;
+        if (!з) return;
+        const факт = $('#leQty').value;
+        const причина = $('#leReason').value.trim();
+        if (факт === '') { $('#leQty').focus(); return Layout.showNotification(тз('shop_enter_count'), 'warning'); }
+        if (!причина) { $('#leReason').focus(); return Layout.showNotification(тз('shop_fix_reason'), 'warning'); }
+        const стр = строки.find(с => с.item_id === з.item_id);
+        const { data, error } = await Layout.db.rpc('shop_count_item', { payload: {
+            item_id: з.item_id, actual_qty: факт, reason: причина, recount: false,
+            at_whose_cost: стр?.has_owner ? (стр.at_whose_cost || общийСчёт) : null,
+        } });
+        if (error) return Layout.handleError(error, t('shop_err_save_sheet'));
+        $('#logEditModal').close();
+        правкаЖурнала = null;
+        Layout.showNotification(тз('shop_count_saved'), 'success');
+        журнал = null;
+        await перерисовать();   // остаток и карточка товара — из базы
+        await загрузитьЖурнал();
+        рисоватьЖурнал();
+        return data;
     }
 
     async function показатьВкладку() {
@@ -494,6 +580,15 @@ const ShopInventory = (() => {
                 писатьЧерновик();
                 перерисоватьСтроку(b.dataset.clearRow);
                 обновитьСчётчик();
+                return;
+            }
+            if (b.dataset.logEdit) return открытьПравкуЖурнала(b.dataset.logEdit);
+            if (b.id === 'leCancel') return $('#logEditModal').close();
+            if (b.id === 'leGo') {
+                if (занято) return;
+                занято = true;
+                b.setAttribute('disabled', 'disabled');
+                try { await сохранитьПравкуЖурнала(); } finally { занято = false; b.removeAttribute('disabled'); }
                 return;
             }
             if (b.id === 'newWriteoff') return открытьСписание();
