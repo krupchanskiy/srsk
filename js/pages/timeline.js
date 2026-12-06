@@ -968,7 +968,7 @@ async function loadDictionaries() {
             if (error) { console.error('Error loading resident_categories:', error); return null; }
             return (data || []).filter(c => (c.sort_order || 0) < 999);
         }),
-        Utils.fetchAll((from, to) => Layout.db.from('vaishnavas').select('id, spiritual_name, first_name, last_name, gender, phone, telegram, telegram_username, birth_date, status, parent_id, department_id, citizenship').eq('is_deleted', false).order('spiritual_name').range(from, to)),
+        Utils.fetchAll((from, to) => Layout.db.from('vaishnavas').select('id, spiritual_name, first_name, last_name, gender, phone, telegram, telegram_username, birth_date, status, parent_id, department_id, citizenship, service').eq('is_deleted', false).order('spiritual_name').range(from, to)),
         Layout.db.from('fin_departments').select('id, name_ru:name, for_people').order('name')
             .then(({ data, error }) => { if (error) console.error('departments:', error); departments = data || []; })
     ]);
@@ -1106,6 +1106,7 @@ function showCheckinForm() {
 
     // «+ Добавить» в блоке «Самостоятельное проживание» — та же форма, но без номера
     const isSelf = !!modalContext.isSelf;
+    resetCheckinPeople(isSelf);
     document.getElementById('checkinTitle').textContent = isSelf ? selfBlockLabel(modalContext.selfKind) : t('timeline_checkin_title');
     // Из блока команды — сразу категория «Команда», её можно сменить на «Волонтёр»
     if (isSelf && modalContext.selfKind === 'team') {
@@ -1519,6 +1520,8 @@ function selectVaishnava(id) {
     // Департамент — из карточки человека, если у места он не указан
     const deptSel = document.getElementById('checkinDepartment');
     if (deptSel && !deptSel.value && v?.department_id) deptSel.value = v.department_id;
+    const serviceEl = document.getElementById('checkinService');
+    if (serviceEl && !serviceEl.value && v?.service) serviceEl.value = v.service;
     updateCheckinDest();
     suggestRetreat();
 }
@@ -2038,8 +2041,39 @@ function bookingPeople() {
     return people;
 }
 
-{
-    const box = document.getElementById('bookingExtraPeople');
+// Строки «+ ещё человек» в форме заселения (самостоятельное проживание, ВГ 06.12):
+// только имя — даты, категория, департамент и служение общие
+function addCheckinPersonRow() {
+    const box = document.getElementById('checkinExtraPeople');
+    if (!box) return;
+    const row = document.createElement('div');
+    row.className = 'mt-2';
+    row.dataset.personRow = '1';
+    row.innerHTML = `<div class="relative flex gap-1">
+            <input type="hidden" data-role="id" />
+            <input type="text" data-role="name" class="input input-bordered input-sm w-full" autocomplete="off"
+                   placeholder="${e(tf('timeline_search_by_name', 'Поиск по имени...'))}" />
+            <button type="button" class="btn btn-ghost btn-xs self-center" data-action="remove-booking-person">✕</button>
+            <div data-role="suggestions" class="hidden absolute z-50 top-full left-0 right-8 bg-base-100 shadow-lg rounded-lg mt-1 max-h-48 overflow-y-auto border"></div>
+        </div>`;
+    box.appendChild(row);
+    row.querySelector('[data-role="name"]').focus();
+}
+
+function resetCheckinPeople(show) {
+    const box = document.getElementById('checkinExtraPeople');
+    if (box) box.innerHTML = '';
+    document.getElementById('checkinAddPerson')?.classList.toggle('hidden', !show);
+}
+
+function checkinExtraPeople() {
+    return [...document.querySelectorAll('#checkinExtraPeople [data-person-row]')]
+        .map(row => ({ id: row.querySelector('[data-role="id"]').value || null, name: row.querySelector('[data-role="name"]').value.trim() }))
+        .filter(p => p.id || p.name);
+}
+
+['bookingExtraPeople', 'checkinExtraPeople'].forEach(boxId => {
+    const box = document.getElementById(boxId);
     box?.addEventListener('change', ev => {
         if (['in', 'out'].includes(ev.target.dataset.role)) ev.target.dataset.manual = '1';
     });
@@ -2060,7 +2094,7 @@ function bookingPeople() {
     box?.addEventListener('click', ev => {
         const row = ev.target.closest('[data-person-row]');
         if (!row) return;
-        if (ev.target.closest('[data-action="remove-booking-person"]')) { row.remove(); syncBookingBeds(); return; }
+        if (ev.target.closest('[data-action="remove-booking-person"]')) { row.remove(); if (boxId === 'bookingExtraPeople') syncBookingBeds(); return; }
         const pick = ev.target.closest('[data-action="select-booking-person"]');
         if (pick) {
             const v = vaishnavas.find(x => x.id === pick.dataset.id);
@@ -2069,12 +2103,12 @@ function bookingPeople() {
             row.querySelector('[data-role="suggestions"]').classList.add('hidden');
         }
     });
-    document.addEventListener('click', ev => {
-        document.querySelectorAll('#bookingExtraPeople [data-person-row]').forEach(row => {
+    box && document.addEventListener('click', ev => {
+        box.querySelectorAll('[data-person-row]').forEach(row => {
             if (!row.contains(ev.target)) row.querySelector('[data-role="suggestions"]').classList.add('hidden');
         });
     });
-}
+});
 
 // Ретрит в форме бронирования: если выбран человек — сначала пробуем его
 // регистрации (как при заселении), иначе подсказываем по пересечению дат.
@@ -2355,23 +2389,41 @@ async function saveCheckin(e) {
         return;
     }
     // Волонтёр и команда — департамент обязателен, как в брони; у остальных место его не меняет
-    if (isStaffCategory(data.category_id)) {
+    const staff = isStaffCategory(data.category_id);
+    const service = staff ? (form.service?.value.trim() || null) : null;
+    if (staff) {
         data.department_id = form.department_id.value || null;
         if (!data.department_id) {
             Layout.showNotification(tf('timeline_department_required', 'Выберите департамент: у волонтёра и команды он обязателен'), 'error');
             return;
         }
     }
+    // Ещё люди (самостоятельное проживание) — те же даты и поля, каждый своей записью
+    const extraPeople = modalContext.isConversion ? [] : checkinExtraPeople();
+    const chosenIds = [data.vaishnava_id, ...extraPeople.map(p => p.id)].filter(Boolean);
+    if (new Set(chosenIds).size !== chosenIds.length) {
+        Layout.showNotification(tf('timeline_person_twice', 'Один и тот же человек выбран дважды'), 'error');
+        return;
+    }
     // Ночи ретрита «весь Гостевой дом» — осознанное подтверждение (668)
     if (!(await HouseGuard.confirmSave([data]))) return;
 
-    // Новое имя — черновая карточка (842), телефон — в неё
+    // Новое имя — черновая карточка (842), телефон — в неё; волонтёру и команде — служение в карточку
     if (!data.vaishnava_id && data.guest_name) {
-        data.vaishnava_id = await ensurePerson(null, data.guest_name.trim(), null, data.category_id,
+        data.vaishnava_id = await ensurePerson(null, data.guest_name.trim(), service, data.category_id,
             data.guest_phone ? { phone: data.guest_phone } : {});
         if (!data.vaishnava_id) return;
         data.guest_name = null;
         data.guest_phone = null;
+    } else if (data.vaishnava_id && service) {
+        await ensurePerson(data.vaishnava_id, '', service, data.category_id);
+    }
+    const extraRows = [];
+    for (const p of extraPeople) {
+        const id = await ensurePerson(p.id, p.name, service, data.category_id);
+        if (!id) return;
+        // «Куда едет» — только у первого: у остальных пусто, допишут при выселении
+        extraRows.push({ ...data, vaishnava_id: id, guest_name: null, guest_phone: null, next_destination: null });
     }
 
     let error;
@@ -2384,8 +2436,8 @@ async function saveCheckin(e) {
             .eq('id', modalContext.residentId);
         error = result.error;
     } else {
-        // Новое заселение
-        const result = await Layout.db.from('residents').insert(data);
+        // Новое заселение (и ещё люди, если добавлены)
+        const result = await Layout.db.from('residents').insert([data, ...extraRows]);
         error = result.error;
     }
 
@@ -4823,6 +4875,8 @@ async function convertToCheckin() {
     const catSel = document.getElementById('checkinCategory');
     if (res.category_id && catSel?.querySelector(`option[value="${res.category_id}"]`)) catSel.value = res.category_id;
     document.getElementById('checkinDepartment').value = res.department_id || '';
+    document.getElementById('checkinService').value = res.vaishnavas?.service || '';
+    resetCheckinPeople(false);
     toggleCheckinDept();
     const notes = res.notes || res.bookings?.notes;
     if (notes) document.querySelector('#checkinForm [name="notes"]').value = notes;
