@@ -224,7 +224,11 @@ const ShopTill = (() => {
 
     // ---------- сетка ----------
     const ВСЕ = () => t('shop_popular');
-    const первая = () => [ВСЕ(), ...категории.map(k => Layout.getName(k))];
+    // Категория — выпадающим списком с числом товаров, поиск — внутри выбранной категории,
+    // как в инвентаризации (ВГ 06.12). Пусто = «Ходовые» (поиск тогда по всем товарам).
+    const ВСЕ_ТОВАРЫ = '__all';
+    const мелко = v => (v || '').toLowerCase().replace(/ё/g, 'е');
+    const тз = (key, запас) => { const v = t(key); return v !== key ? v : запас; };
 
     function ходовые() {
         const порядок = читать('srsk_shop_top', []);
@@ -234,24 +238,25 @@ const ShopTill = (() => {
     }
 
     function видимые() {
-        const q = состояние.поиск.trim().toLowerCase();
+        const q = мелко(состояние.поиск.trim());
+        const вКат = !состояние.кат || состояние.кат === ВСЕ_ТОВАРЫ ? товары
+            : товары.filter(i => i.кат === состояние.кат);
         if (q) {
-            return товары.filter(i =>
-                (i.name_ru || '').toLowerCase().includes(q) ||
-                (i.name_en || '').toLowerCase().includes(q) ||
-                (i.name_hi || '').toLowerCase().includes(q) ||
-                (i.translit || '').toLowerCase().includes(q));
+            return вКат.filter(i => [i.name_ru, i.name_en, i.name_hi, i.translit].some(и => мелко(и).includes(q)));
         }
-        if (!состояние.кат || состояние.кат === ВСЕ()) return ходовые();
-        return товары.filter(i => i.кат === состояние.кат);
+        if (!состояние.кат) return ходовые();
+        return вКат;
     }
 
     function рисоватьЧипы() {
-        $('#chips').innerHTML = первая().map(к => `
-            <button type="button" class="btn btn-sm ${(к === состояние.кат || (!состояние.кат && к === ВСЕ())) && !состояние.поиск ? '' : 'btn-outline'} shrink-0"
-                    data-cat="${e(к)}"
-                    ${(к === состояние.кат || (!состояние.кат && к === ВСЕ())) && !состояние.поиск ? 'style="background: var(--current-color); color:#fff; border-color: var(--current-color);"' : ''}>
-                ${e(к)}</button>`).join('');
+        const сколько = к => товары.filter(i => i.кат === к).length;
+        const имена = [...категории.map(k => Layout.getName(k)), ...(товары.some(i => i.кат === '—') ? ['—'] : [])]
+            .filter(к => сколько(к));
+        if (состояние.кат && состояние.кат !== ВСЕ_ТОВАРЫ && !имена.includes(состояние.кат)) состояние.кат = null;
+        const вар = (з, текст) => `<option value="${e(з)}" ${(состояние.кат || '') === з ? 'selected' : ''}>${e(текст)}</option>`;
+        $('#chips').innerHTML = вар('', ВСЕ())
+            + вар(ВСЕ_ТОВАРЫ, `${тз('shop_all_categories', 'Все категории')} (${товары.length})`)
+            + имена.map(к => вар(к, `${к === '—' ? тз('shop_no_category', 'Без категории') : к} (${сколько(к)})`)).join('');
     }
 
     function рисоватьСетку() {
@@ -595,8 +600,6 @@ const ShopTill = (() => {
             const b = ev.target.closest('button');
             if (!b) return;
 
-            if (b.dataset.cat) { состояние.кат = b.dataset.cat; состояние.поиск = ''; $('#q').value = '';
-                                 рисоватьЧипы(); рисоватьСетку(); return; }
             if (b.id === 'clearQ') { состояние.поиск = ''; $('#q').value = ''; $('#q').focus();
                                      рисоватьЧипы(); рисоватьСетку(); return; }
             if (b.dataset.add) return добавить(b.dataset.add);
@@ -658,7 +661,8 @@ const ShopTill = (() => {
             const вернуть = (сел, поз) => { const н = document.querySelector(сел);
                 if (н) { н.focus(); try { н.setSelectionRange(поз, поз); } catch { /* search */ } } };
 
-            if (el.id === 'q') { состояние.поиск = el.value; рисоватьЧипы(); рисоватьСетку(); return; }
+            if (el.id === 'q') { состояние.поиск = el.value; рисоватьСетку(); return; }
+            if (el.id === 'chips') { состояние.кат = el.value || null; рисоватьСетку(); return; }
             if (el.id === 'got') { состояние.получено = el.value; const п = el.selectionStart;
                                    рисоватьЧек(); вернуть('#got', п); return; }
             if (el.id === 'extra') { состояние.доплата = el.value; const п = el.selectionStart;

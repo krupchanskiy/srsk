@@ -94,7 +94,7 @@
                                placeholder="Поиск: гита, murti, тулси…" autocomplete="off">
                         <button id="clearQ" class="btn btn-ghost btn-xs btn-circle" hidden aria-label="Очистить">✕</button>
                     </label>
-                    <div id="chips" class="flex gap-2 overflow-x-auto pb-2"></div>
+                    <select id="chips" class="select select-bordered w-full mb-2"></select>
                 </div>
                 <div id="goods" class="goods"></div>
             </div>
@@ -135,7 +135,7 @@
     <script src="../js/layout.js?v=136"></script>
     <script src="../js/auth-check.js?v=18"></script>
     <script src="../js/shop-utils.js?v=2"></script>
-    <script src="../js/pages/shop-till.js?v=9"></script>
+    <script src="../js/pages/shop-till.js?v=10"></script>
     <script>
         async function init() {
             await Layout.init({ module: 'shop', menuId: 'shop_sales', itemId: 'shop_till' });
