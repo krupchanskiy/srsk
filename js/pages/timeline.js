@@ -4371,8 +4371,9 @@ async function loadMoveRooms() {
             .in('status', ['confirmed', 'booked'])
             .neq('id', currentResident.id) // исключаем текущего резидента
             .eq('extra_bed', false)        // доп. кровать мероприятия (854) — сверх мест
-            .lte('check_in', checkOut)
-            .or(`check_out.is.null,check_out.gte.${checkIn}`)
+            // Пересечение по ночам: выехавший в день заезда и заехавший в день выезда — не соседи
+            .lt('check_in', checkOut)
+            .or(`check_out.is.null,check_out.gt.${checkIn}`)
     ]);
 
     // Порядок и набор — как в сетке шахматки: сначала наши здания, потом временные,
