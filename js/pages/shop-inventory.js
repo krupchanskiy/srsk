@@ -69,6 +69,9 @@ const ShopInventory = (() => {
         shop_log_written_off: { ru: 'списано', en: 'written off', hi: 'बट्टे खाते में' },
         shop_log_to_shelf: { ru: 'на полку', en: 'to shelf', hi: 'शेल्फ पर' },
         shop_log_matched: { ru: 'сошлось', en: 'matched', hi: 'मेल खाया' },
+        shop_no_category: { ru: 'Без категории', en: 'No category', hi: 'बिना श्रेणी' },
+        shop_nothing_found: { ru: 'Ничего не нашлось — проверьте категорию и поиск', en: 'Nothing found — check the category and search', hi: 'कुछ नहीं मिला — श्रेणी और खोज जाँचें' },
+        shop_all_categories: { ru: 'Все категории', en: 'All categories', hi: 'सभी श्रेणियाँ' },
         shop_log_edit: { ru: 'Изменить', en: 'Edit', hi: 'बदलें' },
         shop_log_edit_title: { ru: 'Изменить подсчёт', en: 'Edit count', hi: 'गिनती बदलें' },
         shop_log_edit_hint: { ru: 'Было посчитано %s. Впишите, сколько на самом деле, — в учёт уйдёт только разница между подсчётами.',
@@ -124,6 +127,39 @@ const ShopInventory = (() => {
         && норм(стр.reason).trim() === норм(ч.r).trim()
         && норм(стр.at_whose_cost) === норм(ч.c);
 
+    // Поиск и категория во вкладке «Товары» (ВГ 06.12): выбрали категорию — внутри ищем товар
+    let поиск = '', катФильтр = '';
+    const БЕЗ_КАТ = '__none';
+    const кодКат = с => с.cat_ru || БЕЗ_КАТ;
+    const имяКат = с => с.cat_ru ? Layout.getName({ name_ru: с.cat_ru, name_en: с.cat_en, name_hi: с.cat_hi }) : тз('shop_no_category');
+    const мелко = v => (v || '').toLowerCase().replace(/ё/g, 'е');
+    const виден = с => (!катФильтр || кодКат(с) === катФильтр)
+        && (!поиск || [с.name_ru, с.name_en, с.name_hi].some(и => мелко(и).includes(поиск)));
+    function фильтровать() {
+        let есть = 0;
+        строки.forEach(с => {
+            const tr = document.querySelector(`[data-row="${с.item_id}"]`);
+            const да = виден(с);
+            if (tr) tr.style.display = да ? '' : 'none';
+            if (да) есть++;
+        });
+        const нет = $('#invNone');
+        if (нет) нет.style.display = есть ? 'none' : '';
+    }
+    function вариантыКатегорий() {
+        const кат = new Map();
+        строки.forEach(с => {
+            const к = кодКат(с);
+            if (!кат.has(к)) кат.set(к, { имя: имяКат(с), n: 0 });
+            кат.get(к).n++;
+        });
+        const список = [...кат.entries()].sort((a, b) =>
+            (a[0] === БЕЗ_КАТ) - (b[0] === БЕЗ_КАТ) || a[1].имя.localeCompare(b[1].имя, 'ru'));
+        if (катФильтр && !кат.has(катФильтр)) катФильтр = '';
+        return `<option value="">${тз('shop_all_categories')} (${строки.length})</option>` + список.map(([к, в]) =>
+            `<option value="${e(к)}" ${к === катФильтр ? 'selected' : ''}>${e(в.имя)} (${в.n})</option>`).join('');
+    }
+
     function обновитьСчётчик() {
         const n = Object.keys(черновик).length;
         const плашка = $('#invUnsaved');
@@ -160,6 +196,11 @@ const ShopInventory = (() => {
 
         $('#invBody').innerHTML = `
             ${можно() ? `<div class="alert text-sm py-2 mb-3">${тз('shop_count_hint')}</div>` : ''}
+            <div class="flex flex-col sm:flex-row gap-2 mb-3">
+                <select class="select select-bordered sm:w-64" id="invCat">${вариантыКатегорий()}</select>
+                <input type="search" class="input input-bordered w-full sm:w-80" id="invSearch"
+                       placeholder="${e(тз('shop_log_search'))}" value="${e(поиск)}" autocomplete="off">
+            </div>
             <div class="text-sm opacity-60 mb-3" id="invCounted"></div>
             <div class="alert alert-warning text-sm py-2 mb-3" id="invUnsaved" style="display:none;"></div>
             <div class="overflow-x-auto" tabindex="0">
@@ -171,8 +212,10 @@ const ShopInventory = (() => {
                     </tr></thead>
                     <tbody>${строки.map(рисоватьСтроку).join('')}</tbody>
                 </table>
-            </div>`;
+            </div>
+            <div class="text-center opacity-60 py-6" id="invNone" style="display:none;">${тз('shop_nothing_found')}</div>`;
         обновитьСчётчик();
+        фильтровать();
     }
 
     // Свежесть пересчёта (ВГ 06.12): до 2 дней — зелёный, до недели — жёлтый,
@@ -217,7 +260,7 @@ const ShopInventory = (() => {
                     ${ч || правка ? `<button class="btn btn-ghost" data-clear-row="${с.item_id}">${тз('shop_clear_input')}</button>` : ''}
                 </div>`;
         return `
-        <tr data-row="${с.item_id}" class="${ч ? 'bg-warning/10' : ''}">
+        <tr data-row="${с.item_id}" class="${ч ? 'bg-warning/10' : ''}" ${виден(с) ? '' : 'style="display:none;"'}>
             <td class="head" data-label="">
                 <div class="flex items-center gap-3">
                     ${с.photo_url
@@ -556,7 +599,8 @@ const ShopInventory = (() => {
                 try {
                     // после «Сохранить» курсор — в следующую карточку: считают подряд
                     if (await сохранитьСтроку(id)) {
-                        const след = document.querySelector(`[data-row="${id}"]`)?.nextElementSibling;
+                        let след = document.querySelector(`[data-row="${id}"]`)?.nextElementSibling;
+                        while (след && след.style.display === 'none') след = след.nextElementSibling;
                         след?.querySelector('[data-fact]:not([disabled])')?.focus();
                     }
                 } finally { занято = false; b.removeAttribute('disabled'); }
@@ -613,10 +657,14 @@ const ShopInventory = (() => {
         });
 
         window.addEventListener('hashchange', показатьВкладку);
-        document.addEventListener('input', ev => { if (ev.target.id === 'logSearch' && журнал) рисоватьЖурнал(); });
+        document.addEventListener('input', ev => {
+            if (ev.target.id === 'logSearch' && журнал) рисоватьЖурнал();
+            if (ev.target.id === 'invSearch') { поиск = мелко(ev.target.value.trim()); фильтровать(); }
+        });
 
         document.addEventListener('change', ev => {
             if (ev.target.id === 'bulkCost') общийСчёт = ev.target.value;
+            if (ev.target.id === 'invCat') { катФильтр = ev.target.value; фильтровать(); $('#invSearch')?.focus(); }
             if (ev.target.dataset.cost && ведомость && можно()) запомнитьСтроку(ev.target.dataset.cost);
         });
 
