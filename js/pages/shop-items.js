@@ -131,6 +131,8 @@ const ShopItems = (() => {
         $('#fMin').value = правка?.min_qty ?? 0;
         $('#fSource').value = правка?.source || 'consignment';
         $('#fActive').checked = правка ? правка.is_active : true;
+        $('#deleteItem').hidden = !правка;
+        $('#deleteItem').textContent = тз('shop_delete_item', 'Удалить');
         $('#fPhoto').value = '';
         новоеФото = null;
         рисоватьФото();
@@ -213,6 +215,28 @@ const ShopItems = (() => {
         if (await загрузить()) рисовать();
     }
 
+    const тз = (key, запас) => { const v = t(key); return v !== key ? v : запас; };
+
+    // «Удалить» — карточка заведена по ошибке (ВГ 06.12). Товар с историей
+    // (приход, остатки, продажи, списания, подсчёты) база удалить не даст — его снимают с продажи.
+    async function удалить() {
+        if (!правка || занято) return;
+        if (!confirm(тз('shop_delete_item_confirm', 'Удалить товар «%s» насовсем? Это для карточки, заведённой по ошибке.')
+            .replace('%s', правка.name_ru))) return;
+        занято = true;
+        $('#deleteItem').setAttribute('disabled', 'disabled');
+        try {
+            const { error } = await Layout.db.rpc('shop_delete_item', { p_item: правка.id });
+            if (error) return Layout.showNotification(error.message, 'error');
+            itemModal.close();
+            Layout.showNotification(тз('shop_item_deleted', 'Товар удалён'), 'success');
+            if (await загрузить()) рисовать();
+        } finally {
+            занято = false;
+            $('#deleteItem').removeAttribute('disabled');
+        }
+    }
+
     function слушать() {
         document.addEventListener('click', ev => {
             const b = ev.target.closest('button');
@@ -220,6 +244,7 @@ const ShopItems = (() => {
             if (b.dataset.edit) return открыть(b.dataset.edit);
             if (b.id === 'newItem') return открыть(null);
             if (b.id === 'saveItem') return сохранить();
+            if (b.id === 'deleteItem') return удалить();
             if (b.id === 'fPhotoEdit') return править(новоеФото || правка?.photo_url);
             if (b.id === 'fPhotoPrev') {
                 if (новоеФото || правка?.photo_url) return править(новоеФото || правка.photo_url);
