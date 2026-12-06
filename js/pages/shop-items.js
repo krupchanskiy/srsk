@@ -18,7 +18,7 @@ const ShopItems = (() => {
     async function загрузить() {
         const ответы = await Promise.all([
             Layout.db.from('shop_items')
-                .select('id, name_ru, name_en, name_hi, price, min_qty, source, photo_url, sample_photo_url, category_id, is_active')
+                .select('id, name_ru, name_en, name_hi, translit, price, min_qty, source, photo_url, sample_photo_url, category_id, is_active')
                 .order('name_ru'),
             Layout.db.from('shop_categories').select('id, name_ru, name_en, name_hi')
                 .eq('is_active', true).order('sort_order'),
@@ -33,20 +33,28 @@ const ShopItems = (() => {
         return true;
     }
 
+    // поиск и категории — как в инвентаризации и кассе (ВГ 06.12): число товаров у категории,
+    // «Без категории», поиск внутри выбранной категории, ё=е, латиница
+    const БЕЗ_КАТ = '__none';
+    const мелко = v => (v || '').toLowerCase().replace(/ё/g, 'е');
+    const кодКат = и => и.category_id || БЕЗ_КАТ;
+
     function видимые() {
-        const q = фильтр.поиск.trim().toLowerCase();
+        const q = мелко(фильтр.поиск.trim());
         return товары.filter(и => {
-            if (фильтр.кат && и.category_id !== фильтр.кат) return false;
+            if (фильтр.кат && кодКат(и) !== фильтр.кат) return false;
             if (фильтр.мало && !(и.остаток <= Number(и.min_qty || 0))) return false;
             if (!q) return true;
-            return [и.name_ru, и.name_en, и.name_hi].some(н => (н || '').toLowerCase().includes(q));
+            return [и.name_ru, и.name_en, и.name_hi, и.translit].some(н => мелко(н).includes(q));
         });
     }
 
     function рисовать() {
-        $('#catFilter').innerHTML = `<option value="">${t('shop_all_categories')}</option>` +
-            категории.map(к => `<option value="${к.id}" ${к.id === фильтр.кат ? 'selected' : ''}>
-                ${e(Layout.getName(к))}</option>`).join('');
+        const сколько = код => товары.filter(и => кодКат(и) === код).length;
+        const вар = (код, имя) => `<option value="${e(код)}" ${код === фильтр.кат ? 'selected' : ''}>${e(имя)} (${сколько(код)})</option>`;
+        $('#catFilter').innerHTML = `<option value="">${t('shop_all_categories')} (${товары.length})</option>` +
+            категории.filter(к => сколько(к.id)).map(к => вар(к.id, Layout.getName(к))).join('') +
+            (сколько(БЕЗ_КАТ) ? вар(БЕЗ_КАТ, тз('shop_no_category', 'Без категории')) : '');
 
         const имяКат = Object.fromEntries(категории.map(к => [к.id, Layout.getName(к)]));
 
