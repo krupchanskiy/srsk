@@ -447,9 +447,11 @@ const ShopTill = (() => {
             ${сдача > 0 && вал === 'INR' ? `<button class="btn btn-sm btn-outline btn-secondary w-full" id="tipRest">
                 ${t('shop_change')} ${деньги(сдача, вал)} — ${t('shop_change_to_donation')}</button>` : ''}
 
-            <button class="btn btn-block" id="sell" ${сдача !== null && сдача < 0 ? 'disabled' : ''}
+            <button class="btn btn-block h-auto min-h-[7rem] rounded-2xl flex-col gap-1 py-3" id="sell"
+                    ${сдача !== null && сдача < 0 ? 'disabled' : ''}
                     style="background: var(--current-color); color: #fff;">
-                ${!к.length ? t('shop_accept_donation') + ' · ' : t('shop_sell_btn') + ' · '}${деньги(всего, вал)}</button>`;
+                <span class="text-lg font-semibold">${!к.length ? t('shop_accept_donation') : t('shop_sell_btn')}</span>
+                <span class="text-3xl font-bold nums">${деньги(всего, вал)}</span></button>`;
     }
 
     // ---------- корзина ----------
@@ -558,19 +560,20 @@ const ShopTill = (() => {
         const старый = document.getElementById('shopToast');
         if (старый) старый.remove();
 
+        // ВГ 06.12: крупно и по центру экрана, «Продано» зелёным, «Отменить» красным, ~5 секунд
         const el = document.createElement('div');
         el.id = 'shopToast';
-        el.className = 'fixed left-1/2 z-50 max-w-[92vw]';
-        el.style.transform = 'translateX(-50%)';
-        el.style.bottom = 'calc(86px + env(safe-area-inset-bottom, 0px))';
-        el.innerHTML = `<div class="bg-neutral text-neutral-content shadow-xl rounded-xl
-                                    flex items-center gap-3 py-2 pl-4 pr-2">
-            <span class="text-sm">${e(текст)}</span>
+        el.className = 'fixed left-1/2 top-1/2 z-50 w-[min(92vw,26rem)]';
+        el.style.transform = 'translate(-50%, -50%)';
+        const продано = сОтменой;
+        el.innerHTML = `<div class="${продано ? 'bg-success text-success-content' : 'bg-neutral text-neutral-content'}
+                                    shadow-2xl rounded-2xl flex flex-col gap-3 p-5 text-center">
+            <span class="text-2xl font-bold">${e(текст)}</span>
             ${сОтменой && последняя
-                ? `<button class="btn btn-sm btn-ghost shrink-0" id="undoBtn">${t('shop_undo')}</button>` : ''}
+                ? `<button class="btn btn-error btn-lg w-full text-lg" id="undoBtn">${t('shop_undo')}</button>` : ''}
         </div>`;
         document.body.appendChild(el);
-        таймерТоста = setTimeout(() => { el.remove(); последняя = null; }, 6000);
+        таймерТоста = setTimeout(() => { el.remove(); последняя = null; }, 5000);
     }
 
     async function отменитьПоследнюю() {
