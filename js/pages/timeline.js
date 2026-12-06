@@ -4101,7 +4101,7 @@ function renderDatesScope() {
 }
 
 function datesFieldTouched(ev) {
-    if (datesScope.kind === 'one') return;
+    // Отметку «тронули» ставим и при «Только …»: время ввели, потом выбрали «Номер целиком» — правка не теряется
     const t = ev.target;
     if (t.id === 'editInApply' || t.id === 'editOutApply') { renderDatesPeople(); return; }
     if (t.id === 'editCheckIn' || t.closest?.('#editArrivalTime')) document.getElementById('editInApply').checked = true;
