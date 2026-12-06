@@ -286,7 +286,7 @@ const ShopInventory = (() => {
             <td data-label="${t('reason')}">
                 <input type="text" class="input input-bordered input-sm w-full"
                        data-reason="${с.item_id}" value="${e(причина || '')}"
-                       placeholder="${исправление ? тз('shop_fix_reason') : разница ? t('shop_required') : ''}"
+                       placeholder="${исправление ? тз('shop_fix_reason') : ''}"
                        ${ввод ? '' : 'disabled'}></td>
             <td data-label="${t('shop_at_whose_cost')}">
                 ${с.has_owner ? `
@@ -330,10 +330,10 @@ const ShopInventory = (() => {
         const причина = (полеПричины?.value || '').trim();
         if (факт === '') { поле?.focus(); Layout.showNotification(тз('shop_enter_count'), 'warning'); return false; }
         const исправление = !!стр.applied_at && режим.get(id) === 'fix';
-        const база = исправление ? стр.actual_qty : стр.current_qty;
-        if ((исправление || Number(факт) !== Number(база)) && !причина) {
+        // причина обязательна только при исправлении; при подсчёте — по желанию (ВГ 06.12)
+        if (исправление && !причина) {
             полеПричины?.focus();
-            Layout.showNotification(исправление ? тз('shop_fix_reason') : тз('shop_reason_needed'), 'warning');
+            Layout.showNotification(тз('shop_fix_reason'), 'warning');
             return false;
         }
         const { data, error } = await Layout.db.rpc('shop_count_item', { payload: {
