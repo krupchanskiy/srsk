@@ -13,11 +13,15 @@ const ShopInventory = (() => {
     const ПРИЧИНА = код => t('shop_reason_' + код) || код;
 
     let ведомость = null, строки = [], товары = [], списания = [], общийСчёт = 'us';
-    let занято = false;   // проведение и списание необратимы — второй клик недопустим
-    // 05.12 продавец ввёл цифры, вкладка перезагрузилась — всё пропало. Решение ВГ: в ведомость
-    // строка попадает только осознанно (✓ у строки или «Сохранить»), а набранное до этого
-    // лежит черновиком на самом устройстве и переживает перезагрузку.
-    let черновик = {};   // item_id → { f, r, c }: то, что набрано, но ещё не подтверждено
+    let занято = false;   // сохранение и списание необратимы — второй клик недопустим
+    // Инвентаризация по товару (ВГ 06.12, мигр. 868): «Сохранить» в карточке сразу ведёт
+    // подсчёт в учёт — остаток исправлен, недостача списана, излишек на полке. Общих
+    // «Сохранить / Провести / Удалить» нет. Ошиблись — «Исправить»: уходит разница подсчётов.
+    // Набранное до «Сохранить» лежит черновиком на устройстве и переживает перезагрузку (05.12).
+    let черновик = {};   // item_id → { f, r, c }: то, что набрано, но ещё не сохранено
+    // сохранённые товары, открытые для ввода: 'fix' — «Исправить» (ошибка прошлого подсчёта,
+    // в учёт уходит разница подсчётов), 'recount' — «Пересчитать» (новый подсчёт против учёта)
+    const режим = new Map();
     const ключЧерновика = () => 'shop_inv_draft_' + ведомость.id;
     function читатьЧерновик() {
         try { черновик = JSON.parse(localStorage.getItem(ключЧерновика()) || '{}') || {}; }
@@ -31,10 +35,23 @@ const ShopInventory = (() => {
     }
     // Новые надписи: пока кэш переводов (сутки) не обновился, t() отдаёт ключ — показываем свой текст
     const ЗАПАС = {
-        shop_unsaved_rows: { ru: 'Не сохранено строк: %s — нажмите ✓ у строки или «Сохранить». Пока не сохранено, цифры хранятся только на этом устройстве.',
-            en: 'Unsaved rows: %s — press ✓ on the row or “Save”. Until saved, the numbers are kept only on this device.',
-            hi: 'सहेजी नहीं गई पंक्तियाँ: %s — पंक्ति पर ✓ या «सहेजें» दबाएँ। सहेजने तक संख्याएँ केवल इसी डिवाइस पर रहती हैं।' },
-        shop_save_row: { ru: 'Сохранить строку', en: 'Save row', hi: 'पंक्ति सहेजें' },
+        shop_unsaved_cards: { ru: 'Набрано, но не сохранено: %s — нажмите «Сохранить» в карточке товара. Пока не сохранено, цифры хранятся только на этом устройстве.',
+            en: 'Typed but not saved: %s — press “Save” on the item card. Until saved, the numbers are kept only on this device.',
+            hi: 'लिखा पर सहेजा नहीं: %s — सामान के कार्ड पर «सहेजें» दबाएँ। सहेजने तक संख्याएँ केवल इसी डिवाइस पर रहती हैं।' },
+        shop_fix: { ru: 'Исправить', en: 'Correct', hi: 'सुधारें' },
+        shop_clear_input: { ru: 'Очистить', en: 'Clear', hi: 'साफ़ करें' },
+        shop_saved_on: { ru: 'Сохранено', en: 'Saved', hi: 'सहेजा गया' },
+        shop_fix_reason: { ru: 'почему исправляете', en: 'why correcting', hi: 'सुधार का कारण' },
+        shop_count_hint: { ru: 'Посчитали товар — нажмите «Сохранить» в его карточке: остаток в учёте сразу станет как посчитано, недостача спишется, излишек встанет на полку. Ошиблись — «Исправить».',
+            en: 'Counted an item — press “Save” on its card: stock is corrected at once, shortage written off, surplus added. Made a mistake — “Correct”.',
+            hi: 'सामान गिना — उसके कार्ड पर «सहेजें» दबाएँ: स्टॉक तुरंत ठीक होगा, कमी बट्टे खाते में, अधिक शेल्फ पर। गलती हुई — «सुधारें»।' },
+        shop_reason_needed: { ru: 'Есть расхождение — напишите причину', en: 'There is a difference — enter a reason', hi: 'अंतर है — कारण लिखें' },
+        shop_count_saved: { ru: 'Сохранено в учёт', en: 'Saved to stock', hi: 'स्टॉक में सहेजा गया' },
+        shop_recount: { ru: 'Пересчитать', en: 'Recount', hi: 'फिर से गिनें' },
+        shop_never_counted: { ru: 'ещё не пересчитывали — пора', en: 'never counted — due', hi: 'अभी तक नहीं गिना — समय है' },
+        shop_count_due: { ru: 'пора пересчитать', en: 'recount due', hi: 'फिर से गिनने का समय' },
+        shop_days_ago: { ru: 'дн. назад', en: 'days ago', hi: 'दिन पहले' },
+        shop_enter_count: { ru: 'Введите, сколько посчитали', en: 'Enter the counted quantity', hi: 'गिनी गई संख्या लिखें' },
         shop_counted_on: { ru: 'Пересчитано', en: 'Counted', hi: 'गिना गया' },
         shop_last_counted: { ru: 'Прошлый пересчёт', en: 'Last count', hi: 'पिछली गिनती' },
     };
@@ -72,7 +89,8 @@ const ShopInventory = (() => {
             // товар убрали из ведомости или строку уже сохранили с другого устройства теми же цифрами
             for (const id of Object.keys(черновик)) {
                 const стр = строки.find(с => с.item_id === id);
-                if (!стр || совпадает(стр, черновик[id])) delete черновик[id];
+                if (!стр || (!черновик[id].m && совпадает(стр, черновик[id]))) delete черновик[id];
+                else if (черновик[id].m && стр.applied_at) режим.set(id, черновик[id].m);
             }
             писатьЧерновик();
         }
@@ -89,9 +107,13 @@ const ShopInventory = (() => {
     function обновитьСчётчик() {
         const n = Object.keys(черновик).length;
         const плашка = $('#invUnsaved');
-        if (!плашка) return;
-        плашка.style.display = n ? '' : 'none';
-        плашка.textContent = тз('shop_unsaved_rows').replace('%s', n);
+        if (плашка) {
+            плашка.style.display = n ? '' : 'none';
+            плашка.textContent = тз('shop_unsaved_cards').replace('%s', n);
+        }
+        const счёт = $('#invCounted');
+        if (счёт) счёт.textContent = t('shop_counted_of')
+            .replace('%s', строки.filter(с => с.applied_at).length).replace('%s', строки.length);
     }
 
     function рисоватьВедомость() {
@@ -109,20 +131,16 @@ const ShopInventory = (() => {
 
         $('#invTitle').textContent = `${t('shop_sheet')} №${ведомость.number}`;
         $('#invMeta').textContent = DateUtils.formatShort(DateUtils.parseDate(ведомость.inventory_date));
-        действия.innerHTML = можно() ? `
+        // чужой товар: за чей счёт недостача — общий выбор, поправить можно в карточке
+        действия.innerHTML = можно() && строки.some(с => с.has_owner) ? `
             <select class="select select-bordered select-sm" id="bulkCost" title="${t('shop_bulk_title')}">
                 <option value="us" ${общийСчёт === 'us' ? 'selected' : ''}>${t('shop_bulk_us')}</option>
                 <option value="owner" ${общийСчёт === 'owner' ? 'selected' : ''}>${t('shop_bulk_owner')}</option>
-            </select>
-            <button class="btn btn-sm btn-outline" id="saveInv">${t('save')}</button>
-            <button class="btn btn-sm" id="applyInv" style="background: var(--current-color); color:#fff;">${
-                t('shop_apply_sheet')}</button>
-            <button class="btn btn-sm btn-ghost" id="dropInv">${t('delete')}</button>` : '';
+            </select>` : '';
 
-        const посчитано = строки.filter(с => с.actual_qty !== null).length;
         $('#invBody').innerHTML = `
-            <div class="text-sm opacity-60 mb-3">${
-                t('shop_counted_of').replace('%s', посчитано).replace('%s', строки.length)}</div>
+            ${можно() ? `<div class="alert text-sm py-2 mb-3">${тз('shop_count_hint')}</div>` : ''}
+            <div class="text-sm opacity-60 mb-3" id="invCounted"></div>
             <div class="alert alert-warning text-sm py-2 mb-3" id="invUnsaved" style="display:none;"></div>
             <div class="overflow-x-auto" tabindex="0">
                 <table class="table table-sm stack" id="invTbl">
@@ -137,13 +155,47 @@ const ShopInventory = (() => {
         обновитьСчётчик();
     }
 
+    // Свежесть пересчёта (ВГ 06.12): до 2 дней — зелёный, до недели — жёлтый,
+    // дольше или ни разу — красный «пора пересчитать»
+    function свежесть(с) {
+        const когда = с.counted_at || с.last_counted_at;
+        const плашка = (цвет, текст) =>
+            `<span class="inline-block rounded-lg px-2 py-0.5 text-xs font-semibold leading-snug ${цвет}">${текст}</span>`;
+        if (!когда) return плашка('bg-error text-error-content', тз('shop_never_counted'));
+        const сегодня = new Date(); сегодня.setHours(0, 0, 0, 0);
+        const день = new Date(когда); день.setHours(0, 0, 0, 0);
+        const дней = Math.round((сегодня - день) / 86400000);
+        const цвет = дней <= 2 ? 'bg-success text-success-content' : дней <= 7 ? 'bg-warning text-warning-content'
+            : 'bg-error text-error-content';
+        return плашка(цвет, `${тз('shop_counted_on')} ${дата(когда)}${
+            дней > 0 ? ` · ${дней} ${тз('shop_days_ago')}` : ''}${дней > 7 ? ` · ${тз('shop_count_due')}` : ''}`);
+    }
+
     function рисоватьСтроку(с) {
         const ч = черновик[с.item_id];
+        const сохранён = !!с.applied_at;
+        const правка = сохранён && режим.has(с.item_id);   // открыт «Исправить» или «Пересчитать»
+        const исправление = правка && режим.get(с.item_id) === 'fix';
+        const заперт = сохранён && !правка;
+        const ввод = можно() && !заперт;
         const факт = ч ? (ч.f === '' ? null : ч.f) : с.actual_qty;
-        const причина = ч ? ч.r : с.reason;
+        const причина = ч ? ч.r : (правка ? '' : с.reason);
         const счёт = ч ? ч.c : с.at_whose_cost;
-        const разница = факт === null || факт === '' ? null : Number(факт) - Number(с.current_qty);
+        // подсчёт и пересчёт — с учётом; исправление — с прежним подсчётом
+        const база = исправление ? с.actual_qty : с.current_qty;
+        const разница = заперт || факт === null || факт === '' ? null : Number(факт) - Number(база);
         const класс = разница === null ? '' : разница < 0 ? 'diff-neg' : разница > 0 ? 'diff-pos' : 'opacity-50';
+        const кнопки = !можно() ? '' : заперт ? `
+                <div class="flex gap-2 w-full">
+                    <button class="btn flex-1 desktop:flex-none" data-recount-row="${с.item_id}"
+                            style="background: var(--current-color); color:#fff;">${тз('shop_recount')}</button>
+                    <button class="btn btn-outline flex-1 desktop:flex-none" data-fix-row="${с.item_id}">${тз('shop_fix')}</button>
+                </div>` : `
+                <div class="flex gap-2 w-full">
+                    <button class="btn flex-1 desktop:flex-none" data-save-row="${с.item_id}"
+                            style="background: var(--current-color); color:#fff;">${t('save')}</button>
+                    ${ч || правка ? `<button class="btn btn-ghost" data-clear-row="${с.item_id}">${тз('shop_clear_input')}</button>` : ''}
+                </div>`;
         return `
         <tr data-row="${с.item_id}" class="${ч ? 'bg-warning/10' : ''}">
             <td class="head" data-label="">
@@ -155,37 +207,29 @@ const ShopInventory = (() => {
                     <div>
                         <div>${e(Layout.getName(с))}
                             ${с.has_owner ? `<span class="badge badge-sm badge-ghost">${t('shop_foreign')}</span>` : ''}</div>
-                        <div class="text-xs opacity-70 font-normal nums">${
-                            с.counted_at ? `${тз('shop_counted_on')} ${дата(с.counted_at)}`
-                            : с.last_counted_at ? `${тз('shop_last_counted')} ${дата(с.last_counted_at)}` : ''}</div>
+                        <div class="font-normal mt-1">${свежесть(с)}</div>
                     </div>
                 </div></td>
             <td data-label="${t('shop_in_records')}" class="text-right nums opacity-70">${штук(с.current_qty)}</td>
             <td data-label="${t('shop_actual')}" class="text-right">
                 <input type="number" class="input input-bordered input-sm w-24 text-right nums"
-                       data-fact="${с.item_id}" value="${факт ?? ''}" step="0.001"
-                       ${можно() ? '' : 'disabled'}></td>
-            <td data-label="${t('shop_difference')}" class="text-right nums ${класс}">
+                       data-fact="${с.item_id}" value="${факт ?? ''}" step="0.001" inputmode="decimal"
+                       ${ввод ? '' : 'disabled'}></td>
+            <td data-label="${t('shop_difference')}" class="text-right nums ${класс}" data-diff="${с.item_id}">
                 ${разница === null ? '—' : (разница > 0 ? '+' : '') + штук(разница)}</td>
             <td data-label="${t('reason')}">
                 <input type="text" class="input input-bordered input-sm w-full"
                        data-reason="${с.item_id}" value="${e(причина || '')}"
-                       placeholder="${разница && разница !== 0 ? t('shop_required') : ''}"
-                       ${можно() ? '' : 'disabled'}></td>
+                       placeholder="${исправление ? тз('shop_fix_reason') : разница ? t('shop_required') : ''}"
+                       ${ввод ? '' : 'disabled'}></td>
             <td data-label="${t('shop_at_whose_cost')}">
                 ${с.has_owner ? `
-                <select class="select select-bordered select-sm" data-cost="${с.item_id}" ${можно() ? '' : 'disabled'}>
+                <select class="select select-bordered select-sm" data-cost="${с.item_id}" ${ввод ? '' : 'disabled'}>
                     <option value="">${t('shop_as_all')}</option>
                     <option value="us" ${счёт === 'us' ? 'selected' : ''}>${t('shop_compensate')}</option>
                     <option value="owner" ${счёт === 'owner' ? 'selected' : ''}>${t('shop_at_owner_cost')}</option>
                 </select>` : '<span class="opacity-40">—</span>'}</td>
-            <td data-label="">${можно() ? `
-                <button class="btn btn-sm btn-square ${ч ? '' : 'btn-ghost opacity-40'}" data-save-row="${с.item_id}"
-                        title="${тз('shop_save_row')}" aria-label="${тз('shop_save_row')}"
-                        ${ч ? 'style="background: var(--current-color); color:#fff;"' : ''}>
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
-                </button>` : ''}</td>
+            <td data-label="">${кнопки}</td>
         </tr>`;
     }
 
@@ -204,46 +248,59 @@ const ShopInventory = (() => {
             </tr>`).join('') || `<tr><td colspan="6" class="text-center opacity-60 py-6">${t('shop_no_writeoffs')}</td></tr>`;
     }
 
-    function собратьСтроки(только = null) {
-        return строки.filter(с => !только || с.item_id === только).map(с => ({
-            item_id: с.item_id,
-            actual_qty: document.querySelector(`[data-fact="${с.item_id}"]`)?.value || '',
-            reason: document.querySelector(`[data-reason="${с.item_id}"]`)?.value || '',
-            at_whose_cost: document.querySelector(`[data-cost="${с.item_id}"]`)?.value || общийСчёт,
-        }));
+    function перерисоватьСтроку(id) {
+        const стр = строки.find(с => с.item_id === id);
+        const tr = document.querySelector(`[data-row="${id}"]`);
+        if (стр && tr) tr.outerHTML = рисоватьСтроку(стр);
     }
 
-    // только — item_id одной строки (кнопка ✓); без него — вся ведомость
-    async function сохранить(тихо = false, только = null) {
-        if (!ведомость) return false;
-        const данные = собратьСтроки(только);
-        // ✓ у строки — «пересчитал сейчас»: дата ставится, даже если цифра та же
-        const { error } = await Layout.db.rpc('shop_save_inventory', {
-            payload: { inventory_id: ведомость.id, items: данные.map(д => только ? { ...д, confirm: true } : д) },
-        });
+    // «Сохранить» в карточке: подсчёт этого товара сразу уходит в учёт
+    async function сохранитьСтроку(id) {
+        const стр = строки.find(с => с.item_id === id);
+        if (!стр) return false;
+        const поле = document.querySelector(`[data-fact="${id}"]`);
+        const полеПричины = document.querySelector(`[data-reason="${id}"]`);
+        const факт = поле?.value ?? '';
+        const причина = (полеПричины?.value || '').trim();
+        if (факт === '') { поле?.focus(); Layout.showNotification(тз('shop_enter_count'), 'warning'); return false; }
+        const исправление = !!стр.applied_at && режим.get(id) === 'fix';
+        const база = исправление ? стр.actual_qty : стр.current_qty;
+        if ((исправление || Number(факт) !== Number(база)) && !причина) {
+            полеПричины?.focus();
+            Layout.showNotification(исправление ? тз('shop_fix_reason') : тз('shop_reason_needed'), 'warning');
+            return false;
+        }
+        const { data, error } = await Layout.db.rpc('shop_count_item', { payload: {
+            item_id: id, actual_qty: факт, reason: причина, recount: режим.get(id) === 'recount',
+            at_whose_cost: стр.has_owner ? (document.querySelector(`[data-cost="${id}"]`)?.value || общийСчёт) : null,
+        } });
         if (error) { Layout.handleError(error, t('shop_err_save_sheet')); return false; }
-        данные.forEach(д => {
-            const стр = строки.find(с => с.item_id === д.item_id);
-            if (стр) {
-                const изменилось = норм(стр.actual_qty) === '' ? д.actual_qty !== ''
-                    : д.actual_qty === '' || Number(стр.actual_qty) !== Number(д.actual_qty);
-                if (д.actual_qty === '') стр.counted_at = null;
-                else if (только || изменилось) стр.counted_at = new Date().toISOString();
-                стр.actual_qty = д.actual_qty === '' ? null : д.actual_qty;
-                стр.reason = д.reason.trim() || null;
-                стр.at_whose_cost = стр.has_owner ? (д.at_whose_cost || null) : (стр.at_whose_cost ?? null);
-            }
-            delete черновик[д.item_id];
-            const tr = document.querySelector(`[data-row="${д.item_id}"]`);
-            if (tr) tr.outerHTML = рисоватьСтроку(стр);
+
+        const сейчас = new Date().toISOString();
+        Object.assign(стр, {
+            actual_qty: факт, reason: причина || null, counted_at: сейчас,
+            applied_at: стр.applied_at || сейчас, current_qty: data?.остаток ?? стр.current_qty,
         });
+        delete черновик[id];
+        режим.delete(id);
         писатьЧерновик();
+        перерисоватьСтроку(id);
         обновитьСчётчик();
-        if (!тихо) Layout.showNotification(t('shop_sheet_saved'), 'success');
+        Layout.showNotification(тз('shop_count_saved'), 'success');
+        if (Number(data?.разница)) обновитьСписания();
         return true;
     }
 
-    // Набранное в строке — в черновик устройства, пока не нажали ✓ или «Сохранить»
+    async function обновитьСписания() {
+        const ответ = await Layout.db.from('shop_writeoffs')
+            .select('id, created_at, qty, reason, at_whose_cost, compensation, note, shop_items(name_ru, name_en, name_hi)')
+            .is('cancelled_at', null).order('created_at', { ascending: false }).limit(15);
+        if (ответ.error) return;
+        списания = ответ.data || [];
+        рисоватьСписания();
+    }
+
+    // Набранное в карточке — в черновик устройства, пока не нажали «Сохранить»
     function запомнитьСтроку(id) {
         const стр = строки.find(с => с.item_id === id);
         if (!стр) return;
@@ -251,55 +308,22 @@ const ShopInventory = (() => {
             f: document.querySelector(`[data-fact="${id}"]`)?.value ?? '',
             r: document.querySelector(`[data-reason="${id}"]`)?.value ?? '',
             c: document.querySelector(`[data-cost="${id}"]`)?.value ?? норм(стр.at_whose_cost),
+            m: режим.get(id),   // режим тоже в черновике: после перезагрузки карточка откроется так же
         };
-        const tr = document.querySelector(`[data-row="${id}"]`);
-        const кнопка = document.querySelector(`[data-save-row="${id}"]`);
-        if (совпадает(стр, ч)) delete черновик[id]; else черновик[id] = ч;
+        const было = !!черновик[id];
+        if (!режим.has(id) && совпадает(стр, ч)) delete черновик[id]; else черновик[id] = ч;
         const есть = !!черновик[id];
-        tr?.classList.toggle('bg-warning/10', есть);
-        if (кнопка) {
-            кнопка.classList.toggle('btn-ghost', !есть);
-            кнопка.classList.toggle('opacity-40', !есть);
-            кнопка.style.background = есть ? 'var(--current-color)' : '';
-            кнопка.style.color = есть ? '#fff' : '';
+        document.querySelector(`[data-row="${id}"]`)?.classList.toggle('bg-warning/10', есть);
+        // появилась/пропала кнопка «Очистить» — перерисовываем только кнопки, не поля ввода
+        if (было !== есть) {
+            const ячейка = document.querySelector(`[data-row="${id}"] td:last-child`);
+            const tmp = document.createElement('tbody');
+            tmp.innerHTML = рисоватьСтроку(стр);
+            const новая = tmp.querySelector('td:last-child');
+            if (ячейка && новая) ячейка.innerHTML = новая.innerHTML;
         }
         писатьЧерновик();
         обновитьСчётчик();
-    }
-
-    async function провести() {
-        const данные = собратьСтроки();
-        const пустые = данные.filter(с => с.actual_qty === '');
-        if (пустые.length) {
-            return Layout.showNotification(
-                t('shop_not_counted').replace('%s', пустые.length), 'warning');
-        }
-        const безПричины = данные.filter(с => {
-            const стр = строки.find(x => x.item_id === с.item_id);
-            return Number(с.actual_qty) !== Number(стр.current_qty) && !с.reason.trim();
-        });
-        if (безПричины.length) {
-            return Layout.showNotification(
-                t('shop_explain_rows').replace('%s', безПричины.length), 'warning');
-        }
-        const расхождений = данные.filter(с => {
-            const стр = строки.find(x => x.item_id === с.item_id);
-            return Number(с.actual_qty) !== Number(стр.current_qty);
-        }).length;
-        if (!confirm(t('shop_confirm_apply').replace('%s', расхождений))) return;
-
-        if (занято) return;
-        занято = true;
-        $('#applyInv')?.setAttribute('disabled', 'disabled');
-        try {
-            if (!await сохранить(true)) return;
-
-            const { data, error } = await Layout.db.rpc('shop_apply_inventory', { p_inventory: ведомость.id });
-            if (error) return Layout.handleError(error, t('shop_err_apply_inv'));
-            Layout.showNotification(t('shop_applied')
-                .replace('%s', data?.недостач ?? 0).replace('%s', data?.излишков ?? 0), 'success');
-            await перерисовать();
-        } finally { занято = false; }
     }
 
     function открытьСписание() {
@@ -352,32 +376,39 @@ const ShopInventory = (() => {
                 if (error) return Layout.handleError(error, t('shop_err_start_inv'));
                 return перерисовать();
             }
-            if (b.id === 'saveInv') return сохранить();
-            if (b.id === 'applyInv') return провести();
             if (b.dataset.saveRow) {
                 if (занято) return;
                 занято = true;
+                b.setAttribute('disabled', 'disabled');
                 const id = b.dataset.saveRow;
                 try {
-                    // после ✓ курсор — в следующую строку: считают подряд
-                    if (await сохранить(true, id)) {
+                    // после «Сохранить» курсор — в следующую карточку: считают подряд
+                    if (await сохранитьСтроку(id)) {
                         const след = document.querySelector(`[data-row="${id}"]`)?.nextElementSibling;
-                        след?.querySelector('[data-fact]')?.focus();
+                        след?.querySelector('[data-fact]:not([disabled])')?.focus();
                     }
-                } finally { занято = false; }
+                } finally { занято = false; b.removeAttribute('disabled'); }
                 return;
             }
-            if (b.id === 'dropInv') {
-                const посчитано = строки.filter(с => с.actual_qty !== null).length;
-                if (!confirm(посчитано
-                        ? t('shop_confirm_drop').replace('%s', посчитано)
-                        : t('shop_confirm_drop_plain'))) return;
-                const { error } = await Layout.db.rpc('shop_drop_inventory', { p_inventory: ведомость.id });
-                if (error) return Layout.handleError(error, t('shop_err_drop_inv'));
-                черновик = {};
+            if (b.dataset.fixRow || b.dataset.recountRow) {
+                const id = b.dataset.fixRow || b.dataset.recountRow;
+                режим.set(id, b.dataset.fixRow ? 'fix' : 'recount');
+                // пересчёт — с чистого листа: старую цифру не подсказываем
+                if (b.dataset.recountRow) {
+                    черновик[id] = { f: '', r: '', c: норм(строки.find(с => с.item_id === id)?.at_whose_cost), m: 'recount' };
+                    писатьЧерновик();
+                }
+                перерисоватьСтроку(id);
+                document.querySelector(`[data-fact="${id}"]`)?.focus();
+                return;
+            }
+            if (b.dataset.clearRow) {
+                delete черновик[b.dataset.clearRow];
+                режим.delete(b.dataset.clearRow);
                 писатьЧерновик();
-                Layout.showNotification(t('shop_sheet_deleted'), 'success');
-                return перерисовать();
+                перерисоватьСтроку(b.dataset.clearRow);
+                обновитьСчётчик();
+                return;
             }
             if (b.id === 'newWriteoff') return открытьСписание();
             if (b.id === 'woGo') return списать();
@@ -390,11 +421,11 @@ const ShopInventory = (() => {
             if (ev.target.dataset.fact === undefined) return;
             // пересчитываем только разницу, чтобы не сбить ввод
             const стр = строки.find(с => с.item_id === id);
-            const ячейка = ev.target.closest('tr')?.querySelector('[data-label="Разница"]');
+            const ячейка = document.querySelector(`[data-diff="${id}"]`);
             if (!стр || !ячейка) return;
             const v = ev.target.value;
             if (v === '') { ячейка.textContent = '—'; ячейка.className = 'text-right nums'; return; }
-            const разница = Number(v) - Number(стр.current_qty);
+            const разница = Number(v) - Number(стр.applied_at && режим.get(id) === 'fix' ? стр.actual_qty : стр.current_qty);
             ячейка.textContent = (разница > 0 ? '+' : '') + штук(разница);
             ячейка.className = 'text-right nums ' +
                 (разница < 0 ? 'diff-neg' : разница > 0 ? 'diff-pos' : 'opacity-50');
