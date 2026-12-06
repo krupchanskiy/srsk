@@ -133,8 +133,9 @@ const ShopInventory = (() => {
     const кодКат = с => с.cat_ru || БЕЗ_КАТ;
     const имяКат = с => с.cat_ru ? Layout.getName({ name_ru: с.cat_ru, name_en: с.cat_en, name_hi: с.cat_hi }) : тз('shop_no_category');
     const мелко = v => (v || '').toLowerCase().replace(/ё/g, 'е');
-    const виден = с => (!катФильтр || кодКат(с) === катФильтр)
-        && (!поиск || [с.name_ru, с.name_en, с.name_hi].some(и => мелко(и).includes(поиск)));
+    const подходит = (с, кат, иск) => (!кат || кодКат(с) === кат)
+        && (!иск || [с.name_ru, с.name_en, с.name_hi].some(и => мелко(и).includes(иск)));
+    const виден = с => подходит(с, катФильтр, поиск);
     function фильтровать() {
         let есть = 0;
         строки.forEach(с => {
@@ -146,18 +147,20 @@ const ShopInventory = (() => {
         const нет = $('#invNone');
         if (нет) нет.style.display = есть ? 'none' : '';
     }
-    function вариантыКатегорий() {
+    // список категорий с числом: товаров (вкладка «Товары») или записей (журнал)
+    function вариантыКатегорий(записи = строки, выбрано = катФильтр) {
         const кат = new Map();
-        строки.forEach(с => {
+        записи.forEach(с => {
             const к = кодКат(с);
             if (!кат.has(к)) кат.set(к, { имя: имяКат(с), n: 0 });
             кат.get(к).n++;
         });
         const список = [...кат.entries()].sort((a, b) =>
             (a[0] === БЕЗ_КАТ) - (b[0] === БЕЗ_КАТ) || a[1].имя.localeCompare(b[1].имя, 'ru'));
-        if (катФильтр && !кат.has(катФильтр)) катФильтр = '';
-        return `<option value="">${тз('shop_all_categories')} (${строки.length})</option>` + список.map(([к, в]) =>
-            `<option value="${e(к)}" ${к === катФильтр ? 'selected' : ''}>${e(в.имя)} (${в.n})</option>`).join('');
+        if (выбрано && !кат.has(выбрано)) выбрано = '';
+        if (записи === строки) катФильтр = выбрано;
+        return `<option value="">${тз('shop_all_categories')} (${записи.length})</option>` + список.map(([к, в]) =>
+            `<option value="${e(к)}" ${к === выбрано ? 'selected' : ''}>${e(в.имя)} (${в.n})</option>`).join('');
     }
 
     function обновитьСчётчик() {
@@ -427,9 +430,10 @@ const ShopInventory = (() => {
     // Журнал подсчётов (ВГ 06.12): каждое «Сохранить», «Пересчитать», «Исправить» —
     // было в учёте → посчитано → что ушло в учёт, причина, кто и когда
     let журнал = null;   // null — ещё не загружали (или устарел после сохранения)
+    let логКат = '';     // выбранная категория журнала
     async function загрузитьЖурнал() {
         const { data, error } = await Layout.db.from('shop_inventory_log')
-            .select('id, inventory_id, item_id, created_at, was_qty, counted_qty, diff, is_correction, reason, created_by, shop_items(name_ru, name_en, name_hi, photo_url, sample_photo_url)')
+            .select('id, inventory_id, item_id, created_at, was_qty, counted_qty, diff, is_correction, reason, created_by, shop_items(name_ru, name_en, name_hi, photo_url, sample_photo_url, shop_categories(name_ru, name_en, name_hi))')
             .order('created_at', { ascending: false }).limit(1000);
         if (error) { Layout.handleError(error, t('shop_err_load_inventory')); return; }
         const кто = [...new Set((data || []).map(з => з.created_by).filter(Boolean))];
@@ -441,7 +445,14 @@ const ShopInventory = (() => {
                 имена[в.user_id] = в.spiritual_name || `${в.first_name || ''} ${в.last_name || ''}`.trim();
             });
         }
-        журнал = (data || []).map(з => ({ ...з, кто: имена[з.created_by] || '' }));
+        // название и категория — плоско, как у строк ведомости: поиск и категории общие
+        журнал = (data || []).map(з => {
+            const и = з.shop_items || {}, к = и.shop_categories || {};
+            return { ...з, кто: имена[з.created_by] || '', name_ru: и.name_ru, name_en: и.name_en, name_hi: и.name_hi,
+                cat_ru: к.name_ru, cat_en: к.name_en, cat_hi: к.name_hi };
+        });
+        if (логКат && !журнал.some(з => кодКат(з) === логКат)) логКат = '';
+        $('#logCat').innerHTML = вариантыКатегорий(журнал, логКат);
     }
 
     function рисоватьЖурнал() {
@@ -464,9 +475,8 @@ const ShopInventory = (() => {
                 правимые.add(з.id);
             });
         }
-        const искать = ($('#logSearch').value || '').trim().toLowerCase();
-        const строкиЖ = (журнал || []).filter(з => !искать || [з.shop_items?.name_ru, з.shop_items?.name_en, з.shop_items?.name_hi]
-            .some(и => (и || '').toLowerCase().includes(искать)));
+        const искать = мелко(($('#logSearch').value || '').trim());
+        const строкиЖ = (журнал || []).filter(з => подходит(з, логКат, искать));
         $('#logTbl').tBodies[0].innerHTML = строкиЖ.map(з => {
             const р = Number(з.diff);
             const фото = з.shop_items?.photo_url || з.shop_items?.sample_photo_url;
@@ -664,6 +674,7 @@ const ShopInventory = (() => {
 
         document.addEventListener('change', ev => {
             if (ev.target.id === 'bulkCost') общийСчёт = ev.target.value;
+            if (ev.target.id === 'logCat') { логКат = ev.target.value; рисоватьЖурнал(); $('#logSearch')?.focus(); }
             if (ev.target.id === 'invCat') { катФильтр = ev.target.value; фильтровать(); $('#invSearch')?.focus(); }
             if (ev.target.dataset.cost && ведомость && можно()) запомнитьСтроку(ev.target.dataset.cost);
         });

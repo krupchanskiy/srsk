@@ -51,8 +51,11 @@
         <div class="card bg-base-100 shadow" id="tabLog" style="display:none;">
             <div class="px-4 md:px-6 pt-4 pb-2 flex flex-wrap items-center gap-3">
                 <h2 class="card-title text-base" data-i18n="shop_tab_log">Журнал</h2>
-                <input type="search" class="input input-bordered input-sm w-full sm:w-64 sm:ml-auto" id="logSearch"
-                       data-i18n-placeholder="shop_log_search" placeholder="Найти товар">
+                <div class="flex flex-col sm:flex-row gap-2 w-full sm:w-auto sm:ml-auto">
+                    <select class="select select-bordered sm:w-64" id="logCat"></select>
+                    <input type="search" class="input input-bordered w-full sm:w-80" id="logSearch" autocomplete="off"
+                           data-i18n-placeholder="shop_log_search" placeholder="Найти товар">
+                </div>
             </div>
             <div class="px-4 md:px-6 text-sm opacity-60" id="logHint"></div>
             <div class="overflow-x-auto" tabindex="0">
@@ -153,7 +156,7 @@
     <script src="../js/date-utils.js?v=5"></script>
     <script src="../js/auth-check.js?v=18"></script>
     <script src="../js/shop-utils.js?v=2"></script>
-    <script src="../js/pages/shop-inventory.js?v=10"></script>
+    <script src="../js/pages/shop-inventory.js?v=11"></script>
     <script>
         async function init() {
             await Layout.init({ module: 'shop', menuId: 'shop_goods', itemId: 'shop_inventory' });
