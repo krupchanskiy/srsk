@@ -406,7 +406,8 @@ const Form3 = (() => {
             passport_number: up('fPassport')?.replace(/\s/g, '') ?? null,
             passport_surname: up('fSurname'), passport_given_name: up('fGiven'),
             passport_expiry: val('fPassExp'), visa_number: up('fVisaNum')?.replace(/\s/g, '') ?? null,
-            portal_visa_type: val('fPortalType'), portal_visa_subtype: val('fPortalSub'),
+            portal_visa_type: portalVisa(val('fPortalType'), val('fPortalSub')).type,
+            portal_visa_subtype: portalVisa(val('fPortalType'), val('fPortalSub')).sub,
             updated_at: new Date().toISOString(), updated_by: window.currentUser?.vaishnava_id || null
         };
         const enRow = {
@@ -441,6 +442,22 @@ const Form3 = (() => {
         return true;
     }
 
+    // Тип/подтип визы — так, как они называются в списках портала (ВГ 08.12: «E 2» не находилось, выбирали руками).
+    // Подтип точнее типа: E2 → EMPLOYMENT VISA / E2, X2 → ENTRY VISA / X-2, S3 → STUDENT VISA / S-3. Незнакомое — как есть.
+    function portalVisa(type, sub) {
+        const c = x => (x || '').toUpperCase().replace(/[\s\-_.\/]/g, '');
+        const t = c(type), st = c(sub);
+        const num = (re) => (st.match(re) || t.match(re) || [])[1];
+        let n;
+        if ((n = num(/^E(\d)$/)) || (/^EMPLOY/.test(t) && (n = (st.match(/^E?(\d)$/) || [])[1]))) return { type: 'EMPLOYMENT VISA', sub: 'E' + n };
+        if ((n = num(/^X(\d)$/)) || (/^ENTRY/.test(t) && (n = (st.match(/^X?(\d)$/) || [])[1]))) return { type: 'ENTRY VISA', sub: 'X-' + n };
+        if ((n = num(/^S(\d)$/)) || (/^STUDENT/.test(t) && (n = (st.match(/^S?(\d)$/) || [])[1]))) return { type: 'STUDENT VISA', sub: 'S-' + n };
+        if (t === 'OCI' || st === 'OCI') return { type: 'OCI', sub: 'OCI' };
+        if (['ETV', 'ETOURIST', 'ETOURISTVISA'].includes(st || t) || (t === 'EVISA' && !st)) return { type: 'e-VISA', sub: 'e-TV' };
+        if (['T', 'TOURIST', 'TOURISTVISA'].includes(t) && (!st || ['T', 'TOURIST', 'TOURISTVISA'].includes(st))) return { type: 'TOURIST VISA', sub: 'TOURIST VISA' };
+        return { type: (type || '').trim() || null, sub: (sub || '').trim() || null };
+    }
+
     // Нет индийского телефона — телефон из анкеты, только цифры (портал принимает иностранный номер, ВГ 08.12)
     function portalPhone(v) {
         return v.indian_phone || (v.phone || '').replace(/\D/g, '') || null;
@@ -460,7 +477,8 @@ const Form3 = (() => {
             nationality: COUNTRY[v.citizenship] || '', nationality_iso3: v.citizenship,
             dob: v.birth_date, phone: portalPhone(v), email: v.email, special_category: 'Others',
             passport: doc.passport_number, visa_number: doc.visa_number,
-            visa_type: doc.portal_visa_type, visa_subtype: doc.portal_visa_subtype,
+            visa_type: portalVisa(doc.portal_visa_type, doc.portal_visa_subtype).type,
+            visa_subtype: portalVisa(doc.portal_visa_type, doc.portal_visa_subtype).sub,
             arrived_from: p.entry?.arrived_from, arrival_date: arr, arrival_time: p.arrival.time,
             purpose: purposeOf(p), previous_place: p.entry?.previous_place,
             duration_days: days, expected_checkout: co,
