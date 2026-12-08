@@ -161,7 +161,7 @@ const Form3 = (() => {
         need(doc?.portal_visa_type, 'нет типа визы для портала');
         need(doc?.portal_visa_subtype, 'нет подтипа визы для портала');
         need(v.visa_expiry, 'нет срока визы');
-        need(v.indian_phone, 'нет индийского телефона');
+        need(v.indian_phone || v.phone, 'нет телефона (ни индийского, ни из анкеты)');
         need(v.email, 'нет почты');
         need(v.photo_url, 'нет фото');
         if (p.stay.self && !entry?.building_id) out.push('в шахматке живёт сам — укажите, где живёт у нас');
@@ -355,12 +355,12 @@ const Form3 = (() => {
                 ${field('Тип на портале', inp('fPortalType', doc?.portal_visa_type, 'text', 'placeholder="e-VISA" list="dlPortalType"'))}
                 ${field('Подтип на портале', inp('fPortalSub', doc?.portal_visa_subtype, 'text', 'placeholder="e-TV" list="dlPortalSub"'))}
             </div>
-            <datalist id="dlPortalType"><option value="e-VISA"><option value="OCI"></datalist>
-            <datalist id="dlPortalSub"><option value="e-TV"></datalist>
+            <datalist id="dlPortalType"><option value="e-VISA"><option value="EMPLOYMENT VISA"><option value="ENTRY VISA"><option value="TOURIST VISA"><option value="STUDENT VISA"><option value="OCI"></datalist>
+            <datalist id="dlPortalSub"><option value="e-TV"><option value="E2"><option value="E3"><option value="X-2"><option value="S-3"><option value="TOURIST VISA"></datalist>
 
             <h4 class="font-semibold mt-4 mb-2">Контакты</h4>
             <div class="grid grid-cols-2 md:grid-cols-3 gap-3">
-                ${field('Индийский телефон', inp('fPhone', v.indian_phone, 'tel', 'placeholder="10 цифр"'))}
+                ${field('Индийский телефон', inp('fPhone', v.indian_phone, 'tel', `placeholder="${v.phone ? 'нет — пойдёт ' + e(v.phone) : '10 цифр'}"`))}
                 ${field('Почта', inp('fEmail', v.email, 'email'))}
             </div>
 
@@ -441,6 +441,11 @@ const Form3 = (() => {
         return true;
     }
 
+    // Нет индийского телефона — телефон из анкеты, только цифры (портал принимает иностранный номер, ВГ 08.12)
+    function portalPhone(v) {
+        return v.indian_phone || (v.phone || '').replace(/\D/g, '') || null;
+    }
+
     // Данные для закладки на портале
     function portalData(p) {
         const { v, doc } = p;
@@ -453,7 +458,7 @@ const Form3 = (() => {
             given_name: doc.passport_given_name, surname: doc.passport_surname,
             gender: v.gender === 'male' ? 'Male' : v.gender === 'female' ? 'Female' : '',
             nationality: COUNTRY[v.citizenship] || '', nationality_iso3: v.citizenship,
-            dob: v.birth_date, phone: v.indian_phone, email: v.email, special_category: 'Others',
+            dob: v.birth_date, phone: portalPhone(v), email: v.email, special_category: 'Others',
             passport: doc.passport_number, visa_number: doc.visa_number,
             visa_type: doc.portal_visa_type, visa_subtype: doc.portal_visa_subtype,
             arrived_from: p.entry?.arrived_from, arrival_date: arr, arrival_time: p.arrival.time,
