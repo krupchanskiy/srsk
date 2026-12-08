@@ -19,11 +19,12 @@ let isPublicView = false; // Режим просмотра чужого проф
 const escapeHtml = str => PortalLayout.escapeHtml(str);
 
 // Photo View Modal
-function openPhotoModal() {
+function openPhotoModal(src) {
     const guest = window.currentGuest;
-    if (!guest?.photoUrl) return;
+    src = (typeof src === 'string' && src) || guest?.photoUrl || frroPhotoUrl;
+    if (!src) return;
 
-    document.getElementById('photoViewImage').src = guest.photoUrl;
+    document.getElementById('photoViewImage').src = src;
     document.getElementById('photoViewName').textContent = getDisplayName(guest);
     document.getElementById('photoViewModal').classList.remove('hidden');
     document.body.style.overflow = 'hidden';
@@ -233,6 +234,34 @@ function getUserStatus(userType) {
 }
 
 // Заполнить профиль данными
+// Фото для FRRO (мигр. 877, ВГ 08.12): паспортное фото, поданное в FRRO, — видит только сам человек
+// (и администраторы в ШРСК). Подпись под фото профиля; нет личного фото — оно же в круге профиля.
+let frroPhotoUrl = null;
+async function showFrroPhoto(guest) {
+    document.getElementById('profile-frro-photo')?.remove();
+    frroPhotoUrl = null;
+    if (!guest?.form3PhotoPath) return;
+    const { data, error } = await window.portalSupabase.storage.from('form3-photos').createSignedUrl(guest.form3PhotoPath, 3600);
+    if (error || !data?.signedUrl) return;
+    frroPhotoUrl = data.signedUrl;
+    const photoContainer = document.getElementById('profile-photo');
+    if (!guest.photoUrl && photoContainer) {
+        const img = document.createElement('img');
+        img.src = frroPhotoUrl;
+        img.alt = '';
+        img.className = 'w-full h-full object-cover';
+        photoContainer.replaceChildren(img);
+    }
+    const link = document.createElement('button');
+    link.type = 'button';
+    link.id = 'profile-frro-photo';
+    link.className = 'text-xs text-white/70 underline -mt-2 mb-3';
+    const tr = PortalLayout.t('portal_frro_photo');   // в старом кэше переводов ключа ещё нет — t() вернёт сам ключ
+    link.textContent = tr && tr !== 'portal_frro_photo' ? tr : 'Фото, поданное в FRRO (видите только вы)';
+    link.onclick = () => openPhotoModal(frroPhotoUrl);
+    photoContainer?.insertAdjacentElement('afterend', link);
+}
+
 function populateProfile(guest) {
     // Скрываем скелетон, показываем профиль
     document.getElementById('profile-skeleton').classList.add('hidden');
@@ -247,6 +276,8 @@ function populateProfile(guest) {
         img.className = 'w-full h-full object-cover';
         photoContainer.replaceChildren(img);
     }
+
+    showFrroPhoto(guest);
 
     // Имена
     document.getElementById('profile-spiritual-name').textContent = guest.spiritualName || '';

@@ -41,6 +41,7 @@ async function checkGuestAuth() {
                 country,
                 city,
                 photo_url,
+                form3_photo_path,
                 user_type,
                 spiritual_teacher,
                 no_spiritual_teacher,
@@ -92,6 +93,7 @@ async function checkGuestAuth() {
             country: vaishnava.country,
             city: vaishnava.city,
             photoUrl: vaishnava.photo_url,
+            form3PhotoPath: vaishnava.form3_photo_path || null,   // фото для FRRO (мигр. 877)
             spiritualTeacher: vaishnava.spiritual_teacher,
             noSpiritualTeacher: vaishnava.no_spiritual_teacher || false,
             birthDate: vaishnava.birth_date,

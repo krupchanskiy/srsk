@@ -428,6 +428,7 @@ function renderPerson() {
         }
         deletePhotoBtn.classList.add('hidden');
     }
+    renderFrroPhoto();
 
     // Badges
     const badgesEl = document.getElementById('personBadges');
@@ -2744,11 +2745,51 @@ async function makeIndependent() {
 
 // ==================== PHOTO ====================
 
+// Фото для FRRO (мигр. 877, ВГ 08.12): паспортное, в закрытом хранилище. Видят сам человек и суперпользователи —
+// миниатюра «FRRO» рядом с аватаром; нет личного фото — оно же в аватаре. Остальным — заглушка, как и было.
+let frroPhotoUrl = null;
+async function renderFrroPhoto() {
+    const box = document.getElementById('frroPhoto');
+    frroPhotoUrl = null;
+    if (box) { box.classList.add('hidden'); box.replaceChildren(); }
+    const me = window.currentUser;
+    if (!person?.form3_photo_path || !(me?.is_superuser || me?.vaishnava_id === person.id)) return;
+    const { data, error } = await Layout.db.storage.from('form3-photos').createSignedUrl(person.form3_photo_path, 3600);
+    if (error || !data?.signedUrl) return;
+    frroPhotoUrl = data.signedUrl;
+    if (box) {
+        const img = document.createElement('img');
+        img.src = frroPhotoUrl;
+        img.alt = '';
+        img.className = 'w-12 h-14 object-cover rounded cursor-pointer';
+        img.onclick = () => Layout.openPhotoModal(frroPhotoUrl);
+        const cap = document.createElement('div');
+        cap.className = 'text-[10px] text-center leading-tight';
+        cap.textContent = 'фото для FRRO';
+        box.title = me?.vaishnava_id === person.id
+            ? 'Это фото подано в FRRO. Его видите вы и администраторы'
+            : 'Фото, поданное в FRRO. Видят только сам человек и суперпользователи';
+        box.append(img, cap);
+        box.classList.remove('hidden');
+    }
+    if (!person.photo_url) {
+        const avatarEl = document.getElementById('personAvatar');
+        if (avatarEl && avatarEl.tagName !== 'IMG') {
+            const img = document.createElement('img');
+            img.src = frroPhotoUrl;
+            img.alt = '';
+            img.className = 'person-avatar-lg object-cover';
+            img.id = 'personAvatar';
+            avatarEl.replaceWith(img);
+        }
+    }
+}
+
 function onAvatarClick() {
     if (isEditMode) {
         document.getElementById('photoInput').click();
-    } else if (person?.photo_url) {
-        Layout.openPhotoModal(person.photo_url);
+    } else if (person?.photo_url || frroPhotoUrl) {
+        Layout.openPhotoModal(person.photo_url || frroPhotoUrl);
     }
 }
 

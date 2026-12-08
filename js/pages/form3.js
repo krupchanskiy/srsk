@@ -64,7 +64,7 @@ const Form3 = (() => {
                 .select('id, vaishnava_id, check_in, check_out, arrival_time, departure_time, arrived_at, arrived_auto, has_housing, status, form3_skip_arrival, rooms(number, buildings(name_ru, name_en, name_hi)), retreats(name_ru, name_en, name_hi)')
                 .in('vaishnava_id', ids).neq('status', 'cancelled').order('check_in'),
             Layout.db.from('vaishnavas')
-                .select('id, spiritual_name, first_name, last_name, citizenship, birth_date, gender, visa_type, visa_expiry, indian_phone, phone, email, photo_url')
+                .select('id, spiritual_name, first_name, last_name, citizenship, birth_date, gender, visa_type, visa_expiry, indian_phone, phone, email, photo_url, form3_photo_path')
                 .in('id', ids),
             Layout.db.from('vaishnava_documents').select('*').in('vaishnava_id', ids),
             Layout.db.from('form3_entries').select('*, rooms(number), buildings(name_ru, name_en, name_hi)').in('vaishnava_id', ids),
@@ -72,6 +72,7 @@ const Form3 = (() => {
         ]);
         for (const r of [allRes, vs, docs, entries, blds]) if (r.error) { Layout.handleError(r.error, 'Form III'); return; }
         buildings = blds.data;
+        await signFrroPhotos(vs.data);
 
         const byV = new Map(vs.data.map(v => [v.id, v]));
         const docByV = new Map(docs.data.map(d => [d.vaishnava_id, d]));
@@ -111,6 +112,19 @@ const Form3 = (() => {
         selfStay.sort((a, b) => nameOf(a.v).localeCompare(nameOf(b.v)));
         render();
     }
+
+    // Фото для FRRO (мигр. 877) — закрытое хранилище form3-photos, подписанные ссылки на сутки
+    async function signFrroPhotos(list) {
+        const paths = list.map(v => v.form3_photo_path).filter(Boolean);
+        if (!paths.length) return;
+        const { data, error } = await Layout.db.storage.from('form3-photos').createSignedUrls(paths, 24 * 3600);
+        if (error) { Layout.handleError(error, 'Фото FRRO'); return; }
+        const url = new Map((data || []).filter(x => x.signedUrl).map(x => [x.path, x.signedUrl]));
+        list.forEach(v => { v.frro_photo = url.get(v.form3_photo_path) || null; });
+    }
+
+    // Фото для портала: паспортное (FRRO), нет его — личное
+    function photoOf(v) { return v.frro_photo || v.photo_url || null; }
 
     // Переезд в другую комнату без перерыва = один заезд (ВГ 16.11)
     function mergeStays(rows) {
@@ -169,7 +183,7 @@ const Form3 = (() => {
         need(v.visa_expiry, 'нет срока визы');
         need(v.indian_phone || v.phone, 'нет телефона (ни индийского, ни из анкеты)');
         need(v.email, 'нет почты');
-        need(v.photo_url, 'нет фото');
+        need(v.form3_photo_path || v.photo_url, 'нет фото');
         if (p.stay.self && !entry?.building_id) out.push('в шахматке живёт сам — укажите, где живёт у нас');
         const co = expectedCheckout(p);
         if (v.visa_expiry && v.visa_expiry < co) out.push(`виза до ${fmtDate(v.visa_expiry)} — раньше выезда ${fmtDate(co)}`);
@@ -328,7 +342,8 @@ const Form3 = (() => {
         document.getElementById('personModalBody').innerHTML = `
             <div class="flex items-start gap-4 mb-3">
                 <div id="f3PhotoDrop" data-act="upload" class="w-20 h-24 rounded cursor-pointer border-2 border-dashed border-transparent hover:border-primary" title="Нажмите или перетащите файл, чтобы загрузить фото">
-                ${v.photo_url ? `<img src="${e(v.photo_url)}" class="w-20 h-24 object-cover rounded" alt="">` : '<div class="w-full h-full bg-base-200 rounded flex items-center justify-center text-xs text-center opacity-60">нет фото —<br>перетащите</div>'}
+                ${photoOf(v) ? `<img src="${e(photoOf(v))}" class="w-20 h-24 object-cover rounded" alt="">` : '<div class="w-full h-full bg-base-200 rounded flex items-center justify-center text-xs text-center opacity-60">нет фото —<br>перетащите</div>'}
+                <div class="text-[10px] text-center mt-1 leading-tight">${v.form3_photo_path ? 'фото для FRRO' : v.photo_url ? 'личное фото — загрузите паспортное' : ''}</div>
                 </div>
                 <div class="flex-1">
                     <h3 class="text-lg font-bold">${e(nameOf(v))}</h3>
@@ -387,7 +402,7 @@ const Form3 = (() => {
                 <button class="btn btn-primary btn-sm" data-act="save">Сохранить</button>
                 <button class="btn btn-sm" data-act="copy" ${issues.length ? 'disabled title="Сначала разберите все ⚠ и сохраните"' : ''}>Скопировать для портала</button>
                 <button class="btn btn-sm btn-ghost" data-act="upload">Загрузить фото</button>
-                ${v.photo_url ? '<button class="btn btn-sm btn-ghost" data-act="photo">Скачать фото</button>' : ''}
+                ${photoOf(v) ? '<button class="btn btn-sm btn-ghost" data-act="photo">Скачать фото</button>' : ''}
                 ${!p.entry?.submitted_at ? `<button class="btn btn-sm btn-success" data-act="submitted" ${issues.length ? 'disabled' : ''}>Анкета подана…</button>
                 <button class="btn btn-sm btn-outline" data-act="already" title="Подана на портале раньше, до раздела — без проверки полей">Уже подана ранее</button>` : ''}
             </div>`;
@@ -489,7 +504,7 @@ const Form3 = (() => {
             arrived_from: p.entry?.arrived_from, arrival_date: arr, arrival_time: p.arrival.time,
             purpose: purposeOf(p), previous_place: p.entry?.previous_place,
             duration_days: days, expected_checkout: co,
-            photo_url: v.photo_url || null,
+            photo_url: photoOf(v),
             room: placeOf(p)
         };
     }
@@ -520,7 +535,7 @@ const Form3 = (() => {
     async function downloadPhoto() {
         const p = current;
         try {
-            const blob = await (await fetch(p.v.photo_url)).blob();
+            const blob = await (await fetch(photoOf(p.v))).blob();
             const a = document.createElement('a');
             a.href = URL.createObjectURL(blob);
             a.download = `${(p.doc?.passport_surname || nameOf(p.v)).replace(/[^\wА-Яа-яЁё-]+/g, '_')}_photo.jpg`;
@@ -529,17 +544,24 @@ const Form3 = (() => {
         } catch (err) { Layout.handleError(err, 'Фото'); }
     }
 
-    // JPEG → vaishnava-photos → photo_url; старое фото из нашего хранилища удаляем, как в карточке контакта
-    async function storePhoto(vid, oldUrl, blob) {
-        const fileName = `${vid}_${Date.now()}.jpg`;
-        const { error: upErr } = await Layout.db.storage.from('vaishnava-photos')
-            .upload(fileName, blob, { contentType: 'image/jpeg', cacheControl: '3600', upsert: true });
+    // JPEG → закрытое form3-photos/<id>/… → vaishnavas.form3_photo_path (мигр. 877, ВГ 08.12).
+    // Личное фото (photo_url) не трогаем: паспортное видят только сам человек и суперпользователи.
+    async function storePhoto(vid, oldPath, blob) {
+        const path = `${vid}/${Date.now()}.jpg`;
+        const { error: upErr } = await Layout.db.storage.from('form3-photos')
+            .upload(path, blob, { contentType: 'image/jpeg', upsert: false });
         if (upErr) throw upErr;
-        const { data: { publicUrl } } = Layout.db.storage.from('vaishnava-photos').getPublicUrl(fileName);
-        const { error } = await Layout.db.from('vaishnavas').update({ photo_url: publicUrl }).eq('id', vid);
+        const { error } = await Layout.db.from('vaishnavas').update({ form3_photo_path: path }).eq('id', vid);
         if (error) throw error;
-        if (oldUrl && oldUrl.includes('/vaishnava-photos/')) {
-            const oldPath = oldUrl.split('/vaishnava-photos/')[1];
+        if (oldPath) await Layout.db.storage.from('form3-photos').remove([oldPath]);
+    }
+
+    // Убрать из личного фото то, что туда раньше ставил Form III (паспортное), — по флагу в очереди
+    async function clearPublicPhoto(vid, url) {
+        const { error } = await Layout.db.from('vaishnavas').update({ photo_url: null }).eq('id', vid);
+        if (error) throw error;
+        if (url && url.includes('/vaishnava-photos/')) {
+            const oldPath = url.split('/vaishnava-photos/')[1];
             if (oldPath) await Layout.db.storage.from('vaishnava-photos').remove([oldPath]);
         }
     }
@@ -549,13 +571,13 @@ const Form3 = (() => {
     async function takePhotoQueue() {
         if (!window.currentUser?.is_superuser) return;
         const { data: rows, error } = await Layout.db.from('form3_photo_queue')
-            .select('id, vaishnava_id, image_base64, replace, vaishnavas(photo_url, spiritual_name, first_name, last_name)')
+            .select('id, vaishnava_id, image_base64, replace, clear_photo_url, vaishnavas(photo_url, form3_photo_path, spiritual_name, first_name, last_name)')
             .order('created_at');
         if (error) { Layout.handleError(error, 'Очередь фото'); return; }
         const done = [], kept = [];
         for (const r of rows || []) {
             try {
-                const old = r.vaishnavas?.photo_url || null;
+                const old = r.vaishnavas?.form3_photo_path || null;
                 if (old && !r.replace) kept.push(nameOf(r.vaishnavas));
                 else {
                     const bin = atob(r.image_base64.replace(/^data:image\/\w+;base64,/, ''));
@@ -564,15 +586,16 @@ const Form3 = (() => {
                     await storePhoto(r.vaishnava_id, old, new Blob([bytes], { type: 'image/jpeg' }));
                     done.push(nameOf(r.vaishnavas));
                 }
+                if (r.clear_photo_url && r.vaishnavas?.photo_url) await clearPublicPhoto(r.vaishnava_id, r.vaishnavas.photo_url);
                 const { error: delErr } = await Layout.db.from('form3_photo_queue').delete().eq('id', r.id);
                 if (delErr) throw delErr;
             } catch (err) { Layout.handleError(err, 'Фото из очереди'); }
         }
-        if (done.length) Layout.showNotification(`Фото поставлено в карточку: ${done.join(', ')}`, 'success');
-        if (kept.length) Layout.showNotification(`Фото уже было, не заменено: ${kept.join(', ')}`, 'info');
+        if (done.length) Layout.showNotification(`Фото для FRRO поставлено: ${done.join(', ')}`, 'success');
+        if (kept.length) Layout.showNotification(`Фото для FRRO уже было, не заменено: ${kept.join(', ')}`, 'info');
     }
 
-    // Фото человека → фото контакта (vaishnava-photos, как аватар в карточке), под входом пользователя.
+    // Фото для FRRO (паспортное) → закрытое хранилище, под входом пользователя; личное фото не трогаем.
     // Пропорции сохраняем (для портала нужен портрет), длинная сторона до 1000 px.
     async function uploadPhoto(file) {
         const p = current;
@@ -592,8 +615,8 @@ const Form3 = (() => {
             canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
             URL.revokeObjectURL(img.src);
             const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.9));
-            await storePhoto(p.v.id, p.v.photo_url, blob);
-            Layout.showNotification('Фото загружено в карточку контакта', 'success');
+            await storePhoto(p.v.id, p.v.form3_photo_path, blob);
+            Layout.showNotification('Фото для FRRO загружено (личное фото контакта не тронуто)', 'success');
             const vid = p.v.id, cin = p.stay.check_in;
             await load();
             const again = [...people, ...submitted, ...selfStay].find(x => x.v.id === vid && x.stay.check_in === cin);
