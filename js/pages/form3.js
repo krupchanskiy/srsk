@@ -360,7 +360,7 @@ const Form3 = (() => {
 
             <h4 class="font-semibold mt-4 mb-2">Контакты</h4>
             <div class="grid grid-cols-2 md:grid-cols-3 gap-3">
-                ${field('Индийский телефон', inp('fPhone', v.indian_phone, 'tel', `placeholder="${v.phone ? 'нет — пойдёт ' + e(v.phone) : '10 цифр'}"`))}
+                ${field('Индийский телефон', inp('fPhone', v.indian_phone, 'tel', `placeholder="${v.phone ? 'нет — пойдёт ' + e(portalPhone(v)) : '10 цифр'}"`))}
                 ${field('Почта', inp('fEmail', v.email, 'email'))}
             </div>
 
@@ -461,7 +461,7 @@ const Form3 = (() => {
 
     // Нет индийского телефона — телефон из анкеты, только цифры (портал принимает иностранный номер, ВГ 08.12)
     function portalPhone(v) {
-        return v.indian_phone || (v.phone || '').replace(/\D/g, '') || null;
+        return (v.indian_phone || v.phone || '').replace(/\D/g, '') || null;
     }
 
     // Данные для закладки на портале
