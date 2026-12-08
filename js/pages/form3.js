@@ -853,8 +853,16 @@ const Form3 = (() => {
                 lsSet('srsk_form3_queue', queue); lsSet('srsk_form3_done', []); lsSet('srsk_form3_current', null);
             }
             const qDone = lsGet('srsk_form3_done') || [];
-            const left = queue.items.filter(x => qDone.indexOf(x.vid) < 0);
-            if (!left.length) { alert('Все из очереди ШРСК поданы (' + queue.items.length + '). Чтобы начать новую — в ШРСК снова «Скопировать всех готовых».'); return; }
+            let left = queue.items.filter(x => qDone.indexOf(x.vid) < 0);
+            // 08.12: буфер не прочитался, а старая очередь вся подана — просим вставить новые данные, а не тупик
+            if (!left.length) {
+                txt = prompt('Все из прошлой очереди ШРСК поданы (' + queue.items.length + ').\nВставьте новые данные из ШРСК (Cmd+V):') || '';
+                try { fresh = JSON.parse(txt); } catch (err) { fresh = null; }
+                if (!fresh || !(fresh.srsk_form3 || fresh.srsk_form3_queue)) { if (txt) alert('Это не данные ШРСК. В ШРСК нажмите «Скопировать для портала» или «Скопировать всех готовых».'); return; }
+                queue = { qid: fresh.qid || ('one-' + fresh.vid + '-' + fresh.arrival_date), items: fresh.items || [fresh], at: Date.now() };
+                lsSet('srsk_form3_queue', queue); lsSet('srsk_form3_done', []); lsSet('srsk_form3_current', null);
+                left = queue.items;
+            }
             let d = left[0];
             const cur = lsGet('srsk_form3_current');
             if (left.length > 1) {
