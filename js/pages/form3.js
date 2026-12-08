@@ -529,6 +529,49 @@ const Form3 = (() => {
         } catch (err) { Layout.handleError(err, 'Фото'); }
     }
 
+    // JPEG → vaishnava-photos → photo_url; старое фото из нашего хранилища удаляем, как в карточке контакта
+    async function storePhoto(vid, oldUrl, blob) {
+        const fileName = `${vid}_${Date.now()}.jpg`;
+        const { error: upErr } = await Layout.db.storage.from('vaishnava-photos')
+            .upload(fileName, blob, { contentType: 'image/jpeg', cacheControl: '3600', upsert: true });
+        if (upErr) throw upErr;
+        const { data: { publicUrl } } = Layout.db.storage.from('vaishnava-photos').getPublicUrl(fileName);
+        const { error } = await Layout.db.from('vaishnavas').update({ photo_url: publicUrl }).eq('id', vid);
+        if (error) throw error;
+        if (oldUrl && oldUrl.includes('/vaishnava-photos/')) {
+            const oldPath = oldUrl.split('/vaishnava-photos/')[1];
+            if (oldPath) await Layout.db.storage.from('vaishnava-photos').remove([oldPath]);
+        }
+    }
+
+    // Очередь фото (мигр. 876, ВГ 08.12): лица из сканов кладёт Claude, страница под входом переносит их в карточки.
+    // Уже стоящее фото не трогаем, если в очереди не сказано replace.
+    async function takePhotoQueue() {
+        if (!window.currentUser?.is_superuser) return;
+        const { data: rows, error } = await Layout.db.from('form3_photo_queue')
+            .select('id, vaishnava_id, image_base64, replace, vaishnavas(photo_url, spiritual_name, first_name, last_name)')
+            .order('created_at');
+        if (error) { Layout.handleError(error, 'Очередь фото'); return; }
+        const done = [], kept = [];
+        for (const r of rows || []) {
+            try {
+                const old = r.vaishnavas?.photo_url || null;
+                if (old && !r.replace) kept.push(nameOf(r.vaishnavas));
+                else {
+                    const bin = atob(r.image_base64.replace(/^data:image\/\w+;base64,/, ''));
+                    const bytes = new Uint8Array(bin.length);
+                    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                    await storePhoto(r.vaishnava_id, old, new Blob([bytes], { type: 'image/jpeg' }));
+                    done.push(nameOf(r.vaishnavas));
+                }
+                const { error: delErr } = await Layout.db.from('form3_photo_queue').delete().eq('id', r.id);
+                if (delErr) throw delErr;
+            } catch (err) { Layout.handleError(err, 'Фото из очереди'); }
+        }
+        if (done.length) Layout.showNotification(`Фото поставлено в карточку: ${done.join(', ')}`, 'success');
+        if (kept.length) Layout.showNotification(`Фото уже было, не заменено: ${kept.join(', ')}`, 'info');
+    }
+
     // Фото человека → фото контакта (vaishnava-photos, как аватар в карточке), под входом пользователя.
     // Пропорции сохраняем (для портала нужен портрет), длинная сторона до 1000 px.
     async function uploadPhoto(file) {
@@ -549,19 +592,7 @@ const Form3 = (() => {
             canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
             URL.revokeObjectURL(img.src);
             const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.9));
-
-            const fileName = `${p.v.id}_${Date.now()}.jpg`;
-            const { error: upErr } = await Layout.db.storage.from('vaishnava-photos')
-                .upload(fileName, blob, { contentType: 'image/jpeg', cacheControl: '3600', upsert: true });
-            if (upErr) throw upErr;
-            const { data: { publicUrl } } = Layout.db.storage.from('vaishnava-photos').getPublicUrl(fileName);
-            const { error } = await Layout.db.from('vaishnavas').update({ photo_url: publicUrl }).eq('id', p.v.id);
-            if (error) throw error;
-            // старое фото из нашего хранилища удаляем, как в карточке контакта
-            if (p.v.photo_url && p.v.photo_url.includes('/vaishnava-photos/')) {
-                const oldPath = p.v.photo_url.split('/vaishnava-photos/')[1];
-                if (oldPath) await Layout.db.storage.from('vaishnava-photos').remove([oldPath]);
-            }
+            await storePhoto(p.v.id, p.v.photo_url, blob);
             Layout.showNotification('Фото загружено в карточку контакта', 'success');
             const vid = p.v.id, cin = p.stay.check_in;
             await load();
@@ -1109,6 +1140,7 @@ const Form3 = (() => {
             render();
         }, 200));
         renderBookmarks();
+        await takePhotoQueue();
         await load();
         await takeSubmittedFromHash();
         window.addEventListener('hashchange', takeSubmittedFromHash);
