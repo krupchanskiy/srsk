@@ -24,7 +24,13 @@ const Form3 = (() => {
         POL: 'POLAND', NLD: 'NETHERLANDS', CHE: 'SWITZERLAND', SWE: 'SWEDEN', DNK: 'DENMARK', ITA: 'ITALY',
         FRA: 'FRANCE', ESP: 'SPAIN', SVK: 'SLOVAKIA', CZE: 'CZECH REPUBLIC', ARE: 'UNITED ARAB EMIRATES',
         UZB: 'UZBEKISTAN', KGZ: 'KYRGYZSTAN', GEO: 'GEORGIA', ARM: 'ARMENIA', AZE: 'AZERBAIJAN', MDA: 'MOLDOVA',
-        CAN: 'CANADA', AUS: 'AUSTRALIA', NZL: 'NEW ZEALAND', NPL: 'NEPAL', BGD: 'BANGLADESH', LKA: 'SRI LANKA', ZAF: 'SOUTH AFRICA'
+        CAN: 'CANADA', AUS: 'AUSTRALIA', NZL: 'NEW ZEALAND', NPL: 'NEPAL', BGD: 'BANGLADESH', LKA: 'SRI LANKA', ZAF: 'SOUTH AFRICA',
+        // 08.12: Болгарии не было — закладка не выбирала страну; добавлены и другие частые
+        BGR: 'BULGARIA', ROU: 'ROMANIA', HUN: 'HUNGARY', SRB: 'SERBIA', HRV: 'CROATIA', SVN: 'SLOVENIA',
+        AUT: 'AUSTRIA', BEL: 'BELGIUM', FIN: 'FINLAND', NOR: 'NORWAY', IRL: 'IRELAND', PRT: 'PORTUGAL',
+        GRC: 'GREECE', CYP: 'CYPRUS', LUX: 'LUXEMBOURG', ISL: 'ICELAND', TJK: 'TAJIKISTAN', TKM: 'TURKMENISTAN',
+        MNG: 'MONGOLIA', JPN: 'JAPAN', SGP: 'SINGAPORE', MYS: 'MALAYSIA', THA: 'THAILAND', MUS: 'MAURITIUS',
+        BRA: 'BRAZIL', ARG: 'ARGENTINA', MEX: 'MEXICO'
     };
 
     let people = [];      // [{ v, doc, entry, stay, issues, deadline, ... }]
@@ -360,7 +366,7 @@ const Form3 = (() => {
 
             <h4 class="font-semibold mt-4 mb-2">Контакты</h4>
             <div class="grid grid-cols-2 md:grid-cols-3 gap-3">
-                ${field('Индийский телефон', inp('fPhone', v.indian_phone, 'tel', `placeholder="${v.phone ? 'нет — пойдёт ' + e(portalPhone(v)) : '10 цифр'}"`))}
+                ${field('Индийский телефон', inp('fPhone', v.indian_phone, 'tel', `placeholder="${v.phone ? 'нет — пойдёт ' + e(v.phone) : '10 цифр'}"`))}
                 ${field('Почта', inp('fEmail', v.email, 'email'))}
             </div>
 
