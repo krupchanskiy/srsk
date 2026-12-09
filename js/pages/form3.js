@@ -8,6 +8,10 @@
 const Form3 = (() => {
     const e = s => Layout.escapeHtml(s == null ? '' : String(s));
     const HOUR = 3600 * 1000;
+    const PORTAL = 'https://indianfrro.gov.in';
+    // Окно портала, где нажали закладку «ШРСК → Form III» (ВГ 09.12: одно маленькое окно ШРСК сбоку, без буфера и новых вкладок)
+    let portalWin = null;
+    const portalOn = () => !!(portalWin && !portalWin.closed);
 
     // Цели визита — как в списке портала (docs/form-iii.md)
     const PURPOSES = ['Accompanying Parents', 'Accompanying Patient', 'Accompanying Spouse', 'Business', 'Diplomatic',
@@ -255,10 +259,13 @@ const Form3 = (() => {
             document.getElementById('cntSelf').textContent = `(${cntQ(selfStay)} из ${selfStay.length})`;
         }
         const ready = people.filter(p => !p.issues.length).length;
-        const queueBar = people.length ? `<div class="flex flex-wrap items-center gap-2 mb-3">
-            <button class="btn btn-sm btn-primary" data-act="queue" ${ready ? '' : 'disabled'}>Скопировать всех готовых для портала (${ready})</button>
-            <span class="text-sm opacity-70">${ready ? 'На портале закладка «ШРСК → Form III» будет предлагать их по очереди.' : 'Готовых к подаче нет — сначала разберите ⚠.'}</span>
-            </div>` : '';
+        const queueBar = portalOn()
+            ? `<div class="alert alert-info mb-3 text-sm"><span>Портал на связи. Нажмите <b>«Заполнить на портале»</b> у человека — анкета заполнится там. После Next — закладка «ШРСК → Form III» ещё раз; после Submit — «ШРСК ← номер анкеты».</span></div>`
+            : `<div class="flex flex-wrap items-center gap-2 mb-3">
+            <a class="btn btn-sm btn-primary" href="${PORTAL}/formIII/" target="_blank" rel="noopener">Открыть портал</a>
+            <span class="text-sm opacity-70">На портале: New Entry → закладка <b>«ШРСК → Form III»</b> — сбоку откроется окно ШРСК, там «Заполнить на портале».</span>
+            ${people.length ? `<button class="btn btn-sm btn-ghost" data-act="queue" ${ready ? '' : 'disabled'}>Скопировать всех готовых (${ready})</button>` : ''}
+            </div>`;
         document.getElementById('listSubmit').innerHTML = queueBar + (people.length ? (cntQ(people) ? table(people, 'submit') : nothingFound)
             : '<div class="opacity-60 p-4">Нет иностранцев без анкеты.</div>');
         document.getElementById('listUnknown').innerHTML = unknown.length ? (cntQ(unknown) ? unknownTable() : nothingFound)
@@ -300,7 +307,8 @@ const Form3 = (() => {
                         <button class="btn btn-xs btn-primary whitespace-nowrap" data-copy="${i}" title="Скопировать данные для закладки «ШРСК → Form III» на портале">Скопировать для портала</button></div>`)
                 : `<span class="font-mono">${e(p.entry.form3_id || '—')}</span> <span class="text-xs opacity-70">${fmtDate(DateUtils.toISO(new Date(p.entry.submitted_at)))}</span>`;
             return `<tr class="f3-row" data-open="${kind}:${i}">
-                <td><div class="font-medium">${e(nameOf(p.v))}</div><div class="text-xs opacity-70">${e(p.v.citizenship || '')} · ${e(placeOf(p))}</div></td>
+                <td><div class="font-medium">${e(nameOf(p.v))}</div><div class="text-xs opacity-70">${e(p.v.citizenship || '')} · ${e(placeOf(p))}</div>
+                    ${kind === 'submit' && !issues.length && portalOn() ? `<button class="btn btn-sm btn-primary mt-1 whitespace-nowrap" data-fill="${i}" title="Заполнить анкету этого человека на портале">Заполнить на портале</button>` : ''}</td>
                 <td class="whitespace-nowrap">${fmtDate(p.stay.check_in)}${p.arrival.time ? ' ' + e(p.arrival.time) : ''} → ${fmtDate(expectedCheckout(p))}</td>
                 <td>${kind === 'submit' ? deadlineBadge(p) : ''}</td>
                 ${kind === 'submit' ? `<td><button class="btn btn-xs btn-ghost whitespace-nowrap" data-already="${i}" title="Анкета уже подана на портале раньше — убрать из списка">Уже подана</button></td>` : '<td></td>'}
@@ -517,6 +525,26 @@ const Form3 = (() => {
         } catch {
             prompt('Скопируйте вручную (Cmd+C):', json);
         }
+    }
+
+    // Окно ШРСК открыто закладкой с портала: данные уходят туда напрямую (postMessage), без буфера обмена
+    function fillOnPortal(p) {
+        if (!portalOn()) {
+            portalWin = null; render();
+            Layout.showNotification('Портал не на связи — на портале нажмите закладку «ШРСК → Form III»', 'warning');
+            return;
+        }
+        portalWin.postMessage({ srskFrro: 1, type: 'fill', item: portalData(p) }, PORTAL);
+        try { portalWin.focus(); } catch { /* браузер не дал переключить */ }
+        Layout.showNotification(`${nameOf(p.v)}: отправлено на портал`, 'success');
+    }
+
+    function onPortalMessage(ev) {
+        if (ev.origin !== PORTAL || !ev.data || !ev.data.srskFrro || ev.data.type !== 'submit-hello') return;
+        ev.source.postMessage({ srskFrro: 1, type: 'submit-got' }, PORTAL);
+        portalWin = ev.source;
+        showTab('submit');
+        render();
     }
 
     // Очередь: все готовые к подаче одним копированием; на портале закладка предлагает их по одному
@@ -823,17 +851,20 @@ const Form3 = (() => {
     // Исполняются на indianfrro.gov.in по нажатию человека. Номера вписывает закладка, не Claude.
     function bmFill() {
         (async () => {
+            const SRSK = '__SRSK_ORIGIN__';
             const sleep = ms => new Promise(r => setTimeout(r, ms));
             const norm = s => (s || '').replace(/\s+/g, ' ').trim().toUpperCase();
             const lsGet = k => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (err) { return null; } };
             const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (err) { /* без памяти */ } };
+            const onSearch = () => !!document.querySelector('[formcontrolname="getPptnotosearch"]');
+            // Запасной путь — буфер («Скопировать для портала» в ШРСК). Очередь живёт на портале (localStorage)
             let txt = '';
             try { txt = await navigator.clipboard.readText(); } catch (err) { /* нет доступа к буферу */ }
             let fresh = null;
             if (txt && txt.indexOf('srsk_form3') >= 0) { try { fresh = JSON.parse(txt); } catch (err) { fresh = null; } }
-            // Очередь живёт на портале (localStorage): из буфера берём новую, иначе продолжаем сохранённую
             let queue = lsGet('srsk_form3_queue');
             if (queue && Date.now() - queue.at > 12 * 3600 * 1000) queue = null;
+            let newQueue = false;
             if (fresh && (fresh.srsk_form3_queue || fresh.srsk_form3)) {
                 const fq = fresh.srsk_form3_queue
                     ? { qid: fresh.qid, items: fresh.items }
@@ -843,26 +874,14 @@ const Form3 = (() => {
                     lsSet('srsk_form3_queue', queue);
                     lsSet('srsk_form3_done', []);
                     lsSet('srsk_form3_current', null);
+                    newQueue = true;
                 }
             }
-            if (!queue) {
-                txt = prompt('Вставьте данные из ШРСК (Cmd+V):') || '';
-                try { fresh = JSON.parse(txt); } catch (err) { fresh = null; }
-                if (!fresh || !(fresh.srsk_form3 || fresh.srsk_form3_queue)) { alert('Это не данные ШРСК. В ШРСК нажмите «Скопировать для портала» или «Скопировать всех готовых».'); return; }
-                queue = { qid: fresh.qid || ('one-' + fresh.vid), items: fresh.items || [fresh], at: Date.now() };
-                lsSet('srsk_form3_queue', queue); lsSet('srsk_form3_done', []); lsSet('srsk_form3_current', null);
-            }
             const qDone = lsGet('srsk_form3_done') || [];
-            let left = queue.items.filter(x => qDone.indexOf(x.vid) < 0);
-            // 08.12: буфер не прочитался, а старая очередь вся подана — просим вставить новые данные, а не тупик
-            if (!left.length) {
-                txt = prompt('Все из прошлой очереди ШРСК поданы (' + queue.items.length + ').\nВставьте новые данные из ШРСК (Cmd+V):') || '';
-                try { fresh = JSON.parse(txt); } catch (err) { fresh = null; }
-                if (!fresh || !(fresh.srsk_form3 || fresh.srsk_form3_queue)) { if (txt) alert('Это не данные ШРСК. В ШРСК нажмите «Скопировать для портала» или «Скопировать всех готовых».'); return; }
-                queue = { qid: fresh.qid || ('one-' + fresh.vid + '-' + fresh.arrival_date), items: fresh.items || [fresh], at: Date.now() };
-                lsSet('srsk_form3_queue', queue); lsSet('srsk_form3_done', []); lsSet('srsk_form3_current', null);
-                left = queue.items;
-            }
+            const left = queue ? queue.items.filter(x => qDone.indexOf(x.vid) < 0) : [];
+            // Новая анкета (страница поиска) или некого продолжать — человека выбирают в окне ШРСК (ВГ 09.12):
+            // одно маленькое окно сбоку, то же, что у выписки; данные приходят оттуда сами, без вставки
+            if (!left.length || (onSearch() && !newQueue)) { await pickInSrsk(); return; }
             let d = left[0];
             const cur = lsGet('srsk_form3_current');
             if (left.length > 1) {
@@ -875,6 +894,61 @@ const Form3 = (() => {
                 if (!(n >= 1 && n <= left.length)) { alert('Нет такого номера'); return; }
                 d = left[n - 1];
             }
+            await fill(d, left.length, queue);
+
+            async function pickInSrsk() {
+                const feat = 'popup,width=560,height=760,left=' + Math.max(0, screen.availWidth - 580) + ',top=40';
+                const w = window.open('', 'srsk_frro', feat);
+                if (!w) { alert('Браузер не дал открыть окно ШРСК — разрешите всплывающие окна для портала и нажмите закладку ещё раз.'); return; }
+                let blank = false;
+                try { blank = w.location.href === 'about:blank'; } catch (err) { blank = false; }   // чужой origin — это уже ШРСК
+                if (blank) w.location.href = SRSK + '/reception/form3.html#frro-submit';
+                try { w.focus(); } catch (err) { /* */ }
+                const st = window.__srskF3 || (window.__srskF3 = {});
+                st.got = false;
+                if (!st.on) {
+                    st.on = true;
+                    window.addEventListener('message', ev => {
+                        if (ev.origin !== SRSK || !ev.data || !ev.data.srskFrro) return;
+                        if (ev.data.type === 'submit-got') st.got = true;
+                        else if (ev.data.type === 'fill' && ev.data.item) st.take(ev.data.item);
+                    });
+                }
+                st.take = async item => {
+                    if (st.note) st.note.remove();
+                    if (!onSearch() && !confirm('Сейчас открыта не страница поиска (New Entry), а анкета.\nЗаполнить её данными: ' + item.who + '?')) return;
+                    const q = { qid: 'one-' + item.vid + '-' + item.arrival_date, items: [item], at: Date.now() };
+                    lsSet('srsk_form3_queue', q); lsSet('srsk_form3_done', []); lsSet('srsk_form3_current', null);
+                    await fill(item, 1, q);
+                };
+                if (!st.note || !document.body.contains(st.note)) {
+                    st.note = document.createElement('div');
+                    st.note.style.cssText = 'position:fixed;top:12px;right:12px;z-index:2147483000;max-width:380px;background:#fff;color:#000;border:2px solid #8b5cf6;border-radius:10px;padding:10px 32px 10px 12px;font:14px/1.45 Arial,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.25)';
+                    document.body.appendChild(st.note);
+                }
+                const say = html => {
+                    st.note.innerHTML = html + '<button style="position:absolute;top:4px;right:8px;border:0;background:none;font-size:18px;cursor:pointer">×</button>';
+                    st.note.querySelector('button').onclick = () => st.note.remove();
+                };
+                say('<b>ШРСК → Form III</b><br>Открываю окно ШРСК…');
+                for (let k = 0; k < 90 && !st.got; k++) {
+                    if (w.closed) { say('<b>ШРСК → Form III</b><br>Окно ШРСК закрыто — нажмите закладку ещё раз.'); return; }
+                    try { w.postMessage({ srskFrro: 1, type: 'submit-hello' }, SRSK); } catch (err) { /* окно ещё грузится */ }
+                    // окно ШРСК открыто на другой странице и молчит — переводим на Form III
+                    if (k === 4 && !blank) try { w.location.href = SRSK + '/reception/form3.html#frro-submit'; } catch (err) { /* */ }
+                    await sleep(1000);
+                }
+                say(st.got
+                    ? '<b>ШРСК → Form III</b><br>В окне ШРСК нажмите <b>«Заполнить на портале»</b> у человека — анкета заполнится здесь.'
+                    : '<b>ШРСК → Form III</b><br>ШРСК не ответил. Войдите в ШРСК в открывшемся окне и нажмите закладку ещё раз.');
+            }
+        })();
+
+        async function fill(d, leftN, queue) {
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
+            const norm = s => (s || '').replace(/\s+/g, ' ').trim().toUpperCase();
+            const lsGet = k => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (err) { return null; } };
+            const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (err) { /* без памяти */ } };
             lsSet('srsk_form3_current', d.vid);
             // кого заполняли — для закладки «ШРСК ← номер анкеты»
             lsSet('srsk_form3_last', { vid: d.vid, who: d.who, passport: d.passport, at: Date.now() });
@@ -993,9 +1067,9 @@ const Form3 = (() => {
                 '\n\nЗаполнено: ' + (done.join(', ') || '—') +
                 (changed.length ? '\n\nБыло на портале иначе (заменено):\n• ' + changed.join('\n• ') : '') +
                 (manual.length ? '\n\nПроверьте / сделайте вручную:\n• ' + manual.join('\n• ') : '') +
-                (left.length > 1 ? '\n\nВ очереди ещё ' + (left.length - 1) + '.' : '') +
+                (leftN > 1 ? '\n\nВ очереди ещё ' + (leftN - 1) + '.' : '') +
                 '\n\nПосле «Next» нажмите закладку ещё раз — заполнит следующий шаг. Submit — вы.');
-        })();
+        }
     }
 
     // На портале после Submit (или в просмотре анкеты): находит номер анкеты и открывает ШРСК, где его отметят.
@@ -1028,7 +1102,11 @@ const Form3 = (() => {
             localStorage.setItem('srsk_form3_done', JSON.stringify(qd));
             localStorage.setItem('srsk_form3_current', 'null');
         } catch (err) { /* без очереди */ }
-        window.open('__SRSK_ORIGIN__/reception/form3.html#submitted=' + encodeURIComponent(id) + '&v=' + encodeURIComponent(last.vid), '_blank');
+        // То же маленькое окно ШРСК, что у «ШРСК → Form III» и выписки (ВГ 09.12: вкладки плодились). Меняется только #… — без перезагрузки
+        const feat = 'popup,width=560,height=760,left=' + Math.max(0, screen.availWidth - 580) + ',top=40';
+        const w = window.open('__SRSK_ORIGIN__/reception/form3.html#submitted=' + encodeURIComponent(id) + '&v=' + encodeURIComponent(last.vid), 'srsk_frro', feat);
+        if (!w) { alert('Браузер не дал открыть окно ШРСК — разрешите всплывающие окна для портала. Номер анкеты: ' + id); return; }
+        try { w.focus(); } catch (err) { /* */ }
     }
 
     function bmPrint() {
@@ -1091,15 +1169,16 @@ const Form3 = (() => {
                     <a class="btn f3-bm" href="${href(bmPrint)}" title="Перетащите на панель закладок">ШРСК → печать анкеты</a>
                 </div>
                 <ol class="list-decimal ml-5 text-sm space-y-1">
-                    <li>В ШРСК у человека без ⚠ нажмите <b>«Скопировать для портала»</b>.</li>
                     <li>На портале: Form III Details → New Entry (страница «Search Existing Form III»).</li>
-                    <li>Нажмите закладку <b>«ШРСК → Form III»</b>. Она впишет паспорт, гражданство и пол, нажмёт Search и сразу заполнит открывшуюся анкету, в том числе номера паспорта и визы, и покажет, что проверить вручную (даты и время — всегда).</li>
+                    <li>Нажмите закладку <b>«ШРСК → Form III»</b>. Сбоку откроется маленькое окно ШРСК со списком «Подать» (одно и то же окно — и для выписки; уже открыто — возьмёт его).</li>
+                    <li>В этом окне у человека нажмите <b>«Заполнить на портале»</b>. Данные уйдут на портал сами, без копирования: закладка впишет паспорт, гражданство и пол, нажмёт Search и заполнит анкету, в том числе номера паспорта и визы, и покажет, что проверить вручную (даты и время — всегда).</li>
                     <li>После <b>Next</b> нажмите закладку ещё раз — заполнит следующий шаг.</li>
                     <li><b>Фото:</b> на шаге 3 «Photo Upload» нажмите закладку ещё раз — она возьмёт фото из карточки ШРСК и положит в анкету; проверьте рамку обрезки и нажмите Next. Если на портале фото уже есть (гость приезжал раньше) — закладка его не трогает. Не вышло — «Скачать фото» в карточке и загрузить вручную. Submit — вы.</li>
-                    <li>После <b>Submit</b> нажмите закладку <b>«ШРСК ← номер анкеты»</b>: она найдёт номер на странице и откроет ШРСК — подтвердите, и анкета отмечена поданной. Не нашла — впишите номер кнопкой <b>«Анкета подана…»</b>.</li>
+                    <li>После <b>Submit</b> нажмите закладку <b>«ШРСК ← номер анкеты»</b>: она найдёт номер на странице и передаст его в то же окно ШРСК (новой вкладки не будет) — подтвердите, и анкета отмечена поданной. Не нашла — впишите номер кнопкой <b>«Анкета подана…»</b>.</li>
                     <li>Для печати: на портале откройте просмотр анкеты (значок глаза) → закладка <b>«ШРСК → печать анкеты»</b> → «Сохранить как PDF» в Загрузки.</li>
                 </ol>
-                <div class="alert text-sm">Первая версия: на портале её ещё не пробовали. Первый раз заполняйте вместе с Claude — поправим, что не сработает.</div>
+                <div class="text-sm opacity-70">Запасной путь, если окно ШРСК не открылось: «Скопировать для портала» у человека → на портале закладка «ШРСК → Form III».</div>
+                <div class="alert text-sm">Закладки «ШРСК → Form III» и «ШРСК ← номер анкеты» обновлены 09.12 (одно окно ШРСК сбоку вместо новых вкладок). Старые удалите с панели и перетащите эти заново — в закладке браузера хранится её старый текст.</div>
             </div>`;
     }
 
@@ -1113,6 +1192,8 @@ const Form3 = (() => {
             if (al) { markAlready(people[+al.dataset.already]); return; }
             const cp = ev.target.closest('[data-copy]');
             if (cp) { copyForPortal(people[+cp.dataset.copy]); return; }
+            const fl = ev.target.closest('[data-fill]');
+            if (fl) { fillOnPortal(people[+fl.dataset.fill]); return; }
             const row = ev.target.closest('[data-open]');
             if (row) {
                 const [kind, i] = row.dataset.open.split(':');
@@ -1175,6 +1256,10 @@ const Form3 = (() => {
         await load();
         await takeSubmittedFromHash();
         window.addEventListener('hashchange', takeSubmittedFromHash);
+        window.addEventListener('message', onPortalMessage);
+        const onHash = () => { if (location.hash === '#frro-submit') showTab('submit'); };
+        window.addEventListener('hashchange', onHash);
+        onHash();
     }
 
     return { init, reload: load, mergeStays, COUNTRY };   // mergeStays, COUNTRY — для form3-checkout.js
