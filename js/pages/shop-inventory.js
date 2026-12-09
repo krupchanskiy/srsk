@@ -42,6 +42,7 @@ const ShopInventory = (() => {
         shop_clear_input: { ru: 'Очистить', en: 'Clear', hi: 'साफ़ करें' },
         shop_saved_on: { ru: 'Сохранено', en: 'Saved', hi: 'सहेजा गया' },
         shop_fix_reason: { ru: 'почему исправляете', en: 'why correcting', hi: 'सुधार का कारण' },
+        shop_minus_reason: { ru: 'откуда минус', en: 'why below zero', hi: 'माइनस क्यों' },
         shop_count_hint: { ru: 'Посчитали товар — нажмите «Сохранить» в его карточке: остаток в учёте сразу станет как посчитано, недостача спишется, излишек встанет на полку. Ошиблись — «Исправить».',
             en: 'Counted an item — press “Save” on its card: stock is corrected at once, shortage written off, surplus added. Made a mistake — “Correct”.',
             hi: 'सामान गिना — उसके कार्ड पर «सहेजें» दबाएँ: स्टॉक तुरंत ठीक होगा, कमी बट्टे खाते में, अधिक शेल्फ पर। गलती हुई — «सुधारें»।' },
@@ -286,7 +287,7 @@ const ShopInventory = (() => {
             <td data-label="${t('reason')}">
                 <input type="text" class="input input-bordered input-sm w-full"
                        data-reason="${с.item_id}" value="${e(причина || '')}"
-                       placeholder="${исправление ? тз('shop_fix_reason') : ''}"
+                       placeholder="${исправление ? тз('shop_fix_reason') : (Number(с.current_qty) < 0 ? тз('shop_minus_reason') : '')}"
                        ${ввод ? '' : 'disabled'}></td>
             <td data-label="${t('shop_at_whose_cost')}">
                 ${с.has_owner ? `
@@ -334,6 +335,12 @@ const ShopInventory = (() => {
         if (исправление && !причина) {
             полеПричины?.focus();
             Layout.showNotification(тз('shop_fix_reason'), 'warning');
+            return false;
+        }
+        // минус в учёте закрывается только с причиной — она остаётся в журнале (ВГ 09.12, мигр. 881)
+        if (!исправление && Number(стр.current_qty) < 0 && Number(факт) !== Number(стр.current_qty) && !причина) {
+            полеПричины?.focus();
+            Layout.showNotification(тз('shop_minus_reason'), 'warning');
             return false;
         }
         const { data, error } = await Layout.db.rpc('shop_count_item', { payload: {
