@@ -124,7 +124,7 @@
                             </button>
                         </div>
                     </div>
-                    <span class="text-xs opacity-60 mt-1" data-i18n="shop_photo_hint">Товар на кассе выбирают глазами — фото помогает больше названия</span>
+                    <span class="text-xs opacity-60 mt-1" id="fPhotoHint">Товар на кассе выбирают глазами — фото помогает больше названия</span>
                 </div>
                 <!-- образец, как купили (ВГ 19.11): до доработки товар выглядит иначе — по нему закупают -->
                 <div class="form-control">
@@ -163,7 +163,7 @@
     <script src="../js/translit.js"></script>
     <script src="../js/shop-utils.js?v=3"></script>
     <script src="../js/photo-editor.js?v=1"></script>
-    <script src="../js/pages/shop-items.js?v=10"></script>
+    <script src="../js/pages/shop-items.js?v=11"></script>
     <script>
         async function init() {
             await Layout.init({ module: 'shop', menuId: 'shop_goods', itemId: 'shop_items' });

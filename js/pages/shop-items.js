@@ -108,12 +108,23 @@ const ShopItems = (() => {
 
     function рисоватьФото() {
         if (адресНового) { URL.revokeObjectURL(адресНового); адресНового = null; }
-        const адрес = новоеФото ? (адресНового = URL.createObjectURL(новоеФото)) : правка?.photo_url;
+        const своё = новоеФото ? (адресНового = URL.createObjectURL(новоеФото)) : правка?.photo_url;
+        // своего фото нет — везде (касса, списки, инвентаризация) показывается
+        // фото образца; в карточке показываем его же, чтобы было видно, что подхватилось
+        const образец = своё ? null : (новыйОбразец ? адресОбразца : правка?.sample_photo_url);
+        const адрес = своё || образец;
+        $('#fPhotoHint').textContent = образец
+            ? поЯзыку({ ru: 'Своего фото нет — на кассе и в списках показывается фото образца. Можно выбрать отдельное.',
+                en: 'No own photo — the till and lists show the sample photo. You can choose a separate one.',
+                hi: 'अपनी फोटो नहीं — कैश और सूचियों में नमूने की फोटो दिखती है। अलग फोटो चुन सकते हैं।' })
+            : поЯзыку({ ru: 'Товар на кассе выбирают глазами — фото помогает больше названия',
+                en: 'At the till items are picked by eye — a photo helps more than the name',
+                hi: 'कैश पर सामान आँखों से चुना जाता है — फोटो नाम से ज़्यादा मदद करती है' });
         $('#fPhotoPrev').innerHTML = адрес
             ? `<img src="${e(адрес)}" alt="">`
             : `<svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 opacity-30" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
                    <path stroke-linecap="round" stroke-linejoin="round" d="m2.25 15.75 5.159-5.159a2.25 2.25 0 0 1 3.182 0l5.159 5.159m-1.5-1.5 1.409-1.409a2.25 2.25 0 0 1 3.182 0l2.909 2.909M3.75 21h16.5A1.5 1.5 0 0 0 21.75 19.5V4.5A1.5 1.5 0 0 0 20.25 3H3.75A1.5 1.5 0 0 0 2.25 4.5v15A1.5 1.5 0 0 0 3.75 21Zm9-12.75h.008v.008h-.008V8.25Z" /></svg>`;
-        $('#fPhotoPick').textContent = адрес
+        $('#fPhotoPick').textContent = своё
             ? поЯзыку({ ru: 'Заменить фото', en: 'Replace photo', hi: 'चित्र बदलें' })
             : поЯзыку({ ru: 'Выбрать фото', en: 'Choose photo', hi: 'चित्र चुनें' });
         $('#fPhotoEditLabel').textContent = поЯзыку({ ru: 'Править', en: 'Edit', hi: 'संपादित करें' });
@@ -143,9 +154,9 @@ const ShopItems = (() => {
         $('#deleteItem').textContent = тз('shop_delete_item', 'Удалить');
         $('#fPhoto').value = '';
         новоеФото = null;
-        рисоватьФото();
         новыйОбразец = null;
         рисоватьОбразец();
+        рисоватьФото();          // после образца: без своего фото показывает его
         $('#fCat').innerHTML = категории.map(к =>
             `<option value="${к.id}" ${к.id === правка?.category_id ? 'selected' : ''}>
                 ${e(Layout.getName(к))}</option>`).join('');
@@ -253,9 +264,10 @@ const ShopItems = (() => {
             if (b.id === 'newItem') return открыть(null);
             if (b.id === 'saveItem') return сохранить();
             if (b.id === 'deleteItem') return удалить();
-            if (b.id === 'fPhotoEdit') return править(новоеФото || правка?.photo_url);
+            if (b.id === 'fPhotoEdit') return править(новоеФото || правка?.photo_url || новыйОбразец || правка?.sample_photo_url);
             if (b.id === 'fPhotoPrev') {
-                if (новоеФото || правка?.photo_url) return править(новоеФото || правка.photo_url);
+                const снимок = новоеФото || правка?.photo_url || новыйОбразец || правка?.sample_photo_url;
+                if (снимок) return править(снимок);
                 return $('#fPhoto').click();
             }
         });
@@ -273,6 +285,7 @@ const ShopItems = (() => {
             if (!снимок) return;
             новыйОбразец = снимок;
             рисоватьОбразец();
+            рисоватьФото();
         });
         $('#q').addEventListener('input', ev => { фильтр.поиск = ev.target.value; рисовать(); });
         $('#catFilter').addEventListener('change', ev => { фильтр.кат = ev.target.value; рисовать(); });
