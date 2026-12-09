@@ -129,7 +129,7 @@
                 <!-- «Дорабатываем» (ВГ 09.12): только тогда второе фото — как покупаем; без доработки одно фото на всё -->
                 <label class="label cursor-pointer justify-start gap-2">
                     <input type="checkbox" class="checkbox checkbox-sm" id="fRework">
-                    <span class="label-text text-sm" id="fReworkLabel">Дорабатываем (масло и т.п.) — нужно второе фото, как покупаем</span>
+                    <span class="label-text text-sm" id="fReworkLabel">Товар с доработкой (нужно второе фото)</span>
                 </label>
                 <!-- образец, как купили (ВГ 19.11): до доработки товар выглядит иначе — по нему закупают -->
                 <div class="form-control" id="fSampleBox" hidden>
@@ -168,7 +168,7 @@
     <script src="../js/translit.js"></script>
     <script src="../js/shop-utils.js?v=3"></script>
     <script src="../js/photo-editor.js?v=1"></script>
-    <script src="../js/pages/shop-items.js?v=12"></script>
+    <script src="../js/pages/shop-items.js?v=13"></script>
     <script>
         async function init() {
             await Layout.init({ module: 'shop', menuId: 'shop_goods', itemId: 'shop_items' });

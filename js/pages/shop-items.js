@@ -161,9 +161,9 @@ const ShopItems = (() => {
         $('#fActive').checked = правка ? правка.is_active : true;
         $('#fRework').checked = !!правка?.needs_rework;
         $('#fSampleBox').hidden = !правка?.needs_rework;
-        $('#fReworkLabel').textContent = поЯзыку({ ru: 'Дорабатываем (масло и т.п.) — нужно второе фото, как покупаем',
-            en: 'We rework it (oil etc.) — a second photo, as bought, is needed',
-            hi: 'हम इसमें सुधार करते हैं (तेल आदि) — दूसरी फोटो चाहिए, जैसा खरीदते हैं' });
+        $('#fReworkLabel').textContent = поЯзыку({ ru: 'Товар с доработкой (нужно второе фото)',
+            en: 'Reworked item (second photo needed)',
+            hi: 'सुधार किया हुआ सामान (दूसरी फोटो चाहिए)' });
         $('#deleteItem').hidden = !правка;
         $('#deleteItem').textContent = тз('shop_delete_item', 'Удалить');
         $('#fPhoto').value = '';
