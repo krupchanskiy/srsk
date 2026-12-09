@@ -291,7 +291,9 @@ const ShopItems = (() => {
                        hi: 'कैश पर नहीं दिखता। केवल शून्य स्टॉक पर हटाया जा सकता है' });
     }
 
-    // Сколько на полке и переход в инвентаризацию прямо к этому товару (ВГ 09.12)
+    // Сколько на полке и одна кнопка «Изменить остаток» (ВГ 09.12): списать, вернуть владельцу, пересчитать —
+    // это действия с товаром, а не инвентаризация; после них карточка остаётся открытой, остаток обновляется
+    const заведующий = () => !!window.hasPermission?.('shop_manage');
     function рисоватьОстаток() {
         $('#fStockRow')?.remove();
         if (!правка) return;
@@ -300,12 +302,146 @@ const ShopItems = (() => {
                 <span>${поЯзыку({ ru: 'На полке', en: 'On the shelf', hi: 'शेल्फ पर' })}:
                     <b class="nums ${Number(правка.остаток) < 0 ? 'text-error' : ''}">${штук(правка.остаток || 0)}</b>
                     ${поЯзыку({ ru: 'шт.', en: 'pcs', hi: 'नग' })}</span>
-                <a class="btn btn-sm btn-outline" href="inventory.html?item=${e(правка.id)}">${поЯзыку({ ru: 'Инвентаризация', en: 'Stocktaking', hi: 'स्टॉक गिनती' })} →</a>
+                ${заведующий() ? `<button type="button" class="btn btn-sm btn-outline" id="fStockChange">${поЯзыку({ ru: 'Изменить остаток', en: 'Change stock', hi: 'स्टॉक बदलें' })}</button>` : ''}
             </div>`);
     }
 
+    // Окно «Что случилось с товаром?»: шаг 1 — вариант, шаг 2 — сколько и комментарий
+    const ВАРИАНТЫ = [
+        { код: 'damage',  ru: 'Испортился, брак',      en: 'Damaged, defective',   hi: 'खराब, दोषपूर्ण',   под: { ru: 'списание: порча', en: 'write-off: damage', hi: 'बट्टे खाते: खराब' } },
+        { код: 'loss',    ru: 'Потерялся',             en: 'Lost',                 hi: 'खो गया',          под: { ru: 'списание: утеря', en: 'write-off: loss', hi: 'बट्टे खाते: खोया' } },
+        { код: 'gift',    ru: 'Подарили',              en: 'Given as a gift',      hi: 'उपहार दिया',       под: { ru: 'списание: подарок', en: 'write-off: gift', hi: 'बट्टे खाते: उपहार' } },
+        { код: 'service', ru: 'Отдали на служение',    en: 'Given for service',    hi: 'सेवा में दिया',      под: { ru: 'списание: на служение', en: 'write-off: service', hi: 'बट्टे खाते: सेवा' } },
+        { код: 'return',  ru: 'Вернули владельцу',     en: 'Returned to the owner', hi: 'मालिक को लौटाया',   под: { ru: 'чужой товар', en: 'consigned item', hi: 'दूसरे का सामान' } },
+        { код: 'recount', ru: 'На полке другое число', en: 'Shelf count differs',  hi: 'शेल्फ पर अलग संख्या', под: { ru: 'пересчитать в инвентаризации', en: 'recount in stocktaking', hi: 'स्टॉक गिनती में गिनें' } },
+    ];
+    let владельцы = [];   // [{ owner_id, name, qty }] — чужой товар этого товара на полке
+
+    function окноОстатка() {
+        let окно = $('#stockModal');
+        if (!окно) {
+            document.body.insertAdjacentHTML('beforeend', `
+                <dialog id="stockModal" class="modal">
+                    <div class="modal-box" id="stockBox"></div>
+                    <form method="dialog" class="modal-backdrop"><button>close</button></form>
+                </dialog>`);
+            окно = $('#stockModal');
+        }
+        return окно;
+    }
+
+    async function открытьОстаток() {
+        if (!правка) return;
+        const { data, error } = await Layout.db.from('shop_v_owner_stock')
+            .select('owner_id, qty').eq('item_id', правка.id).gt('qty', 0);
+        if (error) return Layout.handleError(error, поЯзыку({ ru: 'Владельцы товара', en: 'Item owners', hi: 'सामान के मालिक' }));
+        владельцы = data || [];
+        if (владельцы.length) {
+            const { data: имена } = await Layout.db.from('shop_v_owner_report').select('owner_id, name')
+                .in('owner_id', владельцы.map(в => в.owner_id));
+            владельцы.forEach(в => { в.name = (имена || []).find(и => и.owner_id === в.owner_id)?.name || '—'; });
+        }
+        const окно = окноОстатка();
+        меню();
+        окно.showModal();
+    }
+
+    function меню() {
+        const ост = Number(правка.остаток || 0);
+        const видно = В => В.код === 'recount' || (ост > 0 && (В.код !== 'return' || владельцы.length));
+        $('#stockBox').innerHTML = `
+            <h3 class="font-bold text-lg mb-1">${поЯзыку({ ru: 'Что случилось с товаром?', en: 'What happened to the item?', hi: 'सामान के साथ क्या हुआ?' })}</h3>
+            <p class="text-sm mb-3">${e(Layout.getName(правка))} · ${поЯзыку({ ru: 'на полке', en: 'on the shelf', hi: 'शेल्फ पर' })} ${штук(ост)}</p>
+            <div class="flex flex-col gap-2">
+                ${ВАРИАНТЫ.filter(видно).map(В => `
+                    <button type="button" class="btn btn-outline h-auto min-h-12 py-2 justify-start text-left normal-case" data-stock-opt="${В.код}">
+                        <span class="flex flex-col items-start">
+                            <span class="font-semibold">${поЯзыку(В)}</span>
+                            <span class="text-xs font-normal">${поЯзыку(В.под)}</span>
+                        </span>
+                    </button>`).join('')}
+            </div>
+            <div class="modal-action"><button type="button" class="btn btn-ghost" data-stock-close>${t('cancel')}</button></div>`;
+    }
+
+    function шаг(код) {
+        if (код === 'recount') { location.href = `inventory.html?item=${encodeURIComponent(правка.id)}`; return; }
+        const В = ВАРИАНТЫ.find(в => в.код === код);
+        const возврат = код === 'return';
+        const ост = Number(правка.остаток || 0);
+        const макс = возврат ? Number(владельцы[0].qty) : ост;
+        $('#stockBox').innerHTML = `
+            <h3 class="font-bold text-lg mb-3">${поЯзыку(В)}</h3>
+            <div class="flex flex-col gap-3">
+                ${возврат && владельцы.length > 1 ? `
+                <label class="form-control">
+                    <div class="label py-1"><span class="label-text text-sm">${поЯзыку({ ru: 'Владелец', en: 'Owner', hi: 'मालिक' })}</span></div>
+                    <select class="select select-bordered" id="stOwner">
+                        ${владельцы.map(в => `<option value="${e(в.owner_id)}" data-qty="${Number(в.qty)}">${e(в.name)} · ${штук(в.qty)}</option>`).join('')}
+                    </select>
+                </label>` : ''}
+                <label class="form-control">
+                    <div class="label py-1"><span class="label-text text-sm">${поЯзыку({ ru: 'Сколько, шт.', en: 'How many', hi: 'कितने' })}</span></div>
+                    <input type="number" class="input input-bordered nums" id="stQty" min="0" step="0.001" inputmode="decimal" value="${макс}">
+                </label>
+                ${!возврат && владельцы.length ? `
+                <label class="form-control">
+                    <div class="label py-1"><span class="label-text text-sm">${t('shop_foreign_whose_cost')}</span></div>
+                    <select class="select select-bordered" id="stCost">
+                        <option value="">${t('shop_as_agreed')}</option>
+                        <option value="us">${t('shop_compensate_owner')}</option>
+                        <option value="owner">${t('shop_at_owner_cost')}</option>
+                    </select>
+                </label>` : ''}
+                <label class="form-control">
+                    <div class="label py-1"><span class="label-text text-sm">${t('comment')}</span></div>
+                    <input type="text" class="input input-bordered" id="stNote"
+                           placeholder="${поЯзыку(возврат ? { ru: 'брак, не продаётся', en: 'defect, not selling', hi: 'दोष, नहीं बिकता' } : { ru: 'что случилось', en: 'what happened', hi: 'क्या हुआ' })}">
+                </label>
+            </div>
+            <div class="modal-action justify-between">
+                <button type="button" class="btn btn-ghost" data-stock-back>${поЯзыку({ ru: 'Назад', en: 'Back', hi: 'वापस' })}</button>
+                <button type="button" class="btn" data-stock-go="${код}" style="background: var(--current-color); color: #fff;">
+                    ${поЯзыку(возврат ? { ru: 'Вернуть', en: 'Return', hi: 'लौटाएँ' } : { ru: 'Списать', en: 'Write off', hi: 'बट्टे खाते डालें' })}</button>
+            </div>`;
+        $('#stOwner')?.addEventListener('change', ev => { $('#stQty').value = ev.target.selectedOptions[0].dataset.qty; });
+        $('#stQty').focus();
+    }
+
+    let занятоОст = false;
+    async function провести(код) {
+        const кол = Number($('#stQty').value);
+        if (!(кол > 0)) { $('#stQty').focus(); return Layout.showNotification(t('shop_enter_qty'), 'warning'); }
+        if (занятоОст) return;
+        занятоОст = true;
+        const id = правка.id;
+        try {
+            const примечание = $('#stNote').value.trim() || null;
+            const { error } = код === 'return'
+                ? await Layout.db.rpc('shop_return_to_owner', { payload: {
+                    owner_id: $('#stOwner')?.value || владельцы[0].owner_id,
+                    items: [{ item_id: id, qty: кол }], note: примечание } })
+                : await Layout.db.rpc('shop_writeoff', { payload: {
+                    item_id: id, qty: кол, reason: код,
+                    at_whose_cost: $('#stCost')?.value || null, note: примечание } });
+            if (error) return Layout.handleError(error, поЯзыку({ ru: 'Изменить остаток', en: 'Change stock', hi: 'स्टॉक बदलें' }));
+            $('#stockModal').close();
+            Layout.showNotification(поЯзыку(код === 'return'
+                ? { ru: 'Возвращено владельцу', en: 'Returned to the owner', hi: 'मालिक को लौटाया' }
+                : { ru: 'Списано', en: 'Written off', hi: 'बट्टे खाते में डाला' }), 'success');
+            // карточка остаётся открытой: остаток из базы, дальше можно снять с продажи
+            if (await загрузить()) {
+                рисовать();
+                правка = товары.find(и => и.id === id) || правка;
+                рисоватьОстаток();
+            }
+        } finally {
+            занятоОст = false;
+        }
+    }
+
     // Снять с продажи (ВГ 09.12): при нуле — «Вы уверены?»; не ноль — переключатель остаётся включённым
-    // и окно: убрать остаток можно в инвентаризации, кнопка ведёт к этому товару (база тоже не даст, мигр. 880)
+    // и окно «сначала уберите остаток» с той же кнопкой «Изменить остаток» (база тоже не даст, мигр. 880)
     function сменаПродажи() {
         const поле = $('#fActive');
         if (поле.checked || !правка?.is_active) return рисоватьПродажу();
@@ -325,32 +461,30 @@ const ShopItems = (() => {
             ? поЯзыку({ ru: `В учёте минус ${штук(-ост)} — продано больше, чем принято. Чтобы снять с продажи, пересчитайте товар в инвентаризации и напишите, откуда минус.`,
                         en: `Stock is ${штук(ост)} — more sold than received. To take it off sale, recount it in stocktaking and write why.`,
                         hi: `स्टॉक ${штук(ост)} है — प्राप्त से अधिक बिका। बिक्री से हटाने के लिए स्टॉक गिनती में फिर से गिनें और कारण लिखें।` })
-            : поЯзыку({ ru: `На полке ${штук(ост)} шт. Чтобы снять с продажи, сначала уберите остаток. Сделать это можно в инвентаризации.`,
-                        en: `${штук(ост)} on the shelf. Clear the stock first to take it off sale — you can do it in stocktaking.`,
-                        hi: `शेल्फ पर ${штук(ост)}। बिक्री से हटाने से पहले स्टॉक हटाएँ — यह स्टॉक गिनती में होता है।` });
-        let окно = $('#saleStopModal');
-        if (!окно) {
-            document.body.insertAdjacentHTML('beforeend', `
-                <dialog id="saleStopModal" class="modal">
-                    <div class="modal-box">
-                        <h3 class="font-bold text-lg mb-3" id="saleStopTitle"></h3>
-                        <p id="saleStopText"></p>
-                        <div class="modal-action">
-                            <button class="btn btn-ghost" onclick="saleStopModal.close()" id="saleStopCancel"></button>
-                            <a class="btn" id="saleStopGo" style="background: var(--current-color); color: #fff;"></a>
-                        </div>
-                    </div>
-                    <form method="dialog" class="modal-backdrop"><button>close</button></form>
-                </dialog>`);
-            окно = $('#saleStopModal');
-        }
-        $('#saleStopTitle').textContent = поЯзыку({ ru: 'Снять с продажи пока нельзя', en: 'Can’t take off sale yet', hi: 'अभी बिक्री से नहीं हटा सकते' });
-        $('#saleStopText').textContent = текст;
-        $('#saleStopCancel').textContent = t('cancel');
-        $('#saleStopGo').textContent = поЯзыку({ ru: 'Перейти в инвентаризацию', en: 'Go to stocktaking', hi: 'स्टॉक गिनती पर जाएँ' });
-        $('#saleStopGo').href = `inventory.html?item=${encodeURIComponent(правка.id)}`;
+            : поЯзыку({ ru: `На полке ${штук(ост)} шт. Чтобы снять с продажи, сначала уберите остаток.`,
+                        en: `${штук(ост)} on the shelf. Clear the stock first to take it off sale.`,
+                        hi: `शेल्फ पर ${штук(ост)}। बिक्री से हटाने से पहले स्टॉक हटाएँ।` });
+        const окно = окноОстатка();
+        $('#stockBox').innerHTML = `
+            <h3 class="font-bold text-lg mb-3">${поЯзыку({ ru: 'Снять с продажи пока нельзя', en: 'Can’t take off sale yet', hi: 'अभी बिक्री से नहीं हटा सकते' })}</h3>
+            <p>${e(текст)}</p>
+            <div class="modal-action">
+                <button type="button" class="btn btn-ghost" data-stock-close>${t('cancel')}</button>
+                ${заведующий() ? `<button type="button" class="btn" data-stock-open style="background: var(--current-color); color: #fff;">${поЯзыку({ ru: 'Изменить остаток', en: 'Change stock', hi: 'स्टॉक बदलें' })}</button>` : ''}
+            </div>`;
         окно.showModal();
     }
+
+    // кнопки окна остатка — один слушатель на документ
+    document.addEventListener('click', ev => {
+        const b = ev.target.closest('button');
+        if (!b) return;
+        if (b.id === 'fStockChange' || b.dataset.stockOpen !== undefined) { ev.preventDefault(); return открытьОстаток(); }
+        if (b.dataset.stockClose !== undefined) return $('#stockModal')?.close();
+        if (b.dataset.stockBack !== undefined) return меню();
+        if (b.dataset.stockOpt) return шаг(b.dataset.stockOpt);
+        if (b.dataset.stockGo) return провести(b.dataset.stockGo);
+    });
 
     function слушать() {
         document.addEventListener('click', ev => {
