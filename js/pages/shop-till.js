@@ -333,6 +333,13 @@ const ShopTill = (() => {
     }
 
     // ---------- выбор принт → цвет → размер ----------
+    // фон — цвет футболки, надпись белая на тёмном и чёрная на светлом
+    function заливкаЦвета(hex) {
+        if (!/^#[0-9a-f]{6}$/i.test(hex || '')) return '';
+        const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+        return `background:${hex};color:${(0.299 * r + 0.587 * g + 0.114 * b) < 150 ? '#fff' : '#111'};`;
+    }
+
     function открытьПринт(id) {
         выбор = { принт: id, цвет: null, размер: null, спина: false };
         const клетки = товары.filter(i => i.print_id === id);
@@ -361,9 +368,9 @@ const ShopTill = (() => {
         $('#ppColors').innerHTML = цв.map(id => {
             const c = цвета.find(x => x.id === id) || {};
             const есть = клетки.filter(к => к.color_id === id).reduce((s, к) => s + Math.max(к.остаток, 0), 0);
-            return `<button type="button" class="btn btn-sm ${выбор.цвет === id ? 'btn-active border-2' : 'btn-outline'}" data-pp-color="${id}">
-                <span class="sw" style="background:${Utils.isValidColor(c.hex) ? c.hex : 'transparent'}"></span>${e(Layout.getName(c))}
-                <span class="opacity-60 nums">${есть}</span></button>`;
+            // кнопка залита цветом футболки (ВГ 09.12); выбранная — с толстой рамкой
+            return `<button type="button" class="btn btn-sm color-btn ${выбор.цвет === id ? 'chosen' : ''}" style="${заливкаЦвета(c.hex)}" data-pp-color="${id}">
+                ${e(Layout.getName(c))} <span class="nums" style="opacity:.75">${есть}</span></button>`;
         }).join('');
         $('#ppSizes').innerHTML = выбор.цвет ? кЦвета.map(к => {
             const р = размеры.find(x => x.id === к.size_id) || {};

@@ -32,6 +32,7 @@
         .sw { width: 12px; height: 12px; border-radius: 50%; display: inline-block; vertical-align: -1px;
               border: 1px solid rgba(0,0,0,.2); }
         #pGrid th, #pGrid td { padding: 4px 3px; }
+        .color-fill { display: inline-block; padding: 3px 10px; border-radius: 6px; border: 1px solid rgba(0,0,0,.2); font-weight: 600; }
         /* «В продаже» переключателем (ВГ 09.12): включён — зелёный, выключен — красный; подпись меняется тоже */
         #fActiveBox { border: 1px solid; border-radius: var(--rounded-btn, .5rem); padding: .6rem .75rem; }
         #fActiveBox.on  { background: oklch(var(--su) / .12); border-color: oklch(var(--su) / .5); color: oklch(var(--su)); }
@@ -249,7 +250,7 @@
     <script src="../js/shop-utils.js?v=3"></script>
     <script src="../js/photo-editor.js?v=1"></script>
     <script src="../js/auto-translate.js"></script>
-    <script src="../js/pages/shop-print-card.js?v=1"></script>
+    <script src="../js/pages/shop-print-card.js?v=2"></script>
     <script src="../js/pages/shop-items.js?v=18"></script>
     <script>
         async function init() {

@@ -30,7 +30,8 @@
         /* выбор принта: цвет → размер (ВГ 09.12) */
         .pp-shot { aspect-ratio: 3 / 2; width: 100%; border-radius: 10px; overflow: hidden; display: grid; place-items: center; }
         .pp-shot img { width: 100%; height: 100%; object-fit: cover; }
-        .sw { width: 12px; height: 12px; border-radius: 50%; display: inline-block; border: 1px solid rgba(0,0,0,.2); }
+        .color-btn { border: 1px solid rgba(0,0,0,.25); min-width: 96px; }
+        .color-btn.chosen { outline: 3px solid var(--current-color); outline-offset: 2px; }
         .goods { display: grid; grid-template-columns: repeat(auto-fill, minmax(152px, 1fr)); gap: 10px; }
         @media (max-width: 430px) { .goods { grid-template-columns: repeat(2, 1fr); gap: 9px; } }
 
@@ -155,7 +156,7 @@
     <script src="../js/layout.js?v=136"></script>
     <script src="../js/auth-check.js?v=18"></script>
     <script src="../js/shop-utils.js?v=3"></script>
-    <script src="../js/pages/shop-till.js?v=12"></script>
+    <script src="../js/pages/shop-till.js?v=13"></script>
     <script>
         async function init() {
             await Layout.init({ module: 'shop', menuId: 'shop_sales', itemId: 'shop_till' });

@@ -27,6 +27,13 @@ const ShopPrintCard = (() => {
     let занято = false, после = null, открытьТовар = null, ruБыло = '';
 
     const ключ = (ц, р) => `${ц}|${р}`;
+    // фон — цвет футболки, надпись белая на тёмном и чёрная на светлом
+    function заливка(hex) {
+        if (!Utils.isValidColor(hex) || !/^#[0-9a-f]{6}$/i.test(hex)) return '';
+        const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+        const тёмный = (0.299 * r + 0.587 * g + 0.114 * b) < 150;
+        return `background:${hex};color:${тёмный ? '#fff' : '#111'};`;
+    }
     const клетка = (ц, р) => клетки.find(к => к.color_id === ц && к.size_id === р);
     const имяЦвета = ц => Layout.getName(цвета.find(x => x.id === ц) || {});
 
@@ -100,7 +107,8 @@ const ShopPrintCard = (() => {
                 return `<td class="text-center"><button type="button" class="btn btn-xs ${нов ? 'btn-success' : 'btn-ghost opacity-40'}" data-add="${ключ(ц, р.id)}"
                     title="${нов ? я({ ru: 'Будет добавлен — нажмите, чтобы убрать', en: 'Will be added — click to remove', hi: 'जोड़ा जाएगा' }) : я({ ru: 'Добавить этот размер', en: 'Add this size', hi: 'यह साइज़ जोड़ें' })}">${нов ? '✓' : '+'}</button></td>`;
             }).join('');
-            return `<tr><td class="whitespace-nowrap"><span class="sw" style="background:${Utils.isValidColor(цв.hex) ? цв.hex : 'transparent'}"></span> ${e(Layout.getName(цв))}</td>${ячейки}</tr>`;
+            // название цвета залито этим цветом, как на бланке печати (ВГ 09.12)
+            return `<tr><td class="whitespace-nowrap"><span class="color-fill" style="${заливка(цв.hex)}">${e(Layout.getName(цв))}</span></td>${ячейки}</tr>`;
         }).join('');
 
         const ценыСтрока = `<tr><td class="opacity-70">${я({ ru: 'Цена, ₹', en: 'Price, ₹', hi: 'मूल्य, ₹' })}</td>${размеры.map(р => {
@@ -128,16 +136,25 @@ const ShopPrintCard = (() => {
     // Перевод цвета. Одно слово MyMemory переводит плохо («Белая» → «Whiteboard»),
     // поэтому частые цвета — по словарю (по началу слова), остальные — в связке
     // со словом «футболка», которое потом вырезается.
+    // [начало русского слова, English, цвет заливки] — цвет подставляется сам (ВГ 09.12),
+    // поправить можно квадратиком палитры. Английское название тоже узнаётся (Navy, Olive…)
     const ЦВЕТА_EN = [
-        ['тёмно-син', 'Navy'], ['темно-син', 'Navy'], ['бел', 'White'], ['черн', 'Black'], ['чёрн', 'Black'],
-        ['син', 'Blue'], ['голуб', 'Light blue'], ['олив', 'Olive'], ['салат', 'Lime'], ['зел', 'Green'],
-        ['красн', 'Red'], ['бордо', 'Maroon'], ['жёлт', 'Yellow'], ['желт', 'Yellow'], ['оранж', 'Orange'],
-        ['розов', 'Pink'], ['сер', 'Grey'], ['беж', 'Beige'], ['коричн', 'Brown'], ['фиолет', 'Purple'],
-        ['хаки', 'Khaki'], ['лук', 'Onion'], ['горчич', 'Mustard'], ['шафран', 'Saffron'],
+        ['тёмно-син', 'Navy', '#1f2a44'], ['темно-син', 'Navy', '#1f2a44'], ['бел', 'White', '#ffffff'],
+        ['черн', 'Black', '#1f2937'], ['чёрн', 'Black', '#1f2937'], ['син', 'Blue', '#2563eb'],
+        ['голуб', 'Light blue', '#7dd3fc'], ['олив', 'Olive', '#6b7a3a'], ['салат', 'Lime', '#a3e635'],
+        ['мят', 'Mint', '#98e0c3'], ['зел', 'Green', '#15803d'], ['красн', 'Red', '#dc2626'],
+        ['бордо', 'Maroon', '#7f1d1d'], ['жёлт', 'Yellow', '#facc15'], ['желт', 'Yellow', '#facc15'],
+        ['оранж', 'Orange', '#f97316'], ['розов', 'Pink', '#f9a8d4'], ['сер', 'Grey', '#9ca3af'],
+        ['беж', 'Beige', '#e7d8bf'], ['коричн', 'Brown', '#7c4a2d'], ['фиолет', 'Purple', '#7e22ce'],
+        ['хаки', 'Khaki', '#b5a26a'], ['лук', 'Onion', '#c9a0a0'], ['горчич', 'Mustard', '#d4a017'],
+        ['шафран', 'Saffron', '#f4a300'],
     ];
-    async function переводЦвета(ru) {
+    const поСловарю = ru => {
         const м = ru.toLowerCase().trim();
-        const найден = ЦВЕТА_EN.find(([начало]) => м.startsWith(начало));
+        return ЦВЕТА_EN.find(([начало, en]) => м.startsWith(начало) || м === en.toLowerCase());
+    };
+    async function переводЦвета(ru) {
+        const найден = поСловарю(ru);
         if (найден) return найден[1];
         const en = await AutoTranslate.translate(`${ru} футболка`, 'ru', 'en');
         const чисто = en.replace(/\b(t-?shirts?|shirts?|tee)\b/gi, '').replace(/\s+/g, ' ').trim();
@@ -261,6 +278,8 @@ const ShopPrintCard = (() => {
         });
         $('#pColorRu').addEventListener('change', async ev => {
             const ru = ev.target.value.trim();
+            const найден = ru && поСловарю(ru);
+            if (найден) $('#pColorHex').value = найден[2];
             if (ru && !$('#pColorEn').value.trim()) $('#pColorEn').value = await переводЦвета(ru);
         });
         // английское название принта — автопереводом, пока его не правили руками
