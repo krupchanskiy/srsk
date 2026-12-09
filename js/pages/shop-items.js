@@ -242,6 +242,9 @@ const ShopItems = (() => {
         if (!правка || занято) return;
         if (!confirm(тз('shop_delete_item_confirm', 'Удалить товар «%s» насовсем? Это для карточки, заведённой по ошибке.')
             .replace('%s', правка.name_ru))) return;
+        // второе подтверждение (ВГ 09.12): удаление не отменить
+        if (!confirm(тз('shop_delete_item_confirm2', 'Точно удалить «%s»? Вернуть карточку будет нельзя.')
+            .replace('%s', правка.name_ru))) return;
         занято = true;
         $('#deleteItem').setAttribute('disabled', 'disabled');
         try {
