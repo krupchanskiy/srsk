@@ -10,7 +10,7 @@ const ShopItems = (() => {
     const t = key => Layout.t(key);
     const { деньги, штук } = ShopUtils;
 
-    let товары = [], категории = [], правка = null, фильтр = { поиск: '', кат: '', мало: false };
+    let товары = [], категории = [], принты = [], правка = null, фильтр = { поиск: '', кат: '', мало: false };
     let занято = false;
     const $ = s => document.querySelector(s);
     const можноМенять = () => !!window.hasPermission?.('shop_receive');
@@ -18,7 +18,7 @@ const ShopItems = (() => {
     async function загрузить() {
         const ответы = await Promise.all([
             Layout.db.from('shop_items')
-                .select('id, name_ru, name_en, name_hi, translit, price, min_qty, source, photo_url, sample_photo_url, needs_rework, category_id, is_active')
+                .select('id, name_ru, name_en, name_hi, translit, price, min_qty, source, photo_url, sample_photo_url, needs_rework, category_id, is_active, print_id, color_id, size_id')
                 .order('name_ru'),
             Layout.db.from('shop_categories').select('id, name_ru, name_en, name_hi')
                 .eq('is_active', true).order('sort_order'),
@@ -30,6 +30,10 @@ const ShopItems = (() => {
         категории = кат || [];
         const остатки = Object.fromEntries((ост || []).map(с => [с.item_id, Number(с.qty)]));
         товары = (ит || []).map(и => ({ ...и, остаток: остатки[и.id] ?? 0 }));
+        // принт одежды (ВГ 09.12) — одна строка списка вместо россыпи клеток «цвет × размер»
+        const п = await ShopPrintCard.загрузитьПринты(товары);
+        if (!п) return false;
+        принты = п;
         return true;
     }
 
@@ -39,26 +43,39 @@ const ShopItems = (() => {
     const мелко = v => (v || '').toLowerCase().replace(/ё/g, 'е');
     const кодКат = и => и.category_id || БЕЗ_КАТ;
 
+    const малоУ = и => и.остаток <= Number(и.min_qty || 0);
+
+    // строки списка: обычные товары и принты (клетки принта отдельно не показываются)
+    function строкиСписка() {
+        const свои = товары.filter(и => !и.print_id).map(и => ({ ...и, принт: false }));
+        const п = принты.map(п => ({ ...п, принт: true, клетки: п.клетки,
+            остаток: п.клетки.reduce((s, к) => s + к.остаток, 0),
+            цвета: п.клетки.map(к => Layout.getName(ShopPrintCard.цвета().find(ц => ц.id === к.color_id) || {})) }));
+        return [...свои, ...п].sort((a, b) => a.name_ru.localeCompare(b.name_ru, 'ru'));
+    }
+
     function видимые() {
         const q = мелко(фильтр.поиск.trim());
-        return товары.filter(и => {
+        return строкиСписка().filter(и => {
             if (фильтр.кат && кодКат(и) !== фильтр.кат) return false;
-            if (фильтр.мало && !(и.остаток <= Number(и.min_qty || 0))) return false;
+            if (фильтр.мало && !(и.принт ? и.клетки.some(малоУ) : малоУ(и))) return false;
             if (!q) return true;
-            return [и.name_ru, и.name_en, и.name_hi, и.translit].some(н => мелко(н).includes(q));
+            return [и.name_ru, и.name_en, и.name_hi, и.translit, ...(и.цвета || [])].some(н => мелко(н).includes(q));
         });
     }
 
     function рисовать() {
-        const сколько = код => товары.filter(и => кодКат(и) === код).length;
+        const все = строкиСписка();
+        const сколько = код => все.filter(и => кодКат(и) === код).length;
         const вар = (код, имя) => `<option value="${e(код)}" ${код === фильтр.кат ? 'selected' : ''}>${e(имя)} (${сколько(код)})</option>`;
-        $('#catFilter').innerHTML = `<option value="">${t('shop_all_categories')} (${товары.length})</option>` +
+        $('#catFilter').innerHTML = `<option value="">${t('shop_all_categories')} (${все.length})</option>` +
             категории.filter(к => сколько(к.id)).map(к => вар(к.id, Layout.getName(к))).join('') +
             (сколько(БЕЗ_КАТ) ? вар(БЕЗ_КАТ, тз('shop_no_category', 'Без категории')) : '');
 
         const имяКат = Object.fromEntries(категории.map(к => [к.id, Layout.getName(к)]));
 
         $('#itemsTbl').tBodies[0].innerHTML = видимые().map(и => {
+            if (и.принт) return строкаПринта(и, имяКат);
             const мало = и.остаток <= Number(и.min_qty || 0);
             return `
             <tr class="${и.is_active ? '' : 'opacity-50'}">
@@ -86,6 +103,43 @@ const ShopItems = (() => {
             </tr>`;
         }).join('') || `<tr><td colspan="7" class="text-center opacity-60 py-6">${t('shop_nothing_found')}</td></tr>`;
     }
+
+    function строкаПринта(п, имяКат) {
+        const фото = п.photo_front_url || п.клетки.find(к => к.photo_url)?.photo_url;
+        const цены = п.клетки.map(к => Number(к.price));
+        const мин = цены.length ? Math.min(...цены) : Number(п.price);
+        const макс = цены.length ? Math.max(...цены) : Number(п.price);
+        const мало = п.клетки.filter(малоУ).length;
+        const ист = п.клетки[0]?.source;
+        return `
+            <tr class="${п.is_active ? '' : 'opacity-50'}">
+                <td class="head" data-label="">
+                    <div class="flex items-center gap-3">
+                        ${фото ? `<img class="thumb" src="${e(ShopUtils.миниатюра(фото))}" alt="" loading="lazy">`
+                            : '<span class="thumb-empty bg-base-200 text-xs opacity-40">—</span>'}
+                        <span>${e(Layout.getName(п))}
+                            <span class="badge badge-sm badge-outline ml-1">${поЯзыку({ ru: 'принт', en: 'print', hi: 'प्रिंट' })} · ${п.клетки.length}</span>
+                            ${п.is_active ? '' : `<span class="badge badge-sm ml-1">${t('shop_withdrawn')}</span>`}</span>
+                    </div>
+                </td>
+                <td data-label="${t('shop_category')}" class="opacity-70">${e(имяКат[п.category_id] || '—')}</td>
+                <td data-label="${t('price')}" class="text-right nums font-semibold">${мин !== макс ? поЯзыку({ ru: 'от ', en: 'from ', hi: '' }) : ''}${деньги(мин)}</td>
+                <td data-label="${t('shop_stock_col')}" class="text-right nums ${мало ? 'text-warning font-semibold' : ''}">
+                    ${штук(п.остаток)}${мало ? ' ⚠' : ''}</td>
+                <td data-label="${t('shop_min_qty_col')}" class="text-right nums opacity-60">${мало ? поЯзыку({ ru: `мало: ${мало}`, en: `low: ${мало}`, hi: `कम: ${мало}` }) : '—'}</td>
+                <td data-label="${t('shop_source')}">
+                    ${ист ? `<span class="badge badge-sm ${ист === 'own' ? 'badge-secondary' : 'badge-ghost'}">
+                        ${ист === 'own' ? t('shop_ours') : ист === 'purchase' ? (t('shop_purchase_kind') === 'shop_purchase_kind' ? 'Закупка ШРСК' : t('shop_purchase_kind')) : t('shop_consignment')}</span>` : ''}</td>
+                <td data-label="" class="text-right">
+                    <button class="btn btn-ghost btn-xs" data-print="${п.id}">${поЯзыку({ ru: 'Открыть', en: 'Open', hi: 'खोलें' })}</button>
+                </td>
+            </tr>`;
+    }
+
+    const открытьПринт = id => ShopPrintCard.открыть(id ? принты.find(п => п.id === id) : null, {
+        категории, открытьТовар: открыть,
+        после: async () => { if (await загрузить()) рисовать(); },
+    });
 
     // ---------- фото ----------
     let новоеФото = null;          // правленый снимок, ждёт «Сохранить»
@@ -155,6 +209,14 @@ const ShopItems = (() => {
         правка = id ? товары.find(и => и.id === id) : null;
         $('#modalTitle').textContent = правка ? t('shop_item') : t('shop_new_item');
         $('#fName').value = правка?.name_ru || '';
+        // клетка принта: название и категория берутся из принта (их правят в карточке принта)
+        const клетка = !!правка?.print_id;
+        $('#fName').disabled = клетка;
+        $('#fCat').disabled = клетка;
+        $('#fCellHint').hidden = !клетка;
+        $('#fCellHint').textContent = поЯзыку({ ru: 'Клетка принта: название, категория и фото «Перед»/«Спина» — в карточке принта. Здесь — цена этой клетки, сигнал и фото этого цвета.',
+            en: 'Print cell: name, category and front/back photos are in the print card. Here: this cell\'s price, alert and colour photo.',
+            hi: 'प्रिंट सेल: नाम, श्रेणी और फोटो प्रिंट कार्ड में हैं।' });
         $('#fPrice').value = правка?.price ?? '';
         $('#fMin').value = правка?.min_qty ?? 0;
         $('#fSource').value = правка?.source || 'consignment';
@@ -188,7 +250,7 @@ const ShopItems = (() => {
 
         const поля = {
             name_ru: имя,
-            category_id: $('#fCat').value || null,
+            category_id: $('#fCat').value || null,     // у клетки триггер вернёт имя и категорию принта
             price: цена,
             min_qty: Number($('#fMin').value) || 0,
             source: $('#fSource').value,
@@ -491,6 +553,8 @@ const ShopItems = (() => {
             const b = ev.target.closest('button');
             if (!b) return;
             if (b.dataset.edit) return открыть(b.dataset.edit);
+            if (b.dataset.print) return открытьПринт(b.dataset.print);
+            if (b.id === 'newPrint') return открытьПринт(null);
             if (b.id === 'newItem') return открыть(null);
             if (b.id === 'saveItem') return сохранить();
             if (b.id === 'deleteItem') return удалить();
@@ -529,6 +593,7 @@ const ShopItems = (() => {
 
     async function init() {
         слушать();
+        ShopPrintCard.слушать();
         if (await загрузить()) рисовать();
     }
 

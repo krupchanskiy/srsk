@@ -36,7 +36,7 @@ const ShopReceive = (() => {
     async function загрузить() {
         const ответы = await Promise.all([
             Layout.db.from('shop_v_owners').select('id, name, loss_policy').eq('is_active', true).order('name'),
-            Layout.db.from('shop_items').select('id, name_ru, source, price, category_id, photo_url, sample_photo_url, needs_rework').eq('is_active', true).order('name_ru'),
+            Layout.db.from('shop_items').select('id, name_ru, source, price, category_id, photo_url, sample_photo_url, needs_rework, print_id, color_id, size_id').eq('is_active', true).order('name_ru'),
             Layout.db.from('shop_categories').select('id, name_ru').eq('is_active', true).order('sort_order'),
             Layout.db.from('shop_batches').select('item_id, cost_price, received_on')
                 .not('cost_price', 'is', null).order('received_on', { ascending: false }),
@@ -348,6 +348,8 @@ const ShopReceive = (() => {
                 return рисоватьСтроки();
             }
             if (b.id === 'addRow') { строки.push(пустаяСтрока()); return рисоватьСтроки(); }
+            if (b.id === 'addPrint') return открытьПринт();
+            if (b.id === 'rpGo') return принятьПринт();
             if (b.id === 'saveRec') return принять();
             if (b.id === 'newOwnerBtn') return открытьНовогоВладельца();
             if (b.id === 'newSupplierBtn') return новыйПоставщик();
@@ -391,6 +393,11 @@ const ShopReceive = (() => {
         });
 
         document.addEventListener('change', async ev => {
+            if (ev.target.id === 'rpPrint') return выбратьПринтП();
+            if (ev.target.id === 'rpColor') {
+                if (ev.target.value) строкиП.push(ev.target.value);
+                return рисоватьПринтП();
+            }
             if (ev.target.dataset.shot !== undefined) {
                 const с = строки[+ev.target.dataset.shot];
                 const файл = ev.target.files?.[0];
@@ -418,6 +425,83 @@ const ShopReceive = (() => {
             : вид === 'own' ? t('shop_own_total_hint').replace('%s', штук)
             : вид === 'purchase' ? тр('shop_purchase_total_hint', '%s шт · себестоимость %s').replace('%s', штук).replace('%s', деньги(закуплено))
             : t('shop_consign_total_hint').replace('%s', штук).replace('%s', деньги(сумма));
+    }
+
+    // ---------- приход принта (ВГ 09.12): количества прямо в сетку «цвет × размер» ----------
+    // Клетки, которых ещё нет (пришёл новый цвет или размер), создаются здесь же —
+    // так новый цвет попадает в карточку принта с первым приходом.
+    let принтыП = [], цветаП = [], размерыП = [], строкиП = [];
+    const я = поЯзыку;
+
+    async function открытьПринт() {
+        const ответы = await Promise.all([
+            Layout.db.from('shop_prints').select('id, name_ru, price').eq('is_active', true).order('name_ru'),
+            Layout.db.from('shop_colors').select('id, name_ru, name_en, hex, sort_order').eq('is_active', true).order('sort_order'),
+            Layout.db.from('shop_sizes').select('id, code, sort_order').eq('is_active', true).order('sort_order'),
+        ]);
+        if (ShopUtils.ошибка(ответы, я({ ru: 'Принты', en: 'Prints', hi: 'प्रिंट' }))) return;
+        [принтыП, цветаП, размерыП] = ответы.map(о => о.data || []);
+        if (!принтыП.length) return Layout.showNotification(я({ ru: 'Принтов пока нет — заведите в «Товарах» кнопкой «Новый принт»', en: 'No prints yet — add one in Items', hi: 'अभी प्रिंट नहीं' }), 'warning');
+        $('#rpPrint').innerHTML = принтыП.map(п => `<option value="${п.id}">${e(п.name_ru)}</option>`).join('');
+        выбратьПринтП();
+        receivePrint.showModal();
+    }
+
+    function выбратьПринтП() {
+        const id = $('#rpPrint').value;
+        const клетки = товары.filter(т => т.print_id === id);
+        строкиП = [...new Set(клетки.map(к => к.color_id))]
+            .sort((a, b) => (цветаП.find(c => c.id === a)?.sort_order ?? 0) - (цветаП.find(c => c.id === b)?.sort_order ?? 0));
+        рисоватьПринтП();
+    }
+
+    function рисоватьПринтП() {
+        const id = $('#rpPrint').value;
+        const было = {};
+        document.querySelectorAll('[data-rp]').forEach(вв => { if (вв.value) было[вв.dataset.rp] = вв.value; });
+        $('#rpGrid').innerHTML = `<thead><tr><th>${я({ ru: 'Цвет', en: 'Colour', hi: 'रंग' })}</th>${размерыП.map(р => `<th class="text-center">${e(р.code)}</th>`).join('')}</tr></thead>
+            <tbody>${строкиП.map(ц => {
+                const c = цветаП.find(x => x.id === ц) || {};
+                return `<tr><td class="whitespace-nowrap">${e(c.name_ru)}</td>${размерыП.map(р => {
+                    const есть = товары.some(т => т.print_id === id && т.color_id === ц && т.size_id === р.id);
+                    const к = `${ц}|${р.id}`;
+                    return `<td><input class="input input-bordered input-xs w-14 text-right nums ${есть ? '' : 'border-dashed'}" inputmode="numeric" data-rp="${к}" value="${e(было[к] || '')}"
+                        title="${есть ? '' : я({ ru: 'Такого размера ещё нет — появится в карточке принта', en: 'New size — will be added to the print', hi: 'नया साइज़' })}"></td>`;
+                }).join('')}</tr>`;
+            }).join('') || `<tr><td colspan="${размерыП.length + 1}" class="opacity-60 text-center">${я({ ru: 'Выберите цвет, который пришёл', en: 'Choose the colour that arrived', hi: 'आया हुआ रंग चुनें' })}</td></tr>`}</tbody>`;
+        $('#rpColor').innerHTML = `<option value="">${я({ ru: '+ Цвет…', en: '+ Colour…', hi: '+ रंग…' })}</option>` +
+            цветаП.filter(c => !строкиП.includes(c.id)).map(c => `<option value="${c.id}">${e(c.name_ru)}</option>`).join('');
+    }
+
+    async function принятьПринт() {
+        const id = $('#rpPrint').value;
+        const п = принтыП.find(x => x.id === id);
+        const нужно = [...document.querySelectorAll('[data-rp]')]
+            .map(вв => ({ к: вв.dataset.rp, кол: parseFloat(вв.value.replace(',', '.')) }))
+            .filter(x => x.кол > 0);
+        if (!нужно.length) return Layout.showNotification(t('shop_enter_qty') === 'shop_enter_qty' ? 'Впишите количество' : t('shop_enter_qty'), 'warning');
+
+        const нет = нужно.filter(x => { const [ц, р] = x.к.split('|'); return !товары.some(т => т.print_id === id && т.color_id === ц && т.size_id === р); });
+        if (нет.length) {
+            const образец = товары.find(т => т.print_id === id);
+            const { data, error } = await Layout.db.from('shop_items').insert(нет.map(x => {
+                const [ц, р] = x.к.split('|');
+                return { print_id: id, color_id: ц, size_id: р, name_ru: п.name_ru, price: Number(п.price) || 0,
+                    source: вид === 'own' ? 'own' : вид, min_qty: образец?.min_qty ?? 0, is_active: true };
+            })).select('id, name_ru, source, price, category_id, photo_url, sample_photo_url, needs_rework, print_id, color_id, size_id');
+            if (error) return Layout.handleError(error, я({ ru: 'Новые размеры принта', en: 'New print sizes', hi: 'नए साइज़' }));
+            товары.push(...data);
+        }
+
+        строки = строки.filter(с => с.название.trim() || с.item_id);
+        for (const x of нужно) {
+            const [ц, р] = x.к.split('|');
+            const т = товары.find(т => т.print_id === id && т.color_id === ц && т.size_id === р);
+            строки.push({ ...пустаяСтрока(), название: т.name_ru, item_id: т.id, qty: String(x.кол),
+                цена: String(Number(т.price) || ''), cost: прошлыеЦены[т.id] ? String(прошлыеЦены[т.id]) : '' });
+        }
+        receivePrint.close();
+        рисоватьСтроки();
     }
 
     async function init() {

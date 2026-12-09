@@ -28,6 +28,10 @@
         .photo-prev { width: 132px; aspect-ratio: 3 / 2; border-radius: 10px; overflow: hidden; flex: none;
                       display: grid; place-items: center; }
         .photo-prev img { width: 100%; height: 100%; object-fit: cover; }
+        /* карточка принта: образец цвета и сетка «цвет × размер» */
+        .sw { width: 12px; height: 12px; border-radius: 50%; display: inline-block; vertical-align: -1px;
+              border: 1px solid rgba(0,0,0,.2); }
+        #pGrid th, #pGrid td { padding: 4px 3px; }
         /* «В продаже» переключателем (ВГ 09.12): включён — зелёный, выключен — красный; подпись меняется тоже */
         #fActiveBox { border: 1px solid; border-radius: var(--rounded-btn, .5rem); padding: .6rem .75rem; }
         #fActiveBox.on  { background: oklch(var(--su) / .12); border-color: oklch(var(--su) / .5); color: oklch(var(--su)); }
@@ -49,7 +53,8 @@
                 <h1 class="text-2xl font-bold" data-i18n="shop_items_title">Товары магазина</h1>
                 <p class="text-sm opacity-60" data-i18n="shop_items_hint">Цена одна на все партии: меняете здесь — меняется на кассе.</p>
             </div>
-            <button class="btn btn-sm ml-auto" id="newItem" data-permission="shop_receive"
+            <button class="btn btn-sm btn-outline ml-auto" id="newPrint" data-permission="shop_receive">Новый принт</button>
+            <button class="btn btn-sm" id="newItem" data-permission="shop_receive"
                     style="background: var(--current-color); color: #fff;" data-i18n="shop_new_item">Новый товар</button>
         </div>
 
@@ -97,6 +102,7 @@
                         <select class="select select-bordered" id="fCat"></select>
                     </label>
                 </div>
+                <span class="text-xs opacity-70" id="fCellHint" hidden></span>
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
                     <label class="form-control">
                         <div class="label py-1"><span class="label-text text-sm" data-i18n="shop_sale_price">Цена продажи, ₹</span></div>
@@ -169,6 +175,69 @@
         <form method="dialog" class="modal-backdrop"><button data-i18n="close">закрыть</button></form>
     </dialog>
 
+    <!-- карточка принта (ВГ 09.12): фото «Перед»/«Спина» и сетка «цвет × размер» -->
+    <dialog id="printModal" class="modal">
+        <div class="modal-box max-w-2xl">
+            <h3 class="font-bold text-lg mb-4" id="pTitle">Принт</h3>
+            <div class="flex flex-col gap-3">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <label class="form-control">
+                        <div class="label py-1"><span class="label-text text-sm">Название</span></div>
+                        <input type="text" class="input input-bordered" id="pName" placeholder="Giriraj Rocks!">
+                    </label>
+                    <label class="form-control">
+                        <div class="label py-1"><span class="label-text text-sm">English</span></div>
+                        <input type="text" class="input input-bordered" id="pNameEn">
+                    </label>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <label class="form-control">
+                        <div class="label py-1"><span class="label-text text-sm" data-i18n="shop_sale_price">Цена продажи, ₹</span></div>
+                        <input type="number" min="0" class="input input-bordered nums" id="pPrice">
+                    </label>
+                    <label class="form-control">
+                        <div class="label py-1"><span class="label-text text-sm" data-i18n="shop_category">Категория</span></div>
+                        <select class="select select-bordered" id="pCat"></select>
+                    </label>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div class="form-control">
+                        <div class="label py-1"><span class="label-text text-sm" id="pFrontLabel">Перед</span></div>
+                        <label class="photo-prev bg-base-200 cursor-pointer w-full" id="pPrev_front" for="pFile_front"></label>
+                        <label class="btn btn-xs btn-outline mt-1 self-start">Фото<input type="file" id="pFile_front" accept="image/*" hidden></label>
+                    </div>
+                    <div class="form-control">
+                        <div class="label py-1"><span class="label-text text-sm" id="pBackLabel">Спина</span></div>
+                        <label class="photo-prev bg-base-200 cursor-pointer w-full" id="pPrev_back" for="pFile_back"></label>
+                        <label class="btn btn-xs btn-outline mt-1 self-start">Фото<input type="file" id="pFile_back" accept="image/*" hidden></label>
+                    </div>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="table table-xs" id="pGrid"></table>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <select aria-label="Добавить цвет" class="select select-bordered select-sm" id="pAddColor"></select>
+                </div>
+                <div class="flex flex-wrap items-end gap-2" id="pNewColor" hidden>
+                    <input type="text" class="input input-bordered input-sm w-36" id="pColorRu" placeholder="Белая">
+                    <input type="text" class="input input-bordered input-sm w-36" id="pColorEn" placeholder="White">
+                    <input type="color" class="w-10 h-8" id="pColorHex" value="#ffffff" aria-label="Цвет">
+                    <button type="button" class="btn btn-sm" id="pColorAdd">Добавить</button>
+                </div>
+                <span class="text-xs opacity-60" id="pGridHint"></span>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" class="checkbox checkbox-sm" id="pActive" checked>
+                    <span class="label-text text-sm" data-i18n="shop_on_sale">В продаже</span>
+                </label>
+            </div>
+            <div class="modal-action">
+                <button class="btn btn-ghost" onclick="printModal.close()" data-i18n="cancel">Отмена</button>
+                <button class="btn" id="pSave" style="background: var(--current-color); color: #fff;" data-i18n="save">Сохранить</button>
+            </div>
+        </div>
+        <form method="dialog" class="modal-backdrop"><button data-i18n="close">закрыть</button></form>
+    </dialog>
+
     <div id="footer-placeholder"></div>
 
     <script src="../js/config.js?v=5"></script>
@@ -179,7 +248,9 @@
     <script src="../js/translit.js"></script>
     <script src="../js/shop-utils.js?v=3"></script>
     <script src="../js/photo-editor.js?v=1"></script>
-    <script src="../js/pages/shop-items.js?v=17"></script>
+    <script src="../js/auto-translate.js"></script>
+    <script src="../js/pages/shop-print-card.js?v=1"></script>
+    <script src="../js/pages/shop-items.js?v=18"></script>
     <script>
         async function init() {
             await Layout.init({ module: 'shop', menuId: 'shop_goods', itemId: 'shop_items' });

@@ -27,6 +27,10 @@
         .till-grid { display: grid; grid-template-columns: minmax(0, 1fr) 352px; gap: 16px; align-items: start; }
         @media (max-width: 900px) { .till-grid { grid-template-columns: minmax(0, 1fr); padding-bottom: 86px; } }
 
+        /* выбор принта: цвет → размер (ВГ 09.12) */
+        .pp-shot { aspect-ratio: 3 / 2; width: 100%; border-radius: 10px; overflow: hidden; display: grid; place-items: center; }
+        .pp-shot img { width: 100%; height: 100%; object-fit: cover; }
+        .sw { width: 12px; height: 12px; border-radius: 50%; display: inline-block; border: 1px solid rgba(0,0,0,.2); }
         .goods { display: grid; grid-template-columns: repeat(auto-fill, minmax(152px, 1fr)); gap: 10px; }
         @media (max-width: 430px) { .goods { grid-template-columns: repeat(2, 1fr); gap: 9px; } }
 
@@ -126,6 +130,22 @@
         </div>
     </main>
 
+    <dialog id="printPick" class="modal">
+        <div class="modal-box max-w-md">
+            <h3 class="font-bold text-lg mb-3" id="ppTitle"></h3>
+            <div class="pp-shot bg-base-200" id="ppShot"></div>
+            <div class="flex gap-1 mt-2" id="ppSides"></div>
+            <div class="flex flex-wrap gap-2 mt-3" id="ppColors"></div>
+            <div class="flex flex-wrap gap-2 mt-3" id="ppSizes"></div>
+            <div class="text-sm mt-3 nums" id="ppLine"></div>
+            <div class="modal-action">
+                <button class="btn btn-ghost" onclick="printPick.close()" data-i18n="cancel">Отмена</button>
+                <button class="btn" id="ppAdd" style="background: var(--current-color); color: #fff;">В чек</button>
+            </div>
+        </div>
+        <form method="dialog" class="modal-backdrop"><button data-i18n="close">закрыть</button></form>
+    </dialog>
+
     <div id="offlineChip" class="offline-chip badge badge-warning gap-2 py-3" hidden></div>
     <div id="footer-placeholder"></div>
 
@@ -135,7 +155,7 @@
     <script src="../js/layout.js?v=136"></script>
     <script src="../js/auth-check.js?v=18"></script>
     <script src="../js/shop-utils.js?v=3"></script>
-    <script src="../js/pages/shop-till.js?v=11"></script>
+    <script src="../js/pages/shop-till.js?v=12"></script>
     <script>
         async function init() {
             await Layout.init({ module: 'shop', menuId: 'shop_sales', itemId: 'shop_till' });

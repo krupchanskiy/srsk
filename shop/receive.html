@@ -107,6 +107,7 @@
 
                 <div class="flex flex-wrap items-center gap-3">
                     <button class="btn btn-sm btn-outline" id="addRow" data-i18n="shop_add_row">Добавить строку</button>
+                    <button class="btn btn-sm btn-outline" id="addPrint">Принт: цвет × размер</button>
                     <button class="btn btn-sm" id="saveRec" data-permission="shop_receive"
                             style="background: var(--current-color); color: #fff;" data-i18n="shop_accept_goods">Принять</button>
                     <span class="text-sm opacity-60" id="recTotal"></span>
@@ -132,6 +133,22 @@
             </div>
         </div>
     </main>
+
+    <!-- приход принта (ВГ 09.12): количества по клеткам «цвет × размер» -->
+    <dialog id="receivePrint" class="modal">
+        <div class="modal-box max-w-2xl">
+            <h3 class="font-bold text-lg mb-3">Принт: цвет × размер</h3>
+            <select class="select select-bordered select-sm w-full mb-3" id="rpPrint" aria-label="Принт"></select>
+            <div class="overflow-x-auto"><table class="table table-xs" id="rpGrid"></table></div>
+            <select class="select select-bordered select-sm mt-2" id="rpColor" aria-label="Цвет"></select>
+            <p class="text-xs opacity-60 mt-2">Новый цвет заводится в карточке принта («Товары»). Пунктирная клетка — такого размера ещё нет: появится в принте с этим приходом.</p>
+            <div class="modal-action">
+                <button class="btn btn-ghost" onclick="receivePrint.close()" data-i18n="cancel">Отмена</button>
+                <button class="btn" id="rpGo" style="background: var(--current-color); color: #fff;">Добавить в приход</button>
+            </div>
+        </div>
+        <form method="dialog" class="modal-backdrop"><button data-i18n="close">закрыть</button></form>
+    </dialog>
 
     <dialog id="ownerModal" class="modal">
         <div class="modal-box">
@@ -175,7 +192,7 @@
     <script src="../js/shop-utils.js?v=3"></script>
     <script src="../js/photo-editor.js?v=1"></script>
     <script src="../js/shop-suppliers-card.js?v=1"></script>
-    <script src="../js/pages/shop-receive.js?v=10"></script>
+    <script src="../js/pages/shop-receive.js?v=11"></script>
     <script>
         async function init() {
             await Layout.init({ module: 'shop', menuId: 'shop_goods', itemId: 'shop_receive' });

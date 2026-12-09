@@ -107,8 +107,12 @@ const ShopInventory = (() => {
             const ответ = await Layout.db.from('shop_v_inventory_items')
                 .select('*').eq('inventory_id', ведомость.id);
             if (ShopUtils.ошибка(ответ, t('shop_err_load_sheet'))) return false;
+            // клетки принта (ВГ 09.12) идут подряд под его заголовком: цвет, потом размер
+            const имяСорт = с => с.print_id ? Layout.getName({ name_ru: с.print_ru, name_en: с.print_en, name_hi: с.print_hi }) : Layout.getName(с);
             строки = (ответ.data || []).sort((a, b) =>
-                (Layout.getName(a) || '').localeCompare(Layout.getName(b) || '', 'ru'));
+                (имяСорт(a) || '').localeCompare(имяСорт(b) || '', 'ru')
+                || (a.print_id || '').localeCompare(b.print_id || '')
+                || (a.color_order ?? 0) - (b.color_order ?? 0) || (a.size_order ?? 0) - (b.size_order ?? 0));
             читатьЧерновик();
             // товар убрали из ведомости или строку уже сохранили с другого устройства теми же цифрами
             for (const id of Object.keys(черновик)) {
@@ -144,6 +148,9 @@ const ShopInventory = (() => {
             const да = виден(с);
             if (tr) tr.style.display = да ? '' : 'none';
             if (да) есть++;
+        });
+        document.querySelectorAll('[data-print-head]').forEach(tr => {
+            tr.style.display = строки.some(с => с.print_id === tr.dataset.printHead && виден(с)) ? '' : 'none';
         });
         const нет = $('#invNone');
         if (нет) нет.style.display = есть ? 'none' : '';
@@ -214,7 +221,7 @@ const ShopInventory = (() => {
                         <th class="text-right">${t('shop_actual')}</th><th class="text-right">${t('shop_difference')}</th>
                         <th>${t('reason')}</th><th>${t('shop_at_whose_cost')}</th><th></th>
                     </tr></thead>
-                    <tbody>${строки.map(рисоватьСтроку).join('')}</tbody>
+                    <tbody>${строки.map((с, i) => заголовокПринта(с, строки[i - 1]) + рисоватьСтроку(с)).join('')}</tbody>
                 </table>
             </div>
             <div class="text-center opacity-60 py-6" id="invNone" style="display:none;">${тз('shop_nothing_found')}</div>`;
@@ -236,6 +243,18 @@ const ShopInventory = (() => {
             : 'bg-error text-error-content';
         return плашка(цвет, `${тз('shop_counted_on')} ${дата(когда)}${
             дней > 0 ? ` · ${дней} ${тз('shop_days_ago')}` : ''}${дней > 7 ? ` · ${тз('shop_count_due')}` : ''}`);
+    }
+
+    // заголовок принта над его клетками; сами клетки считаются каждая отдельно
+    function заголовокПринта(с, пред) {
+        if (!с.print_id || пред?.print_id === с.print_id) return '';
+        const всего = строки.filter(x => x.print_id === с.print_id).length;
+        return `<tr data-print-head="${с.print_id}" class="bg-base-200"><td colspan="7" class="font-semibold">
+            <div class="flex items-center gap-3">
+                ${с.print_photo_url ? `<img class="w-12 h-8 object-cover rounded" src="${e(ShopUtils.миниатюра(с.print_photo_url, 96, 64))}" alt="" loading="lazy">` : ''}
+                <span>${e(Layout.getName({ name_ru: с.print_ru, name_en: с.print_en, name_hi: с.print_hi }))}</span>
+                <span class="text-xs font-normal opacity-60">${поЯзыку({ ru: `принт · ${всего} клеток «цвет × размер», каждую считаем отдельно`, en: `print · ${всего} colour × size cells, count each`, hi: `प्रिंट · ${всего} सेल` })}</span>
+            </div></td></tr>`;
     }
 
     function рисоватьСтроку(с) {

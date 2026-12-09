@@ -30,6 +30,8 @@ const ShopTill = (() => {
     };
 
     let товары = [], категории = [], цели = [], курсы = {}, сменаId = null;
+    // принты одежды (ВГ 09.12): клетка «цвет × размер» — обычный товар, на кассе принт — одна плитка
+    let принты = [], цвета = [], размеры = [], выбор = { принт: null, цвет: null, размер: null };
     let состояние = {
         кат: null, поиск: '', корзина: [], валюта: 'INR', получено: '', доплата: null, мелкие: null,
         скидка: 0, причина: null, дар: 0, цель: null, раскрыт: false,
@@ -101,8 +103,8 @@ const ShopTill = (() => {
 
     // ---------- загрузка ----------
     async function загрузить() {
-        const [{ data: ит, error: ош }, { data: ост }, { data: кат }, { data: ц }, { data: кур }] = await Promise.all([
-            Layout.db.from('shop_items').select('id, name_ru, name_en, name_hi, translit, price, source, photo_url, sample_photo_url, category_id, unit')
+        const [{ data: ит, error: ош }, { data: ост }, { data: кат }, { data: ц }, { data: кур }, пр, цв, рз] = await Promise.all([
+            Layout.db.from('shop_items').select('id, name_ru, name_en, name_hi, translit, price, source, photo_url, sample_photo_url, category_id, unit, print_id, color_id, size_id')
                 .eq('is_active', true).order('name_ru'),
             Layout.db.from('shop_v_stock').select('item_id, qty'),
             Layout.db.from('shop_categories').select('id, name_ru, name_en, name_hi, sort_order').eq('is_active', true).order('sort_order'),
@@ -110,9 +112,15 @@ const ShopTill = (() => {
             // курс один на всю систему — тот, что ведёт казначей; продавцу финмодуль
             // закрыт, поэтому действующие курсы отдаёт функция магазина
             Layout.db.rpc('shop_rates_today'),
+            Layout.db.from('shop_prints').select('id, name_ru, name_en, name_hi, translit, price, photo_front_url, photo_back_url, category_id').eq('is_active', true),
+            Layout.db.from('shop_colors').select('id, name_ru, name_en, name_hi, hex, sort_order').order('sort_order'),
+            Layout.db.from('shop_sizes').select('id, code, sort_order').order('sort_order'),
         ]);
 
         if (ош) throw ош;
+        const ошП = [пр, цв, рз].find(r => r.error);
+        if (ошП) throw ошП.error;
+        принты = пр.data || []; цвета = цв.data || []; размеры = рз.data || [];
 
         категории = кат || [];
         цели = ц || [];
@@ -126,7 +134,7 @@ const ShopTill = (() => {
         курсы = { INR: 1 };
         (кур || []).forEach(r => { курсы[r.currency_code] = Number(r.rate); });
 
-        писать(КЛЮЧ_КЭША, { товары, категории, цели, курсы, сохранено: Date.now() });
+        писать(КЛЮЧ_КЭША, { товары, категории, цели, курсы, принты, цвета, размеры, сохранено: Date.now() });
 
         // товар сняли с продажи, пока он лежал в чеке: убираем его из чека,
         // иначе отрисовка чека падала, и касса вставала до перезагрузки
@@ -141,6 +149,7 @@ const ShopTill = (() => {
         const c = читать(КЛЮЧ_КЭША, null);
         if (!c) return false;
         ({ товары, категории, цели, курсы } = c);
+        принты = c.принты || []; цвета = c.цвета || []; размеры = c.размеры || [];
         состояние.цель = состояние.цель || цели[0]?.id || null;
         return true;
     }
@@ -237,31 +246,57 @@ const ShopTill = (() => {
             : [...частые, ...товары.filter(i => !порядок.includes(i.id))].slice(0, 8);
     }
 
+    // клетки принта показываются одной плиткой принта (на месте первой встреченной клетки)
+    function свернуть(список) {
+        const были = new Set();
+        return список.flatMap(i => {
+            // принта нет в справочнике (старый офлайн-кэш) — клетка показывается как товар
+            const п = i.print_id && плиткаПринта(i.print_id);
+            if (!п) return [i];
+            if (были.has(i.print_id)) return [];
+            были.add(i.print_id);
+            return [п];
+        });
+    }
+
+    function плиткаПринта(id) {
+        const п = принты.find(x => x.id === id);
+        const клетки = товары.filter(i => i.print_id === id);
+        if (!п || !клетки.length) return null;
+        const цены = клетки.map(к => к.price);
+        return { принт: true, id, имя: Layout.getName(п), клетки, кат: клетки[0].кат,
+            photo_url: п.photo_front_url || клетки.find(к => к.photo_url)?.photo_url,
+            остаток: клетки.reduce((s, к) => s + Math.max(к.остаток, 0), 0),
+            мин: Math.min(...цены), макс: Math.max(...цены), source: клетки[0].source,
+            поиск: [п.name_ru, п.name_en, п.name_hi, п.translit] };
+    }
+
     function видимые() {
         const q = мелко(состояние.поиск.trim());
         const вКат = !состояние.кат || состояние.кат === ВСЕ_ТОВАРЫ ? товары
             : товары.filter(i => i.кат === состояние.кат);
         if (q) {
-            return вКат.filter(i => [i.name_ru, i.name_en, i.name_hi, i.translit].some(и => мелко(и).includes(q)));
+            return свернуть(вКат.filter(i => [i.name_ru, i.name_en, i.name_hi, i.translit].some(и => мелко(и).includes(q))));
         }
-        if (!состояние.кат) return ходовые();
-        return вКат;
+        if (!состояние.кат) return свернуть(ходовые());
+        return свернуть(вКат);
     }
 
     function рисоватьЧипы() {
-        const сколько = к => товары.filter(i => i.кат === к).length;
+        const сколько = к => свернуть(товары.filter(i => i.кат === к)).length;
         const имена = [...категории.map(k => Layout.getName(k)), ...(товары.some(i => i.кат === '—') ? ['—'] : [])]
             .filter(к => сколько(к));
         if (состояние.кат && состояние.кат !== ВСЕ_ТОВАРЫ && !имена.includes(состояние.кат)) состояние.кат = null;
         const вар = (з, текст) => `<option value="${e(з)}" ${(состояние.кат || '') === з ? 'selected' : ''}>${e(текст)}</option>`;
         $('#chips').innerHTML = вар('', ВСЕ())
-            + вар(ВСЕ_ТОВАРЫ, `${тз('shop_all_categories', 'Все категории')} (${товары.length})`)
+            + вар(ВСЕ_ТОВАРЫ, `${тз('shop_all_categories', 'Все категории')} (${свернуть(товары).length})`)
             + имена.map(к => вар(к, `${к === '—' ? тз('shop_no_category', 'Без категории') : к} (${сколько(к)})`)).join('');
     }
 
     function рисоватьСетку() {
         const вКорзине = id => (состояние.корзина.find(p => p.id === id) || {}).кол || 0;
         $('#goods').innerHTML = видимые().map(i => {
+            if (i.принт) return рисоватьПлиткуПринта(i);
             const n = вКорзине(i.id);
             const мало = i.остаток > 0 && i.остаток <= 5;
             const нет = i.остаток <= 0;
@@ -280,6 +315,64 @@ const ShopTill = (() => {
             </button>`;
         }).join('') || `<div class="col-span-full text-center opacity-60 py-10">${t('shop_nothing_found')}</div>`;
         $('#clearQ').hidden = !состояние.поиск;
+    }
+
+    function рисоватьПлиткуПринта(п) {
+        const n = состояние.корзина.filter(x => товар(x.id)?.print_id === п.id).reduce((s, x) => s + x.кол, 0);
+        return `
+            <button type="button" class="tile card bg-base-100 border border-base-300 ${n ? 'picked' : ''}" data-print="${п.id}">
+                <span class="shot bg-base-200">${п.photo_url
+                    ? `<img src="${e(ShopUtils.миниатюра(п.photo_url, 360, 240))}" alt="" loading="lazy">`
+                    : `<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round">${РИСУНКИ['Ткани']}</svg>`}</span>
+                ${n ? `<span class="badge-n nums">${n}</span>` : ''}
+                <span class="nm">${e(п.имя)}</span>
+                <span class="left nums ${п.остаток <= 0 ? 'text-warning font-semibold' : 'opacity-60'}">
+                    ${п.остаток <= 0 ? t('shop_not_in_stock') : t('shop_on_shelf') + ' ' + п.остаток}</span>
+                <span class="pr nums">${п.мин !== п.макс ? поЯзыку({ ru: 'от ', en: 'from ', hi: '' }) : ''}${деньги(п.мин)}</span>
+            </button>`;
+    }
+
+    // ---------- выбор принт → цвет → размер ----------
+    function открытьПринт(id) {
+        выбор = { принт: id, цвет: null, размер: null, спина: false };
+        const клетки = товары.filter(i => i.print_id === id);
+        const цв = [...new Set(клетки.map(к => к.color_id))];
+        if (цв.length === 1) выбор.цвет = цв[0];        // один цвет — сразу к размерам
+        рисоватьВыбор();
+        printPick.showModal();
+    }
+
+    function рисоватьВыбор() {
+        const п = принты.find(x => x.id === выбор.принт);
+        const клетки = товары.filter(i => i.print_id === выбор.принт);
+        const порядокЦв = id => цвета.find(c => c.id === id)?.sort_order ?? 0;
+        const порядокРз = id => размеры.find(r => r.id === id)?.sort_order ?? 0;
+        const цв = [...new Set(клетки.map(к => к.color_id))].sort((a, b) => порядокЦв(a) - порядокЦв(b));
+        const кЦвета = выбор.цвет ? клетки.filter(к => к.color_id === выбор.цвет).sort((a, b) => порядокРз(a.size_id) - порядокРз(b.size_id)) : [];
+        const выбранная = кЦвета.find(к => к.size_id === выбор.размер);
+        // главное — «Перед»; после выбора цвета — фото этого цвета, если оно есть
+        const фотоЦвета = кЦвета.find(к => к.photo_url)?.photo_url;
+        const фото = выбор.спина ? п?.photo_back_url : (выбор.цвет && фотоЦвета && !п?.photo_front_url ? фотоЦвета : п?.photo_front_url || фотоЦвета || клетки.find(к => к.photo_url)?.photo_url);
+
+        $('#ppTitle').textContent = Layout.getName(п || {});
+        $('#ppShot').innerHTML = фото ? `<img src="${e(ShopUtils.миниатюра(фото, 600, 400))}" alt="">` : '';
+        $('#ppSides').innerHTML = п?.photo_back_url ? [false, true].map(сп => `<button type="button" class="btn btn-xs ${выбор.спина === сп ? 'btn-active' : 'btn-ghost'}" data-pp-side="${сп ? 1 : 0}">
+            ${сп ? поЯзыку({ ru: 'Спина', en: 'Back', hi: 'पीछे' }) : поЯзыку({ ru: 'Перед', en: 'Front', hi: 'सामने' })}</button>`).join('') : '';
+        $('#ppColors').innerHTML = цв.map(id => {
+            const c = цвета.find(x => x.id === id) || {};
+            const есть = клетки.filter(к => к.color_id === id).reduce((s, к) => s + Math.max(к.остаток, 0), 0);
+            return `<button type="button" class="btn btn-sm ${выбор.цвет === id ? 'btn-active border-2' : 'btn-outline'}" data-pp-color="${id}">
+                <span class="sw" style="background:${Utils.isValidColor(c.hex) ? c.hex : 'transparent'}"></span>${e(Layout.getName(c))}
+                <span class="opacity-60 nums">${есть}</span></button>`;
+        }).join('');
+        $('#ppSizes').innerHTML = выбор.цвет ? кЦвета.map(к => {
+            const р = размеры.find(x => x.id === к.size_id) || {};
+            return `<button type="button" class="btn btn-sm ${выбор.размер === к.size_id ? 'btn-active border-2' : 'btn-outline'} ${к.остаток <= 0 ? 'opacity-60' : ''}" data-pp-size="${к.size_id}">
+                ${e(р.code)} <span class="opacity-60 nums">${к.остаток}</span></button>`;
+        }).join('') : `<span class="text-sm opacity-60">${поЯзыку({ ru: 'Выберите цвет', en: 'Choose a colour', hi: 'रंग चुनें' })}</span>`;
+        $('#ppLine').textContent = выбранная ? `${выбранная.имя} — ${деньги(выбранная.price)}` : '';
+        $('#ppAdd').disabled = !выбранная;
+        $('#ppAdd').textContent = поЯзыку({ ru: 'В чек', en: 'Add to bill', hi: 'बिल में जोड़ें' });
     }
 
     // ---------- счёт ----------
@@ -603,6 +696,15 @@ const ShopTill = (() => {
             if (b.id === 'clearQ') { состояние.поиск = ''; $('#q').value = ''; $('#q').focus();
                                      рисоватьЧипы(); рисоватьСетку(); return; }
             if (b.dataset.add) return добавить(b.dataset.add);
+            if (b.dataset.print) return открытьПринт(b.dataset.print);
+            if (b.dataset.ppColor) { выбор.цвет = b.dataset.ppColor; выбор.размер = null; выбор.спина = false; return рисоватьВыбор(); }
+            if (b.dataset.ppSize) { выбор.размер = b.dataset.ppSize; return рисоватьВыбор(); }
+            if (b.dataset.ppSide) { выбор.спина = b.dataset.ppSide === '1'; return рисоватьВыбор(); }
+            if (b.id === 'ppAdd') {
+                const к = товары.find(i => i.print_id === выбор.принт && i.color_id === выбор.цвет && i.size_id === выбор.размер);
+                if (к) { printPick.close(); return добавить(к.id); }
+                return;
+            }
             if (b.dataset.inc) { const p = состояние.корзина.find(x => x.id === b.dataset.inc);
                                  return задать(b.dataset.inc, (p?.кол || 0) + 1); }
             if (b.dataset.dec) { const p = состояние.корзина.find(x => x.id === b.dataset.dec);
