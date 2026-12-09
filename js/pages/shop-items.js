@@ -159,8 +159,8 @@ const ShopItems = (() => {
         $('#fMin').value = правка?.min_qty ?? 0;
         $('#fSource').value = правка?.source || 'consignment';
         $('#fActive').checked = правка ? правка.is_active : true;
-        $('#fSaleStop')?.remove();
         рисоватьПродажу();
+        рисоватьОстаток();
         $('#fRework').checked = !!правка?.needs_rework;
         $('#fSampleBox').hidden = !правка?.needs_rework;
         $('#fReworkLabel').textContent = поЯзыку({ ru: 'Товар с доработкой (нужно второе фото)',
@@ -291,11 +291,23 @@ const ShopItems = (() => {
                        hi: 'कैश पर नहीं दिखता। केवल शून्य स्टॉक पर हटाया जा सकता है' });
     }
 
-    // Снять с продажи (ВГ 09.12): при нуле — «Вы уверены?»; не ноль — переключатель остаётся включённым,
-    // ниже подсказка, как убрать остаток (база тоже не даст снять, мигр. 880)
+    // Сколько на полке и переход в инвентаризацию прямо к этому товару (ВГ 09.12)
+    function рисоватьОстаток() {
+        $('#fStockRow')?.remove();
+        if (!правка) return;
+        $('#fActiveBox').insertAdjacentHTML('beforebegin', `
+            <div class="flex items-center justify-between gap-3 flex-wrap" id="fStockRow">
+                <span>${поЯзыку({ ru: 'На полке', en: 'On the shelf', hi: 'शेल्फ पर' })}:
+                    <b class="nums ${Number(правка.остаток) < 0 ? 'text-error' : ''}">${штук(правка.остаток || 0)}</b>
+                    ${поЯзыку({ ru: 'шт.', en: 'pcs', hi: 'नग' })}</span>
+                <a class="btn btn-sm btn-outline" href="inventory.html?item=${e(правка.id)}">${поЯзыку({ ru: 'Инвентаризация', en: 'Stocktaking', hi: 'स्टॉक गिनती' })} →</a>
+            </div>`);
+    }
+
+    // Снять с продажи (ВГ 09.12): при нуле — «Вы уверены?»; не ноль — переключатель остаётся включённым
+    // и окно: убрать остаток можно в инвентаризации, кнопка ведёт к этому товару (база тоже не даст, мигр. 880)
     function сменаПродажи() {
         const поле = $('#fActive');
-        $('#fSaleStop')?.remove();
         if (поле.checked || !правка?.is_active) return рисоватьПродажу();
         const ост = Number(правка.остаток || 0);
         if (ост === 0) {
@@ -309,27 +321,35 @@ const ShopItems = (() => {
         }
         поле.checked = true;
         рисоватьПродажу();
-        const пересчёт = `<a class="link font-semibold" href="inventory.html">${поЯзыку({ ru: 'Инвентаризация', en: 'Stocktaking', hi: 'स्टॉक गिनती' })}</a>`;
         const текст = ост < 0
-            ? `<p>${поЯзыку({ ru: `В учёте минус ${штук(-ост)} — продано больше, чем принято.`,
-                              en: `Stock is ${штук(ост)} — more sold than received.`,
-                              hi: `स्टॉक ${штук(ост)} है — प्राप्त से अधिक बिका।` })}</p>
-               <p class="mt-1">${пересчёт}: ${поЯзыку({ ru: 'пересчитайте товар и напишите, откуда минус. Когда станет 0 — снимайте с продажи.',
-                              en: 'recount the item and write why it went below zero. At 0 you can take it off sale.',
-                              hi: 'सामान फिर से गिनें और माइनस का कारण लिखें। 0 होने पर हटा सकते हैं।' })}</p>`
-            : `<p>${поЯзыку({ ru: `На полке ${штук(ост)} шт. Чтобы снять с продажи, сначала уберите остаток:`,
-                              en: `${штук(ост)} on the shelf. Clear the stock first to take it off sale:`,
-                              hi: `शेल्फ पर ${штук(ост)}। बिक्री से हटाने से पहले स्टॉक हटाएँ:` })}</p>
-               <ul class="list-disc ml-5 mt-1 space-y-1">
-                 <li>${поЯзыку({ ru: 'испортился, потерялся, подарили, отдали на служение —', en: 'damaged, lost, gifted, given for service —', hi: 'खराब, खोया, उपहार, सेवा में दिया —' })}
-                     <a class="link font-semibold" href="inventory.html">${поЯзыку({ ru: 'Инвентаризация → «Списать товар»', en: 'Stocktaking → “Write off”', hi: 'स्टॉक गिनती → “बट्टे खाते”' })}</a></li>
-                 ${правка.source === 'consignment' ? `<li>${поЯзыку({ ru: 'чужой товар —', en: 'consigned item —', hi: 'दूसरे का सामान —' })}
-                     <a class="link font-semibold" href="owners.html">${поЯзыку({ ru: 'Владельцы → «Вернуть непроданное»', en: 'Owners → “Return unsold”', hi: 'मालिक → “बिना बिका लौटाएँ”' })}</a></li>` : ''}
-                 <li>${поЯзыку({ ru: 'на полке на самом деле другое число —', en: 'the shelf has a different number —', hi: 'शेल्फ पर अलग संख्या है —' })}
-                     ${пересчёт} → «${поЯзыку({ ru: 'Пересчитать', en: 'Recount', hi: 'फिर से गिनें' })}»</li>
-               </ul>`;
-        $('#fActiveBox').insertAdjacentHTML('afterend',
-            `<div class="alert alert-warning text-sm block text-left" id="fSaleStop" role="alert">${текст}</div>`);
+            ? поЯзыку({ ru: `В учёте минус ${штук(-ост)} — продано больше, чем принято. Чтобы снять с продажи, пересчитайте товар в инвентаризации и напишите, откуда минус.`,
+                        en: `Stock is ${штук(ост)} — more sold than received. To take it off sale, recount it in stocktaking and write why.`,
+                        hi: `स्टॉक ${штук(ост)} है — प्राप्त से अधिक बिका। बिक्री से हटाने के लिए स्टॉक गिनती में फिर से गिनें और कारण लिखें।` })
+            : поЯзыку({ ru: `На полке ${штук(ост)} шт. Чтобы снять с продажи, сначала уберите остаток. Сделать это можно в инвентаризации.`,
+                        en: `${штук(ост)} on the shelf. Clear the stock first to take it off sale — you can do it in stocktaking.`,
+                        hi: `शेल्फ पर ${штук(ост)}। बिक्री से हटाने से पहले स्टॉक हटाएँ — यह स्टॉक गिनती में होता है।` });
+        let окно = $('#saleStopModal');
+        if (!окно) {
+            document.body.insertAdjacentHTML('beforeend', `
+                <dialog id="saleStopModal" class="modal">
+                    <div class="modal-box">
+                        <h3 class="font-bold text-lg mb-3" id="saleStopTitle"></h3>
+                        <p id="saleStopText"></p>
+                        <div class="modal-action">
+                            <button class="btn btn-ghost" onclick="saleStopModal.close()" id="saleStopCancel"></button>
+                            <a class="btn" id="saleStopGo" style="background: var(--current-color); color: #fff;"></a>
+                        </div>
+                    </div>
+                    <form method="dialog" class="modal-backdrop"><button>close</button></form>
+                </dialog>`);
+            окно = $('#saleStopModal');
+        }
+        $('#saleStopTitle').textContent = поЯзыку({ ru: 'Снять с продажи пока нельзя', en: 'Can’t take off sale yet', hi: 'अभी बिक्री से नहीं हटा सकते' });
+        $('#saleStopText').textContent = текст;
+        $('#saleStopCancel').textContent = t('cancel');
+        $('#saleStopGo').textContent = поЯзыку({ ru: 'Перейти в инвентаризацию', en: 'Go to stocktaking', hi: 'स्टॉक गिनती पर जाएँ' });
+        $('#saleStopGo').href = `inventory.html?item=${encodeURIComponent(правка.id)}`;
+        окно.showModal();
     }
 
     function слушать() {

@@ -696,10 +696,27 @@ const ShopInventory = (() => {
         });
     }
 
+    // ?item=<id> — переход из карточки товара (ВГ 09.12): в списке только этот товар, курсор в «Факт»
+    function кТовару(id) {
+        if (!id || location.hash === '#log') return;
+        const стр = строки.find(с => с.item_id === id);
+        if (!стр) return Layout.showNotification(поЯзыку({ ru: 'Этого товара нет в инвентаризации',
+            en: 'This item is not in the stocktaking', hi: 'यह सामान स्टॉक गिनती में नहीं है' }), 'warning');
+        катФильтр = '';
+        поиск = мелко(стр.name_ru);
+        if ($('#invCat')) $('#invCat').value = '';
+        if ($('#invSearch')) $('#invSearch').value = стр.name_ru;
+        фильтровать();
+        const tr = document.querySelector(`[data-row="${id}"]`);
+        tr?.scrollIntoView({ block: 'center' });
+        tr?.querySelector('[data-fact]:not([disabled])')?.focus();
+    }
+
     async function init() {
         слушать();
         await перерисовать();
         await показатьВкладку();
+        кТовару(new URLSearchParams(location.search).get('item'));
     }
 
     return { init };
