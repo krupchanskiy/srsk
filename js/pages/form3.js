@@ -261,9 +261,9 @@ const Form3 = (() => {
         const ready = people.filter(p => !p.issues.length).length;
         const queueBar = portalOn()
             ? `<div class="alert alert-info mb-3 text-sm"><span>Портал на связи. Нажмите <b>«Заполнить на портале»</b> у человека — анкета заполнится там. После Next — закладка «ШРСК → Form III» ещё раз; после Submit — «ШРСК ← номер анкеты».</span></div>`
-            : `<div class="flex flex-wrap items-center gap-2 mb-3">
-            <button class="btn btn-sm" data-act="portal">Открыть портал</button>
-            <span class="text-sm opacity-70">На портале: New Entry → закладка <b>«ШРСК → Form III»</b> — сбоку откроется окно ШРСК со списком, там у человека «Заполнить на портале».</span>
+            : `<div class="flex flex-wrap items-center gap-3 mb-3">
+            <button class="btn btn-primary btn-lg" data-act="portal">Открыть портал FRRO</button>
+            <span class="text-sm opacity-70 max-w-md">Войдите на портал → New Entry → закладка <b>«ШРСК → Form III»</b>. Сбоку откроется окно ШРСК со списком — там у человека «Заполнить на портале».</span>
             ${people.length ? `<button class="btn btn-sm btn-ghost" data-act="queue" ${ready ? '' : 'disabled'}>Скопировать всех готовых (${ready})</button>` : ''}
             </div>`;
         document.getElementById('listSubmit').innerHTML = queueBar + (people.length ? (cntQ(people) ? table(people, 'submit') : nothingFound)
