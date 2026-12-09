@@ -561,7 +561,7 @@ const Form3 = (() => {
         ev.source.postMessage({ srskFrro: 1, type: 'submit-got' }, PORTAL);
         portalWin = ev.source;
         showTab('submit');
-        render();
+        load();   // свежий список: кого-то могли подать из другого окна
     }
 
     // Очередь: все готовые к подаче одним копированием; на портале закладка предлагает их по одному
@@ -1276,6 +1276,17 @@ const Form3 = (() => {
         await takeSubmittedFromHash();
         window.addEventListener('hashchange', takeSubmittedFromHash);
         window.addEventListener('message', onPortalMessage);
+        // Окно сбоку живёт долго, а подают и отмечают из других окон — при переключении сюда список
+        // перечитывается (ВГ 09.12: окно показывало уже поданную). Не чаще раза в 20 с и не поверх открытой карточки
+        let loadedAt = Date.now();
+        const refresh = () => {
+            if (document.hidden || Date.now() - loadedAt < 20000) return;
+            if (document.querySelector('dialog[open]')) return;
+            loadedAt = Date.now();
+            load();
+        };
+        window.addEventListener('focus', refresh);
+        document.addEventListener('visibilitychange', refresh);
         const onHash = () => { if (location.hash === '#frro-submit') showTab('submit'); };
         window.addEventListener('hashchange', onHash);
         onHash();
