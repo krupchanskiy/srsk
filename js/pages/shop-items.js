@@ -159,6 +159,7 @@ const ShopItems = (() => {
         $('#fMin').value = правка?.min_qty ?? 0;
         $('#fSource').value = правка?.source || 'consignment';
         $('#fActive').checked = правка ? правка.is_active : true;
+        $('#fSaleStop')?.remove();
         рисоватьПродажу();
         $('#fRework').checked = !!правка?.needs_rework;
         $('#fSampleBox').hidden = !правка?.needs_rework;
@@ -290,6 +291,47 @@ const ShopItems = (() => {
                        hi: 'कैश पर नहीं दिखता। केवल शून्य स्टॉक पर हटाया जा सकता है' });
     }
 
+    // Снять с продажи (ВГ 09.12): при нуле — «Вы уверены?»; не ноль — переключатель остаётся включённым,
+    // ниже подсказка, как убрать остаток (база тоже не даст снять, мигр. 880)
+    function сменаПродажи() {
+        const поле = $('#fActive');
+        $('#fSaleStop')?.remove();
+        if (поле.checked || !правка?.is_active) return рисоватьПродажу();
+        const ост = Number(правка.остаток || 0);
+        if (ост === 0) {
+            if (!confirm(поЯзыку({
+                ru: `Вы уверены, что хотите снять «${правка.name_ru}» с продажи? На кассе он пропадёт.`,
+                en: `Take “${правка.name_en || правка.name_ru}” off sale? It will disappear from the till.`,
+                hi: `क्या आप “${правка.name_hi || правка.name_ru}” को बिक्री से हटाना चाहते हैं? यह कैश पर नहीं दिखेगा।` }))) {
+                поле.checked = true;
+            }
+            return рисоватьПродажу();
+        }
+        поле.checked = true;
+        рисоватьПродажу();
+        const пересчёт = `<a class="link font-semibold" href="inventory.html">${поЯзыку({ ru: 'Инвентаризация', en: 'Stocktaking', hi: 'स्टॉक गिनती' })}</a>`;
+        const текст = ост < 0
+            ? `<p>${поЯзыку({ ru: `В учёте минус ${штук(-ост)} — продано больше, чем принято.`,
+                              en: `Stock is ${штук(ост)} — more sold than received.`,
+                              hi: `स्टॉक ${штук(ост)} है — प्राप्त से अधिक बिका।` })}</p>
+               <p class="mt-1">${пересчёт}: ${поЯзыку({ ru: 'пересчитайте товар и напишите, откуда минус. Когда станет 0 — снимайте с продажи.',
+                              en: 'recount the item and write why it went below zero. At 0 you can take it off sale.',
+                              hi: 'सामान फिर से गिनें और माइनस का कारण लिखें। 0 होने पर हटा सकते हैं।' })}</p>`
+            : `<p>${поЯзыку({ ru: `На полке ${штук(ост)} шт. Чтобы снять с продажи, сначала уберите остаток:`,
+                              en: `${штук(ост)} on the shelf. Clear the stock first to take it off sale:`,
+                              hi: `शेल्फ पर ${штук(ост)}। बिक्री से हटाने से पहले स्टॉक हटाएँ:` })}</p>
+               <ul class="list-disc ml-5 mt-1 space-y-1">
+                 <li>${поЯзыку({ ru: 'испортился, потерялся, подарили, отдали на служение —', en: 'damaged, lost, gifted, given for service —', hi: 'खराब, खोया, उपहार, सेवा में दिया —' })}
+                     <a class="link font-semibold" href="inventory.html">${поЯзыку({ ru: 'Инвентаризация → «Списать товар»', en: 'Stocktaking → “Write off”', hi: 'स्टॉक गिनती → “बट्टे खाते”' })}</a></li>
+                 ${правка.source === 'consignment' ? `<li>${поЯзыку({ ru: 'чужой товар —', en: 'consigned item —', hi: 'दूसरे का सामान —' })}
+                     <a class="link font-semibold" href="owners.html">${поЯзыку({ ru: 'Владельцы → «Вернуть непроданное»', en: 'Owners → “Return unsold”', hi: 'मालिक → “बिना बिका लौटाएँ”' })}</a></li>` : ''}
+                 <li>${поЯзыку({ ru: 'на полке на самом деле другое число —', en: 'the shelf has a different number —', hi: 'शेल्फ पर अलग संख्या है —' })}
+                     ${пересчёт} → «${поЯзыку({ ru: 'Пересчитать', en: 'Recount', hi: 'फिर से गिनें' })}»</li>
+               </ul>`;
+        $('#fActiveBox').insertAdjacentHTML('afterend',
+            `<div class="alert alert-warning text-sm block text-left" id="fSaleStop" role="alert">${текст}</div>`);
+    }
+
     function слушать() {
         document.addEventListener('click', ev => {
             const b = ev.target.closest('button');
@@ -321,7 +363,7 @@ const ShopItems = (() => {
             рисоватьОбразец();
             рисоватьФото();
         });
-        $('#fActive').addEventListener('change', рисоватьПродажу);
+        $('#fActive').addEventListener('change', сменаПродажи);
         $('#fRework').addEventListener('change', ev => {
             $('#fSampleBox').hidden = !ev.target.checked;
             рисоватьФото();
