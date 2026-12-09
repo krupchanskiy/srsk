@@ -262,8 +262,8 @@ const Form3 = (() => {
         const queueBar = portalOn()
             ? `<div class="alert alert-info mb-3 text-sm"><span>Портал на связи. Нажмите <b>«Заполнить на портале»</b> у человека — анкета заполнится там. После Next — закладка «ШРСК → Form III» ещё раз; после Submit — «ШРСК ← номер анкеты».</span></div>`
             : `<div class="flex flex-wrap items-center gap-2 mb-3">
-            <a class="btn btn-sm btn-primary" href="${PORTAL}/formIII/" target="_blank" rel="noopener">Открыть портал</a>
-            <span class="text-sm opacity-70">На портале: New Entry → закладка <b>«ШРСК → Form III»</b> — сбоку откроется окно ШРСК, там «Заполнить на портале».</span>
+            <button class="btn btn-sm" data-act="portal">Открыть портал</button>
+            <span class="text-sm opacity-70">Нажмите <b>«Заполнить на портале»</b> у человека → на портале New Entry → закладка <b>«ШРСК → Form III»</b> — анкета заполнится сама.</span>
             ${people.length ? `<button class="btn btn-sm btn-ghost" data-act="queue" ${ready ? '' : 'disabled'}>Скопировать всех готовых (${ready})</button>` : ''}
             </div>`;
         document.getElementById('listSubmit').innerHTML = queueBar + (people.length ? (cntQ(people) ? table(people, 'submit') : nothingFound)
@@ -308,7 +308,7 @@ const Form3 = (() => {
                 : `<span class="font-mono">${e(p.entry.form3_id || '—')}</span> <span class="text-xs opacity-70">${fmtDate(DateUtils.toISO(new Date(p.entry.submitted_at)))}</span>`;
             return `<tr class="f3-row" data-open="${kind}:${i}">
                 <td><div class="font-medium">${e(nameOf(p.v))}</div><div class="text-xs opacity-70">${e(p.v.citizenship || '')} · ${e(placeOf(p))}</div>
-                    ${kind === 'submit' && !issues.length && portalOn() ? `<button class="btn btn-sm btn-primary mt-1 whitespace-nowrap" data-fill="${i}" title="Заполнить анкету этого человека на портале">Заполнить на портале</button>` : ''}</td>
+                    ${kind === 'submit' && !issues.length ? `<button class="btn btn-sm btn-primary mt-1 whitespace-nowrap" data-fill="${i}" title="Заполнить анкету этого человека на портале">Заполнить на портале</button>` : ''}</td>
                 <td class="whitespace-nowrap">${fmtDate(p.stay.check_in)}${p.arrival.time ? ' ' + e(p.arrival.time) : ''} → ${fmtDate(expectedCheckout(p))}</td>
                 <td>${kind === 'submit' ? deadlineBadge(p) : ''}</td>
                 ${kind === 'submit' ? `<td><button class="btn btn-xs btn-ghost whitespace-nowrap" data-already="${i}" title="Анкета уже подана на портале раньше — убрать из списка">Уже подана</button></td>` : '<td></td>'}
@@ -528,10 +528,24 @@ const Form3 = (() => {
     }
 
     // Окно ШРСК открыто закладкой с портала: данные уходят туда напрямую (postMessage), без буфера обмена
+    // Портал во вкладке с именем: уже открыт — только показать, не перезагружать (там может быть недозаполненная анкета)
+    function openPortal() {
+        const w = window.open('', 'frro_portal');
+        if (!w) { Layout.showNotification('Браузер не дал открыть портал — разрешите всплывающие окна', 'error'); return; }
+        let blank = false;
+        try { blank = w.location.href === 'about:blank'; } catch { blank = false; }   // чужой origin — портал уже там
+        if (blank) w.location.href = PORTAL + '/formIII/';
+        try { w.focus(); } catch { /* */ }
+    }
+
     function fillOnPortal(p) {
         if (!portalOn()) {
-            portalWin = null; render();
-            Layout.showNotification('Портал не на связи — на портале нажмите закладку «ШРСК → Form III»', 'warning');
+            // Портал ещё не на связи: запоминаем, кого заполнять (общая память всех окон ШРСК) — окно ШРСК,
+            // которое откроет закладка, само отправит его на портал
+            portalWin = null;
+            localStorage.setItem('srsk_f3_pending', JSON.stringify({ vid: p.v.id, check_in: p.stay.check_in, at: Date.now() }));
+            openPortal();
+            Layout.showNotification(`${nameOf(p.v)}: на портале откройте New Entry и нажмите закладку «ШРСК → Form III» — анкета заполнится сама`, 'success');
             return;
         }
         portalWin.postMessage({ srskFrro: 1, type: 'fill', item: portalData(p) }, PORTAL);
@@ -545,6 +559,13 @@ const Form3 = (() => {
         portalWin = ev.source;
         showTab('submit');
         render();
+        let pend = null;
+        try { pend = JSON.parse(localStorage.getItem('srsk_f3_pending') || 'null'); } catch { pend = null; }
+        localStorage.removeItem('srsk_f3_pending');
+        if (pend && Date.now() - pend.at < 30 * 60 * 1000) {
+            const p = people.find(x => x.v.id === pend.vid && x.stay.check_in === pend.check_in && !x.issues.length);
+            if (p) fillOnPortal(p);
+        }
     }
 
     // Очередь: все готовые к подаче одним копированием; на портале закладка предлагает их по одному
@@ -1208,6 +1229,7 @@ const Form3 = (() => {
                 case 'save': save(); break;
                 case 'copy': copyForPortal(); break;
                 case 'queue': copyQueue(); break;
+                case 'portal': openPortal(); break;
                 case 'photo': downloadPhoto(); break;
                 case 'upload': pickPhoto(); break;
                 case 'submitted': markSubmitted(); break;
