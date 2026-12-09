@@ -263,7 +263,7 @@ const Form3 = (() => {
             ? `<div class="alert alert-info mb-3 text-sm"><span>Портал на связи. Нажмите <b>«Заполнить на портале»</b> у человека — анкета заполнится там. После Next — закладка «ШРСК → Form III» ещё раз; после Submit — «ШРСК ← номер анкеты».</span></div>`
             : `<div class="flex flex-wrap items-center gap-2 mb-3">
             <button class="btn btn-sm" data-act="portal">Открыть портал</button>
-            <span class="text-sm opacity-70">Нажмите <b>«Заполнить на портале»</b> у человека → на портале New Entry → закладка <b>«ШРСК → Form III»</b> — анкета заполнится сама.</span>
+            <span class="text-sm opacity-70">На портале: New Entry → закладка <b>«ШРСК → Form III»</b> — сбоку откроется окно ШРСК со списком, там у человека «Заполнить на портале».</span>
             ${people.length ? `<button class="btn btn-sm btn-ghost" data-act="queue" ${ready ? '' : 'disabled'}>Скопировать всех готовых (${ready})</button>` : ''}
             </div>`;
         document.getElementById('listSubmit').innerHTML = queueBar + (people.length ? (cntQ(people) ? table(people, 'submit') : nothingFound)
@@ -308,7 +308,7 @@ const Form3 = (() => {
                 : `<span class="font-mono">${e(p.entry.form3_id || '—')}</span> <span class="text-xs opacity-70">${fmtDate(DateUtils.toISO(new Date(p.entry.submitted_at)))}</span>`;
             return `<tr class="f3-row" data-open="${kind}:${i}">
                 <td><div class="font-medium">${e(nameOf(p.v))}</div><div class="text-xs opacity-70">${e(p.v.citizenship || '')} · ${e(placeOf(p))}</div>
-                    ${kind === 'submit' && !issues.length ? `<button class="btn btn-sm btn-primary mt-1 whitespace-nowrap" data-fill="${i}" title="Заполнить анкету этого человека на портале">Заполнить на портале</button>` : ''}</td>
+                    ${kind === 'submit' && !issues.length && portalOn() ? `<button class="btn btn-sm btn-primary mt-1 whitespace-nowrap" data-fill="${i}" title="Заполнить анкету этого человека на портале">Заполнить на портале</button>` : ''}</td>
                 <td class="whitespace-nowrap">${fmtDate(p.stay.check_in)}${p.arrival.time ? ' ' + e(p.arrival.time) : ''} → ${fmtDate(expectedCheckout(p))}</td>
                 <td>${kind === 'submit' ? deadlineBadge(p) : ''}</td>
                 ${kind === 'submit' ? `<td><button class="btn btn-xs btn-ghost whitespace-nowrap" data-already="${i}" title="Анкета уже подана на портале раньше — убрать из списка">Уже подана</button></td>` : '<td></td>'}
@@ -540,12 +540,8 @@ const Form3 = (() => {
 
     function fillOnPortal(p) {
         if (!portalOn()) {
-            // Портал ещё не на связи: запоминаем, кого заполнять (общая память всех окон ШРСК) — окно ШРСК,
-            // которое откроет закладка, само отправит его на портал
-            portalWin = null;
-            localStorage.setItem('srsk_f3_pending', JSON.stringify({ vid: p.v.id, check_in: p.stay.check_in, at: Date.now() }));
-            openPortal();
-            Layout.showNotification(`${nameOf(p.v)}: на портале откройте New Entry и нажмите закладку «ШРСК → Form III» — анкета заполнится сама`, 'success');
+            portalWin = null; render();
+            Layout.showNotification('Портал не на связи — на портале нажмите закладку «ШРСК → Form III»', 'warning');
             return;
         }
         portalWin.postMessage({ srskFrro: 1, type: 'fill', item: portalData(p) }, PORTAL);
@@ -559,13 +555,6 @@ const Form3 = (() => {
         portalWin = ev.source;
         showTab('submit');
         render();
-        let pend = null;
-        try { pend = JSON.parse(localStorage.getItem('srsk_f3_pending') || 'null'); } catch { pend = null; }
-        localStorage.removeItem('srsk_f3_pending');
-        if (pend && Date.now() - pend.at < 30 * 60 * 1000) {
-            const p = people.find(x => x.v.id === pend.vid && x.stay.check_in === pend.check_in && !x.issues.length);
-            if (p) fillOnPortal(p);
-        }
     }
 
     // Очередь: все готовые к подаче одним копированием; на портале закладка предлагает их по одному
@@ -755,7 +744,8 @@ const Form3 = (() => {
         const msg = `${nameOf(p.v)}: отметить анкету ${form3Id} как поданную?` +
             (p.entry?.form3_id ? `\n\nСейчас в ШРСК записан другой номер: ${p.entry.form3_id} — он будет заменён.` : '') +
             '\n\nОтмечайте только после Submit на портале (после Next номер уже есть, но это ещё черновик).';
-        if (!confirm(msg)) return;
+        // ok=1 — уже подтвердили на портале (закладка), второй раз не спрашиваем; спросим только при замене номера
+        if ((h.get('ok') !== '1' || p.entry?.form3_id) && !confirm(msg)) return;
         if (await setSubmitted(p, form3Id, null)) Layout.showNotification(`${nameOf(p.v)}: анкета ${form3Id} отмечена поданной`, 'success');
     }
 
@@ -1116,7 +1106,7 @@ const Form3 = (() => {
             alert('Номер ' + id + ' найден, но непонятно, чей он: закладкой «ШРСК → Form III» сегодня никого не заполняли. Впишите номер в ШРСК вручную («Анкета подана…»).');
             return;
         }
-        if (!confirm('Отметить в ШРСК: ' + last.who + ' — анкета ' + id + '?')) return;
+        if (!confirm('Отметить в ШРСК: ' + last.who + ' — анкета ' + id + '?\n\nТолько после Submit (после Next номер уже есть, но это ещё черновик).')) return;
         try {
             const qd = JSON.parse(localStorage.getItem('srsk_form3_done') || '[]');
             if (qd.indexOf(last.vid) < 0) qd.push(last.vid);
@@ -1125,7 +1115,7 @@ const Form3 = (() => {
         } catch (err) { /* без очереди */ }
         // То же маленькое окно ШРСК, что у «ШРСК → Form III» и выписки (ВГ 09.12: вкладки плодились). Меняется только #… — без перезагрузки
         const feat = 'popup,width=560,height=760,left=' + Math.max(0, screen.availWidth - 580) + ',top=40';
-        const w = window.open('__SRSK_ORIGIN__/reception/form3.html#submitted=' + encodeURIComponent(id) + '&v=' + encodeURIComponent(last.vid), 'srsk_frro', feat);
+        const w = window.open('__SRSK_ORIGIN__/reception/form3.html#submitted=' + encodeURIComponent(id) + '&v=' + encodeURIComponent(last.vid) + '&ok=1', 'srsk_frro', feat);
         if (!w) { alert('Браузер не дал открыть окно ШРСК — разрешите всплывающие окна для портала. Номер анкеты: ' + id); return; }
         try { w.focus(); } catch (err) { /* */ }
     }
