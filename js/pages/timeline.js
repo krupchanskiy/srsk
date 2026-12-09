@@ -1715,6 +1715,8 @@ function showExtendScreen() {
     ['residentInfoScreen', 'moveScreen', 'editDatesScreen', 'checkoutScreen'].forEach(id =>
         document.getElementById(id).classList.add('hidden'));
     document.getElementById('extendScreen').classList.remove('hidden');
+    document.getElementById('earlyBlock').classList.add('hidden');
+    document.getElementById('extendBlock').classList.remove('hidden');
     document.getElementById('extendGuestName').textContent = currentResident.name;
     document.getElementById('extendFrom').value = res.check_out || DateUtils.todayAshramISO();
     document.getElementById('extendTo').value = '';
@@ -1760,6 +1762,112 @@ async function extendAsGuest() {
             departure_time: row.departure_time }).eq('id', row.id);
         Layout.handleError(insErr, tf('timeline_extend_btn', 'Остаётся как гость'));
         return;
+    }
+    document.getElementById('residentModal').close();
+    await loadTimelineData();
+    renderTable();
+    loadStayAlerts();
+}
+
+// «Приехал раньше сам» (ВГ 09.12, свадьба, ГД №5/№23) — зеркало «Остаётся как гость»:
+// до заезда группы — гость без события за свой счёт, с него — место группы как есть.
+// Первая часть — «Гость», продолжение — место группы (continues_from, 844); одна полоса.
+// Уже заселён отдельной бронью в этом номере встык — связываем с ней, начисления не теряются
+function earlyLinkCandidates(res) {
+    const { contByPred } = stayPairs(periodResidents);
+    return periodResidents.filter(r => r.id !== res.id && r.room_id === res.room_id
+        && r.check_out === res.check_in && r.status !== 'cancelled' && !contByPred.has(r.id)
+        && !r.retreat_id && r.vaishnava_id
+        && (!res.vaishnava_id || r.vaishnava_id === res.vaishnava_id)
+        // человек ещё не стоит на другом месте этой группы
+        && (res.vaishnava_id || !periodResidents.some(o => o.vaishnava_id === r.vaishnava_id
+            && o.retreat_id === res.retreat_id && o.status !== 'cancelled')));
+}
+
+function showEarlyScreen() {
+    if (!currentResident) return;
+    const res = currentResident.rawData;
+    ['residentInfoScreen', 'moveScreen', 'editDatesScreen', 'checkoutScreen'].forEach(id =>
+        document.getElementById(id).classList.add('hidden'));
+    document.getElementById('extendScreen').classList.remove('hidden');
+    document.getElementById('extendBlock').classList.add('hidden');
+    document.getElementById('earlyBlock').classList.remove('hidden');
+    document.getElementById('earlyGuestName').textContent = currentResident.name;
+    const cands = earlyLinkCandidates(res);
+    document.getElementById('earlyLinkWrap').classList.toggle('hidden', !cands.length);
+    document.getElementById('earlyLinkList').innerHTML = cands.map(r => `<label class="flex items-center gap-2 cursor-pointer text-sm">
+        <input type="radio" name="earlyLink" class="radio radio-sm" value="${r.id}">
+        ${Layout.escapeHtml(selfSeatName(r))} · ${DateUtils.formatShort(r.check_in)}–${DateUtils.formatShort(r.check_out)}</label>`).join('')
+        + `<label class="flex items-center gap-2 cursor-pointer text-sm">
+        <input type="radio" name="earlyLink" class="radio radio-sm" value="" checked>
+        ${Layout.escapeHtml(tf('timeline_early_link_none', 'Нет, завести новую часть'))}</label>`;
+    const toggleNew = () => document.getElementById('earlyNewWrap').classList.toggle('hidden',
+        !!document.querySelector('input[name="earlyLink"]:checked')?.value);
+    document.querySelectorAll('input[name="earlyLink"]').forEach(i => i.onchange = toggleNew);
+    toggleNew();
+    const prev = new Date(DateUtils.parseDate(res.check_in)); prev.setDate(prev.getDate() - 1);
+    document.getElementById('earlyFrom').value = DateUtils.toISO(prev);
+    document.getElementById('earlyGroupFrom').value = res.check_in;
+    document.getElementById('earlyMeals').checked = true;
+    ArrivalTime.set(document.getElementById('earlyArrivalTime'), {});
+}
+
+async function arriveEarlySelf() {
+    if (!currentResident || !canEditTimeline()) return;
+    const res = currentResident.rawData;
+    const title = tf('timeline_early_btn', 'Приехал раньше сам');
+    const linkId = document.querySelector('input[name="earlyLink"]:checked')?.value || '';
+    if (linkId) {
+        const first = periodResidents.find(r => r.id === linkId);
+        if (!first) return;
+        // Безымянное место группы получает человека из первой части
+        const upd = { continues_from: first.id };
+        if (!res.vaishnava_id) upd.vaishnava_id = first.vaishnava_id;
+        if (first.arrived_at && !res.arrived_at) upd.arrived_at = first.arrived_at;
+        const { error } = await Layout.db.from('residents').update(upd).eq('id', res.id);
+        if (error) { Layout.handleError(error, title); return; }
+    } else {
+        const from = document.getElementById('earlyFrom').value;
+        // «Группа с» можно сдвинуть позже: место группы стояло с дня приезда (ГД №5, 09.12)
+        const groupFrom = document.getElementById('earlyGroupFrom').value || res.check_in;
+        if (!from || from >= groupFrom) {
+            Layout.showNotification(tf('timeline_early_bad_from', 'Заезд (сам) — раньше заезда группы {date}')
+                .replace('{date}', DateUtils.formatShort(groupFrom)), 'error');
+            return;
+        }
+        if (groupFrom < res.check_in || (res.check_out && groupFrom >= res.check_out)) {
+            Layout.showNotification(tf('timeline_early_bad_group_from', '«Группа с» — не раньше {in} и до выезда {out}')
+                .replace('{in}', DateUtils.formatShort(res.check_in)).replace('{out}', res.check_out ? DateUtils.formatShort(res.check_out) : '—'), 'error');
+            return;
+        }
+        const arr = ArrivalTime.get(document.getElementById('earlyArrivalTime'));
+        const { data: row, error: rErr } = await Layout.db.from('residents').select('*').eq('id', res.id).single();
+        if (rErr) { Layout.handleError(rErr, title); return; }
+        const { id, created_at, updated_at, ...copy } = row;
+        // Сначала сдвигаем начало группы, потом вставляем первую часть — иначе на миг два места сразу (655)
+        if (groupFrom !== row.check_in) {
+            const { error: gErr } = await Layout.db.from('residents').update({ check_in: groupFrom }).eq('id', row.id);
+            if (gErr) { Layout.handleError(gErr, title); return; }
+        }
+        const piece = { ...copy, retreat_id: null, category_id: GUEST_CATEGORY_ID, booking_id: null, continues_from: null,
+            check_in: from, check_out: groupFrom, has_meals: document.getElementById('earlyMeals').checked,
+            early_checkin: !!arr.legacy, arrival_time: arr.time || null, keep_arrival_meal: !!arr.keep, kitchen_note: null,
+            late_checkout: false, departure_time: null, notes: null, cleaning_done: false, cleaning_skipped: false };
+        const { data: ins, error: insErr } = await Layout.db.from('residents').insert(piece).select('id').single();
+        if (insErr) {
+            if (groupFrom !== row.check_in) await Layout.db.from('residents').update({ check_in: row.check_in }).eq('id', row.id);
+            Layout.handleError(insErr, title);
+            return;
+        }
+        // Приезд теперь у первой части: время приезда у места группы снимаем
+        const { error: upErr } = await Layout.db.from('residents')
+            .update({ continues_from: ins.id, early_checkin: false, arrival_time: null }).eq('id', row.id);
+        if (upErr) {
+            await Layout.db.from('residents').delete().eq('id', ins.id);
+            if (groupFrom !== row.check_in) await Layout.db.from('residents').update({ check_in: row.check_in }).eq('id', row.id);
+            Layout.handleError(upErr, title);
+            return;
+        }
     }
     document.getElementById('residentModal').close();
     await loadTimelineData();
@@ -2835,12 +2943,18 @@ function openResidentModal(guestData, buildingName, roomName) {
     // Две части одной полосы (844): у первой — когда и до какого числа гостем, у продолжения — до какой даты группа
     {
         const { cont, pred } = stayPartners(res);
+        // Ранний приезд (883): первая часть — гость без события, продолжение — группа
+        const partName = p => p.retreat_id
+            ? (Layout.getName(allRetreats.find(r => r.id === p.retreat_id) || {}) || p.bookings?.name || '')
+            : tf('timeline_guest_no_event', 'гость без события');
         const line = cont
-            ? tf('timeline_extended_info', 'С {date} — гость без события, выезд {out}')
+            ? (cont.retreat_id
+                ? tf('timeline_early_info', 'С {date} — {name}, выезд {out}').replace('{name}', partName(cont))
+                : tf('timeline_extended_info', 'С {date} — гость без события, выезд {out}'))
                 .replace('{date}', DateUtils.formatShort(cont.check_in)).replace('{out}', cont.check_out ? DateUtils.formatShort(cont.check_out) : '—')
             : pred
                 ? tf('timeline_extended_from', 'До {date} — {name}').replace('{date}', DateUtils.formatShort(pred.check_out))
-                    .replace('{name}', Layout.getName(allRetreats.find(r => r.id === pred.retreat_id) || {}) || pred.bookings?.name || '')
+                    .replace('{name}', partName(pred))
                 : '';
         if (line) infoHtml += `<div class="alert alert-info py-2 px-3 my-2 text-sm">${Layout.escapeHtml(line)}</div>`;
     }
@@ -3111,6 +3225,15 @@ function openResidentModal(guestData, buildingName, roomName) {
                 ${e(tf('timeline_extend_btn', 'Остаётся как гость'))}
             </button>`;
         }
+        // «Приехал раньше сам» (883): у места ретрита/группы в номере, ещё без первой части
+        if (!isCheckedOut && res.retreat_id && res.room_id && !stayPartners(res).pred) {
+            actionsHtml += `<button class="btn btn-outline" data-action="early-self">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 17l-5-5m0 0l5-5m-5 5h12" />
+                </svg>
+                ${e(tf('timeline_early_btn', 'Приехал раньше сам'))}
+            </button>`;
+        }
         // Заезд/выезд отметила ночная задача (756), а не ресепшен — «Не приехал» остаётся
         if (!isBooking && res.arrived_auto) {
             actionsHtml += `<button class="btn btn-error btn-outline" data-action="no-show">
@@ -3254,6 +3377,11 @@ async function checkoutResident() {
         return;
     }
 
+    if (firstPart && !firstPart.retreat_id && checkoutDate <= res.check_in) {
+        alert(tf('timeline_checkout_before_group', 'Выезд не позже {date} — до заезда группы. Выселите часть «Гость», а место группы удалите или отдайте другому.')
+            .replace('{date}', DateUtils.formatShort(res.check_in)));
+        return;
+    }
     if (firstPart && checkoutDate <= res.check_in) {
         alert(tf('timeline_checkout_before_guest', 'Выезд не позже {date} — это ещё часть ретрита. Уберите продление (Удалить у части «Гость») или выберите дату позже.')
             .replace('{date}', DateUtils.formatShort(res.check_in)));
@@ -5340,8 +5468,16 @@ function renderTable() {
                             : '';
                         // «Имя · Кухня» и значок примечания с текстом в подсказке
                         // Продолжение «гостем» (844): вместо имени — «сам с 01.12», имя на первой части
-                        const selfFrom = guest.joinLeft
-                            ? e(tf('timeline_self_from', 'сам с {date}').replace('{date}', guest.rawData.check_in.slice(8, 10) + '.' + guest.rawData.check_in.slice(5, 7))) : '';
+                        // Ранний приезд (883): продолжение — место группы, подпись «Свадьба с 10.12»
+                        const joinDate = guest.rawData.check_in.slice(8, 10) + '.' + guest.rawData.check_in.slice(5, 7);
+                        const joinRetreat = guest.rawData.retreat_id && allRetreats.find(r => r.id === guest.rawData.retreat_id);
+                        const selfFrom = !guest.joinLeft ? ''
+                            : !joinRetreat
+                                ? e(tf('timeline_self_from', 'сам с {date}').replace('{date}', joinDate))
+                                // Буквы ретрита уже на полосе — повторять название незачем
+                                : guest.retreatTag ? e(tf('timeline_from_date', 'с {date}').replace('{date}', joinDate))
+                                : e(tf('timeline_group_from', '{name} с {date}')
+                                    .replace('{name}', joinRetreat.short_name || Layout.getName(joinRetreat)).replace('{date}', joinDate));
                         const barLabel = (guest.joinLeft ? (guest.predHidden ? e(guest.name) + ' · ' : '') + selfFrom : e(guest.name))
                             + (guest.dept ? `<span class="opacity-80"> · ${e(guest.dept)}</span>` : '')
                             + (guest.rawData?.whole_room ? `<span class="opacity-80"> · ${e(tf('timeline_whole_room_short', 'номер целиком'))}</span>` : '')
@@ -5548,6 +5684,7 @@ function setupTimelineDelegation() {
                 case 'past-stay-checkout': pastStayCheckout(); break;
                 case 'checkout-resident': showCheckoutScreen(); break;
                 case 'extend-guest': showExtendScreen(); break;
+                case 'early-self': showEarlyScreen(); break;
                 case 'show-edit-dates-screen': showEditDatesScreen(); break;
                 case 'meal-days': showMealDaysScreen(); break;
                 case 'delete-resident': deleteResident(); break;

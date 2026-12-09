@@ -1513,6 +1513,42 @@
 
             <!-- «Остаётся как гость с …» (844): часть ретрита до даты, дальше — гость без события -->
             <div id="extendScreen" class="hidden">
+                <!-- «Приехал раньше сам» (883): до даты — гость без события за свой счёт, с неё — место группы -->
+                <div id="earlyBlock" class="hidden">
+                <div class="flex items-center gap-2 mb-4">
+                    <button class="btn btn-ghost btn-sm btn-circle" onclick="showResidentInfoScreen()">←</button>
+                    <h3 class="font-bold text-lg" data-i18n="timeline_early_title">Приехал раньше — сам за свой счёт</h3>
+                </div>
+                <div class="text-sm text-gray-500 mb-2"><span id="earlyGuestName" class="font-medium"></span></div>
+                <div class="text-sm mb-4" data-i18n="timeline_early_hint">До заезда группы — гость без события за свой счёт, с него — место группы, как сейчас. В шахматке одна полоса, «Выселить» закроет обе части.</div>
+                <!-- Уже заселён отдельной бронью в этом номере — связать с ней, а не заводить новую -->
+                <div id="earlyLinkWrap" class="hidden mb-4">
+                    <div class="label-text mb-1" data-i18n="timeline_early_link">Уже живёт в номере — это он(а):</div>
+                    <div id="earlyLinkList" class="flex flex-col gap-1"></div>
+                </div>
+                <div id="earlyNewWrap">
+                    <div class="grid grid-cols-2 gap-3 mb-3">
+                        <div class="form-control">
+                            <label for="earlyFrom" class="label-text" data-i18n="timeline_early_from">Заезд (сам)</label>
+                            <input type="date" id="earlyFrom" class="input input-bordered">
+                            <div id="earlyArrivalTime" data-arrival-time="in" data-date-input="earlyFrom" class="mt-1"></div>
+                        </div>
+                        <label class="form-control">
+                            <span class="label-text" data-i18n="timeline_early_group_from">Группа с</span>
+                            <input type="date" id="earlyGroupFrom" class="input input-bordered">
+                        </label>
+                    </div>
+                    <label class="label cursor-pointer justify-start gap-2">
+                        <input type="checkbox" id="earlyMeals" class="checkbox checkbox-sm checkbox-primary" checked>
+                        <span class="label-text" data-i18n="timeline_extend_meals">Прасад у нас</span>
+                    </label>
+                </div>
+                <div class="modal-action">
+                    <button class="btn btn-ghost" onclick="showResidentInfoScreen()" data-i18n="cancel">Отмена</button>
+                    <button class="btn btn-primary" onclick="arriveEarlySelf()" data-i18n="save">Сохранить</button>
+                </div>
+                </div>
+                <div id="extendBlock">
                 <div class="flex items-center gap-2 mb-4">
                     <button class="btn btn-ghost btn-sm btn-circle" onclick="showResidentInfoScreen()">←</button>
                     <h3 class="font-bold text-lg" data-i18n="timeline_extend_title">Остаётся как гость без события</h3>
@@ -1544,6 +1580,7 @@
                     <button class="btn btn-ghost" onclick="showResidentInfoScreen()" data-i18n="cancel">Отмена</button>
                     <button class="btn btn-primary" onclick="extendAsGuest()" data-i18n="timeline_extend_save">Продлить</button>
                 </div>
+                </div>
             </div>
         </div>
         <form method="dialog" class="modal-backdrop">
@@ -1558,7 +1595,7 @@
     <script src="../js/translit.js"></script>
     <script src="../js/auto-translate.js"></script>
     <script src="../js/date-utils.js?v=5"></script>
-    <script src="../js/layout.js?v=136"></script>
+    <script src="../js/layout.js?v=137"></script>
     <script>
     function toggleFullscreen(btn) {
         const isFS = document.body.classList.toggle('board-fullscreen');
@@ -1570,7 +1607,7 @@
     <script src="../js/house-guard.js?v=5"></script>
     <script src="../js/arrival-time.js?v=2"></script>
     <script src="../js/group-booking.js?v=22"></script>
-    <script src="../js/pages/timeline.js?v=142"></script>
+    <script src="../js/pages/timeline.js?v=143"></script>
 
 </body>
 </html>
