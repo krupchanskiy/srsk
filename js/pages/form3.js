@@ -376,7 +376,7 @@ const Form3 = (() => {
                 ${field('Тип на портале', inp('fPortalType', doc?.portal_visa_type, 'text', 'placeholder="e-VISA" list="dlPortalType"'))}
                 ${field('Подтип на портале', inp('fPortalSub', doc?.portal_visa_subtype, 'text', 'placeholder="e-TV" list="dlPortalSub"'))}
             </div>
-            <datalist id="dlPortalType"><option value="e-VISA"><option value="EMPLOYMENT VISA"><option value="ENTRY VISA"><option value="TOURIST VISA"><option value="STUDENT VISA"><option value="FAMILY VISA"><option value="OCI"></datalist>
+            <datalist id="dlPortalType"><option value="e-VISA"><option value="EMPLOYMENT VISA"><option value="MISCELLANEOUS VISA"><option value="TOURIST VISA"><option value="STUDENT VISA"><option value="FAMILY VISA"><option value="OCI"></datalist>
             <datalist id="dlPortalSub"><option value="e-TV"><option value="E2"><option value="E3"><option value="X-2"><option value="S-3"><option value="F"><option value="TOURIST VISA"></datalist>
 
             <h4 class="font-semibold mt-4 mb-2">Контакты</h4>
@@ -464,14 +464,14 @@ const Form3 = (() => {
     }
 
     // Тип/подтип визы — так, как они называются в списках портала (ВГ 08.12: «E 2» не находилось, выбирали руками).
-    // Подтип точнее типа: E2 → EMPLOYMENT VISA / E2, X2 → ENTRY VISA / X-2, S3 → STUDENT VISA / S-3. Незнакомое — как есть.
+    // Подтип точнее типа: E2 → EMPLOYMENT VISA / E2, X2 → MISCELLANEOUS VISA / X-2 (так на портале, ВГ 09.12), S3 → STUDENT VISA / S-3. Незнакомое — как есть.
     function portalVisa(type, sub) {
         const c = x => (x || '').toUpperCase().replace(/[\s\-_.\/]/g, '');
         const t = c(type), st = c(sub);
         const num = (re) => (st.match(re) || t.match(re) || [])[1];
         let n;
         if ((n = num(/^E(\d)$/)) || (/^EMPLOY/.test(t) && (n = (st.match(/^E?(\d)$/) || [])[1]))) return { type: 'EMPLOYMENT VISA', sub: 'E' + n };
-        if ((n = num(/^X(\d)$/)) || (/^ENTRY/.test(t) && (n = (st.match(/^X?(\d)$/) || [])[1]))) return { type: 'ENTRY VISA', sub: 'X-' + n };
+        if ((n = num(/^X(\d)$/)) || (/^(ENTRY|MISC)/.test(t) && (n = (st.match(/^X?(\d)$/) || [])[1]))) return { type: 'MISCELLANEOUS VISA', sub: 'X-' + n };
         if ((n = num(/^S(\d)$/)) || (/^STUDENT/.test(t) && (n = (st.match(/^S?(\d)$/) || [])[1]))) return { type: 'STUDENT VISA', sub: 'S-' + n };
         if (/^FAMILY/.test(t) || (t === 'F' && (!st || st === 'F'))) return { type: 'FAMILY VISA', sub: 'F' };
         if (t === 'OCI' || st === 'OCI') return { type: 'OCI', sub: 'OCI' };
