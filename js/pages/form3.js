@@ -12,6 +12,8 @@ const Form3 = (() => {
     // Окно портала, где нажали закладку «ШРСК → Form III» (ВГ 09.12: одно маленькое окно ШРСК сбоку, без буфера и новых вкладок)
     let portalWin = null;
     const portalOn = () => !!(portalWin && !portalWin.closed);
+    // Это маленькое окно ШРСК сбоку (его открывают «Открыть портал FRRO» и закладки — одно имя на всех)
+    const inSideWindow = () => window.name === 'srsk_frro';
 
     // Цели визита — как в списке портала (docs/form-iii.md)
     const PURPOSES = ['Accompanying Parents', 'Accompanying Patient', 'Accompanying Spouse', 'Business', 'Diplomatic',
@@ -261,9 +263,11 @@ const Form3 = (() => {
         const ready = people.filter(p => !p.issues.length).length;
         const queueBar = portalOn()
             ? `<div class="alert alert-info mb-3 text-sm"><span>Портал на связи. Нажмите <b>«Заполнить на портале»</b> у человека — анкета заполнится там. После Next — закладка «ШРСК → Form III» ещё раз; после Submit — «ШРСК ← номер анкеты».</span></div>`
+            : inSideWindow()
+            ? `<div class="alert mb-3 text-sm"><span>Нажмите <b>«Скопировать»</b> у человека → на портале New Entry → закладка <b>«ШРСК → Form III»</b>. После Submit — закладка «ШРСК ← номер анкеты»: человек отметится и уйдёт из этого списка.</span></div>`
             : `<div class="flex flex-wrap items-center gap-3 mb-3">
             <button class="btn btn-primary btn-lg" data-act="portal">Открыть портал FRRO</button>
-            <span class="text-sm opacity-70 max-w-md">Войдите на портал → New Entry → закладка <b>«ШРСК → Form III»</b>. Сбоку откроется окно ШРСК со списком — там у человека «Заполнить на портале».</span>
+            <span class="text-sm opacity-70 max-w-md">Сбоку откроется маленькое окно ШРСК со списком, а в этой вкладке — портал. Войдите, там New Entry; в окне ШРСК «Скопировать» у человека → закладка <b>«ШРСК → Form III»</b>.</span>
             ${people.length ? `<button class="btn btn-sm btn-ghost" data-act="queue" ${ready ? '' : 'disabled'}>Скопировать всех готовых (${ready})</button>` : ''}
             </div>`;
         document.getElementById('listSubmit').innerHTML = queueBar + (people.length ? (cntQ(people) ? table(people, 'submit') : nothingFound)
@@ -308,7 +312,9 @@ const Form3 = (() => {
                 : `<span class="font-mono">${e(p.entry.form3_id || '—')}</span> <span class="text-xs opacity-70">${fmtDate(DateUtils.toISO(new Date(p.entry.submitted_at)))}</span>`;
             return `<tr class="f3-row" data-open="${kind}:${i}">
                 <td><div class="font-medium">${e(nameOf(p.v))}</div><div class="text-xs opacity-70">${e(p.v.citizenship || '')} · ${e(placeOf(p))}</div>
-                    ${kind === 'submit' && !issues.length && portalOn() ? `<button class="btn btn-sm btn-primary mt-1 whitespace-nowrap" data-fill="${i}" title="Заполнить анкету этого человека на портале">Заполнить на портале</button>` : ''}</td>
+                    ${kind !== 'submit' || issues.length ? ''
+                        : portalOn() ? `<button class="btn btn-sm btn-primary mt-1 whitespace-nowrap" data-fill="${i}" title="Заполнить анкету этого человека на портале">Заполнить на портале</button>`
+                        : inSideWindow() ? `<button class="btn btn-sm btn-primary mt-1 whitespace-nowrap" data-copy="${i}" title="Скопировать данные — потом на портале закладка «ШРСК → Form III»">Скопировать</button>` : ''}</td>
                 <td class="whitespace-nowrap">${fmtDate(p.stay.check_in)}${p.arrival.time ? ' ' + e(p.arrival.time) : ''} → ${fmtDate(expectedCheckout(p))}</td>
                 <td>${kind === 'submit' ? deadlineBadge(p) : ''}</td>
                 ${kind === 'submit' ? `<td><button class="btn btn-xs btn-ghost whitespace-nowrap" data-already="${i}" title="Анкета уже подана на портале раньше — убрать из списка">Уже подана</button></td>` : '<td></td>'}
@@ -529,13 +535,14 @@ const Form3 = (() => {
 
     // Окно ШРСК открыто закладкой с портала: данные уходят туда напрямую (postMessage), без буфера обмена
     // Портал во вкладке с именем: уже открыт — только показать, не перезагружать (там может быть недозаполненная анкета)
+    // ВГ 09.12: одной кнопкой — маленькое окно ШРСК со списком сбоку и портал. Браузер даёт открыть
+    // одно новое окно на нажатие, поэтому портал грузится в эту же вкладку. Так окна ещё и связаны:
+    // закладки на портале находят это маленькое окно по имени, а не открывают новое.
     function openPortal() {
-        const w = window.open('', 'frro_portal');
-        if (!w) { Layout.showNotification('Браузер не дал открыть портал — разрешите всплывающие окна', 'error'); return; }
-        let blank = false;
-        try { blank = w.location.href === 'about:blank'; } catch { blank = false; }   // чужой origin — портал уже там
-        if (blank) w.location.href = PORTAL + '/formIII/';
-        try { w.focus(); } catch { /* */ }
+        const feat = 'popup,width=560,height=760,left=' + Math.max(0, screen.availWidth - 580) + ',top=40';
+        const w = window.open(location.origin + '/reception/form3.html#frro-submit', 'srsk_frro', feat);
+        if (!w) Layout.showNotification('Браузер не дал открыть окно ШРСК — разрешите всплывающие окна для in.rupaseva.com', 'error');
+        location.href = PORTAL + '/formIII/';
     }
 
     function fillOnPortal(p) {
