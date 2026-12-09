@@ -36,7 +36,7 @@ const ShopReceive = (() => {
     async function загрузить() {
         const ответы = await Promise.all([
             Layout.db.from('shop_v_owners').select('id, name, loss_policy').eq('is_active', true).order('name'),
-            Layout.db.from('shop_items').select('id, name_ru, source, price, category_id, photo_url, sample_photo_url').eq('is_active', true).order('name_ru'),
+            Layout.db.from('shop_items').select('id, name_ru, source, price, category_id, photo_url, sample_photo_url, needs_rework').eq('is_active', true).order('name_ru'),
             Layout.db.from('shop_categories').select('id, name_ru').eq('is_active', true).order('sort_order'),
             Layout.db.from('shop_batches').select('item_id, cost_price, received_on')
                 .not('cost_price', 'is', null).order('received_on', { ascending: false }),
@@ -177,15 +177,19 @@ const ShopReceive = (() => {
         обновитьИтог();
     }
 
-    /** Фото образца, как купили: новое (ещё не загружено) или то, что уже есть у товара. */
+    /** Фото при приёме: у дорабатываемого товара — «как покупаем» (sample_photo_url),
+     *  у остальных — единственное фото товара (photo_url) (ВГ 09.12). */
     function строкаСнимка(с, i) {
-        const есть = с.снимокАдрес || товары.find(т => т.id === с.item_id)?.sample_photo_url;
+        const т = товары.find(т => т.id === с.item_id);
+        const есть = с.снимокАдрес || (т?.needs_rework ? т.sample_photo_url : т?.photo_url);
         return `
                         <div class="mt-2 flex flex-wrap items-center gap-2">
-                            ${есть ? `<span class="sample-shot bg-base-200"><img src="${e(есть)}" alt=""></span>` : ''}
+                            ${есть ? `<span class="sample-shot bg-base-200"><img src="${e(с.снимокАдрес ? есть : ShopUtils.миниатюра(есть))}" alt=""></span>` : ''}
                             <label class="btn btn-xs btn-outline gap-1">
                                 <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6.827 6.175A2.31 2.31 0 0 1 5.186 7.23c-.38.054-.757.112-1.134.175C2.999 7.58 2.25 8.507 2.25 9.574V18a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9.574c0-1.067-.75-1.994-1.802-2.169a47.865 47.865 0 0 0-1.134-.175 2.31 2.31 0 0 1-1.64-1.055l-.822-1.316a2.192 2.192 0 0 0-1.736-1.039 48.774 48.774 0 0 0-5.232 0 2.192 2.192 0 0 0-1.736 1.039l-.821 1.316Z"/><path stroke-linecap="round" stroke-linejoin="round" d="M16.5 12.75a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Z"/></svg>
-                                ${есть ? по('Переснять', 'Retake', 'फिर से') : по('Фото образца', 'Sample photo', 'नमूने की फोटो')}
+                                ${есть ? по('Переснять', 'Retake', 'फिर से')
+                                    : т?.needs_rework ? по('Фото: как покупаем', 'Photo: as bought', 'फोटो: जैसा खरीदते हैं')
+                                    : по('Фото товара', 'Item photo', 'सामान की फोटो')}
                                 <input type="file" accept="image/*" data-shot="${i}" hidden>
                             </label>
                         </div>`;
@@ -194,7 +198,8 @@ const ShopReceive = (() => {
     /** После приёма — фото образцов в карточки товаров. Не критично: приём уже прошёл. */
     async function загрузитьСнимки(годные) {
         for (const с of годные.filter(x => x.снимок && x.item_id)) {
-            const имя = `${с.item_id}_sample_${Date.now()}.jpg`;
+            const доработка = товары.find(т => т.id === с.item_id)?.needs_rework;
+            const имя = `${с.item_id}${доработка ? '_sample' : ''}_${Date.now()}.jpg`;
             const { error } = await Layout.db.storage.from('shop-photos')
                 .upload(имя, с.снимок, { contentType: с.снимок.type || 'image/jpeg', cacheControl: '3600' });
             if (error) {
@@ -202,7 +207,7 @@ const ShopReceive = (() => {
                 continue;
             }
             const { data: { publicUrl } } = Layout.db.storage.from('shop-photos').getPublicUrl(имя);
-            const { error: ош } = await Layout.db.from('shop_items').update({ sample_photo_url: publicUrl }).eq('id', с.item_id);
+            const { error: ош } = await Layout.db.from('shop_items').update(доработка ? { sample_photo_url: publicUrl } : { photo_url: publicUrl }).eq('id', с.item_id);
             if (ош) Layout.handleError(ош, по('Фото образца', 'Sample photo', 'नमूने की फोटो'));
         }
     }

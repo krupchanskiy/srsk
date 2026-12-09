@@ -18,7 +18,7 @@ const ShopSuppliers = (() => {
         const ответы = await Promise.all([
             Layout.db.from('shop_suppliers').select('*').order('name'),
             Layout.db.from('shop_receipts')
-                .select('id, received_on, supplier_id, shop_receipt_items(qty, cost_price, list_price, discount_pct, item_id, shop_items(name_ru, photo_url, sample_photo_url))')
+                .select('id, received_on, supplier_id, shop_receipt_items(qty, cost_price, list_price, discount_pct, item_id, shop_items(name_ru, photo_url, sample_photo_url, needs_rework))')
                 .not('supplier_id', 'is', null)
                 .order('received_on', { ascending: false }),
         ]);
@@ -45,17 +45,18 @@ const ShopSuppliers = (() => {
     function снимок(адрес, подпись) {
         if (!адрес) return '';
         return `<a class="sup-shot bg-base-200" href="${e(адрес)}" target="_blank" rel="noopener" title="${e(подпись)}">
-                    <img src="${e(адрес)}" alt="${e(подпись)}" loading="lazy"></a>`;
+                    <img src="${e(ShopUtils.миниатюра(адрес))}" alt="${e(подпись)}" loading="lazy"></a>`;
     }
 
     function строкаТовара(т) {
         const образец = т.товар.sample_photo_url, готовый = т.товар.photo_url;
-        const фото = образец && готовый && образец !== готовый
+        // два фото — только у дорабатываемого товара (ВГ 09.12)
+        const фото = т.товар.needs_rework && образец && готовый && образец !== готовый
             ? `<div class="flex flex-col gap-1">${снимок(образец, по('как купили', 'as bought', 'जैसा खरीदा'))}
                    <span class="text-[10px] opacity-60 text-center">${по('как купили', 'as bought', 'जैसा खरीदा')}</span></div>
                <div class="flex flex-col gap-1">${снимок(готовый, по('готовый', 'finished', 'तैयार'))}
                    <span class="text-[10px] opacity-60 text-center">${по('готовый', 'finished', 'तैयार')}</span></div>`
-            : снимок(образец || готовый, т.товар.name_ru)
+            : снимок(т.товар.needs_rework ? образец || готовый : готовый || образец, т.товар.name_ru)
               || `<span class="sup-shot bg-base-200"></span>`;
         const цена = т.прайс && Number(т.скидка) > 0
             ? `${деньги(т.прайс)} − ${Number(т.скидка)}% = <b>${деньги(т.цена)}</b>`

@@ -108,7 +108,7 @@
                     </label>
                 </div>
                 <div class="form-control">
-                    <div class="label py-1"><span class="label-text text-sm" data-i18n="shop_photo">Фото</span></div>
+                    <div class="label py-1"><span class="label-text text-sm" id="fPhotoLabel">Фото</span></div>
                     <div class="flex items-center gap-3">
                         <button type="button" class="photo-prev bg-base-200" id="fPhotoPrev"></button>
                         <div class="flex flex-col items-start gap-2">
@@ -126,8 +126,13 @@
                     </div>
                     <span class="text-xs opacity-60 mt-1" id="fPhotoHint">Товар на кассе выбирают глазами — фото помогает больше названия</span>
                 </div>
+                <!-- «Дорабатываем» (ВГ 09.12): только тогда второе фото — как покупаем; без доработки одно фото на всё -->
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" class="checkbox checkbox-sm" id="fRework">
+                    <span class="label-text text-sm" id="fReworkLabel">Дорабатываем (масло и т.п.) — нужно второе фото, как покупаем</span>
+                </label>
                 <!-- образец, как купили (ВГ 19.11): до доработки товар выглядит иначе — по нему закупают -->
-                <div class="form-control">
+                <div class="form-control" id="fSampleBox" hidden>
                     <div class="label py-1"><span class="label-text text-sm" id="fSampleLabel">Фото образца, как купили</span></div>
                     <div class="flex items-center gap-3">
                         <span class="photo-prev bg-base-200" id="fSamplePrev"></span>

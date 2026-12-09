@@ -18,7 +18,7 @@ const ShopItems = (() => {
     async function загрузить() {
         const ответы = await Promise.all([
             Layout.db.from('shop_items')
-                .select('id, name_ru, name_en, name_hi, translit, price, min_qty, source, photo_url, sample_photo_url, category_id, is_active')
+                .select('id, name_ru, name_en, name_hi, translit, price, min_qty, source, photo_url, sample_photo_url, needs_rework, category_id, is_active')
                 .order('name_ru'),
             Layout.db.from('shop_categories').select('id, name_ru, name_en, name_hi')
                 .eq('is_active', true).order('sort_order'),
@@ -68,6 +68,7 @@ const ShopItems = (() => {
                             ? `<img class="thumb" src="${e(ShopUtils.миниатюра(и.photo_url || и.sample_photo_url))}" alt="" loading="lazy">`
                             : '<span class="thumb-empty bg-base-200 text-xs opacity-40">—</span>'}
                         <span>${e(Layout.getName(и))}
+                            ${и.needs_rework ? `<span class="badge badge-sm badge-outline ml-1">${поЯзыку({ ru: 'доработка', en: 'reworked', hi: 'सुधार' })}</span>` : ''}
                             ${и.is_active ? '' : `<span class="badge badge-sm ml-1">${t('shop_withdrawn')}</span>`}</span>
                     </div>
                 </td>
@@ -96,14 +97,14 @@ const ShopItems = (() => {
         if (адресОбразца) { URL.revokeObjectURL(адресОбразца); адресОбразца = null; }
         const адрес = новыйОбразец ? (адресОбразца = URL.createObjectURL(новыйОбразец)) : правка?.sample_photo_url;
         $('#fSamplePrev').innerHTML = адрес ? `<img src="${e(адрес)}" alt="">` : '';
-        $('#fSampleLabel').textContent = поЯзыку({ ru: 'Фото образца, как купили', en: 'Sample photo, as bought', hi: 'नमूने की फोटो, जैसा खरीदा' });
+        $('#fSampleLabel').textContent = поЯзыку({ ru: 'Как покупаем (до доработки)', en: 'As bought (before rework)', hi: 'जैसा खरीदते हैं (सुधार से पहले)' });
         $('#fSamplePick').textContent = адрес
             ? поЯзыку({ ru: 'Заменить фото', en: 'Replace photo', hi: 'चित्र बदलें' })
             : поЯзыку({ ru: 'Выбрать фото', en: 'Choose photo', hi: 'चित्र चुनें' });
         $('#fSampleHint').textContent = поЯзыку({
-            ru: 'Если товар дорабатывали (масло и т.п.) — как он выглядел при покупке. Без доработки не нужно: закупщику покажем фото выше.',
-            en: 'If the item was reworked (oil etc.) — how it looked when bought. Not needed otherwise: the buyer sees the photo above.',
-            hi: 'यदि सामान में सुधार हुआ (तेल आदि) — खरीदते समय कैसा था। अन्यथा ज़रूरी नहीं।' });
+            ru: 'Это фото закупщик показывает продавцу: вот такой товар нам нужен.',
+            en: 'The buyer shows this photo to the seller: this is the item we need.',
+            hi: 'यह फोटो खरीदार विक्रेता को दिखाता है: हमें ऐसा सामान चाहिए।' });
     }
 
     function рисоватьФото() {
@@ -111,15 +112,23 @@ const ShopItems = (() => {
         const своё = новоеФото ? (адресНового = URL.createObjectURL(новоеФото)) : правка?.photo_url;
         // своего фото нет — везде (касса, списки, инвентаризация) показывается
         // фото образца; в карточке показываем его же, чтобы было видно, что подхватилось
-        const образец = своё ? null : (новыйОбразец ? адресОбразца : правка?.sample_photo_url);
+        const доработка = $('#fRework').checked;
+        const образец = своё || !доработка ? null : (новыйОбразец ? адресОбразца : правка?.sample_photo_url);
         const адрес = своё || образец;
+        $('#fPhotoLabel').textContent = доработка
+            ? поЯзыку({ ru: 'Фото готового товара', en: 'Finished item photo', hi: 'तैयार सामान की फोटो' })
+            : поЯзыку({ ru: 'Фото', en: 'Photo', hi: 'फोटो' });
         $('#fPhotoHint').textContent = образец
-            ? поЯзыку({ ru: 'Своего фото нет — на кассе и в списках показывается фото образца. Можно выбрать отдельное.',
-                en: 'No own photo — the till and lists show the sample photo. You can choose a separate one.',
-                hi: 'अपनी फोटो नहीं — कैश और सूचियों में नमूने की फोटो दिखती है। अलग फोटो चुन सकते हैं।' })
-            : поЯзыку({ ru: 'Товар на кассе выбирают глазами — фото помогает больше названия',
-                en: 'At the till items are picked by eye — a photo helps more than the name',
-                hi: 'कैश पर सामान आँखों से चुना जाता है — फोटो नाम से ज़्यादा मदद करती है' });
+            ? поЯзыку({ ru: 'Готового фото нет — пока на кассе показывается фото «как покупаем».',
+                en: 'No finished photo yet — the till shows the "as bought" photo for now.',
+                hi: 'तैयार फोटो नहीं — अभी कैश पर "जैसा खरीदते हैं" फोटो दिखती है।' })
+            : доработка
+            ? поЯзыку({ ru: 'Таким товар лежит на полке — по этому фото его выбирают на кассе.',
+                en: 'How the item looks on the shelf — picked by this photo at the till.',
+                hi: 'शेल्फ पर सामान ऐसा दिखता है — कैश पर इसी फोटो से चुना जाता है।' })
+            : поЯзыку({ ru: 'Одно фото на всё: по нему выбирают на кассе и закупают у продавца.',
+                en: 'One photo for everything: used at the till and when buying from the seller.',
+                hi: 'एक फोटो सबके लिए: कैश पर और विक्रेता से खरीदते समय।' });
         $('#fPhotoPrev').innerHTML = адрес
             ? `<img src="${e(адрес)}" alt="">`
             : `<svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 opacity-30" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
@@ -150,6 +159,11 @@ const ShopItems = (() => {
         $('#fMin').value = правка?.min_qty ?? 0;
         $('#fSource').value = правка?.source || 'consignment';
         $('#fActive').checked = правка ? правка.is_active : true;
+        $('#fRework').checked = !!правка?.needs_rework;
+        $('#fSampleBox').hidden = !правка?.needs_rework;
+        $('#fReworkLabel').textContent = поЯзыку({ ru: 'Дорабатываем (масло и т.п.) — нужно второе фото, как покупаем',
+            en: 'We rework it (oil etc.) — a second photo, as bought, is needed',
+            hi: 'हम इसमें सुधार करते हैं (तेल आदि) — दूसरी फोटो चाहिए, जैसा खरीदते हैं' });
         $('#deleteItem').hidden = !правка;
         $('#deleteItem').textContent = тз('shop_delete_item', 'Удалить');
         $('#fPhoto').value = '';
@@ -177,6 +191,7 @@ const ShopItems = (() => {
             min_qty: Number($('#fMin').value) || 0,
             source: $('#fSource').value,
             is_active: $('#fActive').checked,
+            needs_rework: $('#fRework').checked,
             translit: window.Translit ? Translit.ru(имя).toLowerCase() : (правка?.translit ?? null),
             updated_at: new Date().toISOString(),
         };
@@ -217,7 +232,7 @@ const ShopItems = (() => {
             }
         }
 
-        if (новыйОбразец) {
+        if (новыйОбразец && поля.needs_rework) {
             const имяОбразца = `${id}_sample_${Date.now()}.jpg`;
             const { error: ош } = await Layout.db.storage.from('shop-photos')
                 .upload(имяОбразца, новыйОбразец, { contentType: новыйОбразец.type || 'image/jpeg', cacheControl: '3600' });
@@ -267,9 +282,9 @@ const ShopItems = (() => {
             if (b.id === 'newItem') return открыть(null);
             if (b.id === 'saveItem') return сохранить();
             if (b.id === 'deleteItem') return удалить();
-            if (b.id === 'fPhotoEdit') return править(новоеФото || правка?.photo_url || новыйОбразец || правка?.sample_photo_url);
+            if (b.id === 'fPhotoEdit') return править(новоеФото || правка?.photo_url || ($('#fRework').checked ? новыйОбразец || правка?.sample_photo_url : null));
             if (b.id === 'fPhotoPrev') {
-                const снимок = новоеФото || правка?.photo_url || новыйОбразец || правка?.sample_photo_url;
+                const снимок = новоеФото || правка?.photo_url || ($('#fRework').checked ? новыйОбразец || правка?.sample_photo_url : null);
                 if (снимок) return править(снимок);
                 return $('#fPhoto').click();
             }
@@ -288,6 +303,10 @@ const ShopItems = (() => {
             if (!снимок) return;
             новыйОбразец = снимок;
             рисоватьОбразец();
+            рисоватьФото();
+        });
+        $('#fRework').addEventListener('change', ev => {
+            $('#fSampleBox').hidden = !ev.target.checked;
             рисоватьФото();
         });
         $('#q').addEventListener('input', ev => { фильтр.поиск = ev.target.value; рисовать(); });
