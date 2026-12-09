@@ -159,6 +159,7 @@ const ShopItems = (() => {
         $('#fMin').value = правка?.min_qty ?? 0;
         $('#fSource').value = правка?.source || 'consignment';
         $('#fActive').checked = правка ? правка.is_active : true;
+        рисоватьПродажу();
         $('#fRework').checked = !!правка?.needs_rework;
         $('#fSampleBox').hidden = !правка?.needs_rework;
         $('#fReworkLabel').textContent = поЯзыку({ ru: 'Товар с доработкой (нужно второе фото)',
@@ -274,6 +275,21 @@ const ShopItems = (() => {
         }
     }
 
+    // «В продаже» — переключатель (ВГ 09.12): цвет и подпись по состоянию, правило нуля (мигр. 880) — в подсказке
+    function рисоватьПродажу() {
+        const вкл = $('#fActive').checked;
+        $('#fActiveBox').classList.toggle('on', вкл);
+        $('#fActiveBox').classList.toggle('off', !вкл);
+        $('#fActiveTitle').textContent = вкл
+            ? поЯзыку({ ru: 'В продаже', en: 'On sale', hi: 'बिक्री में' })
+            : поЯзыку({ ru: 'Снят с продажи', en: 'Not on sale', hi: 'बिक्री से हटाया' });
+        $('#fActiveHint').textContent = вкл
+            ? поЯзыку({ ru: 'Виден на кассе', en: 'Shown at the till', hi: 'कैश पर दिखता है' })
+            : поЯзыку({ ru: 'На кассе не виден. Снять можно только при нулевом остатке',
+                       en: 'Hidden at the till. Can be taken off sale only at zero stock',
+                       hi: 'कैश पर नहीं दिखता। केवल शून्य स्टॉक पर हटाया जा सकता है' });
+    }
+
     function слушать() {
         document.addEventListener('click', ev => {
             const b = ev.target.closest('button');
@@ -305,6 +321,7 @@ const ShopItems = (() => {
             рисоватьОбразец();
             рисоватьФото();
         });
+        $('#fActive').addEventListener('change', рисоватьПродажу);
         $('#fRework').addEventListener('change', ev => {
             $('#fSampleBox').hidden = !ev.target.checked;
             рисоватьФото();

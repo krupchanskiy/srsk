@@ -28,6 +28,14 @@
         .photo-prev { width: 132px; aspect-ratio: 3 / 2; border-radius: 10px; overflow: hidden; flex: none;
                       display: grid; place-items: center; }
         .photo-prev img { width: 100%; height: 100%; object-fit: cover; }
+        /* «В продаже» переключателем (ВГ 09.12): включён — зелёный, выключен — красный; подпись меняется тоже */
+        #fActiveBox { border: 1px solid; border-radius: var(--rounded-btn, .5rem); padding: .6rem .75rem; }
+        #fActiveBox.on  { background: oklch(var(--su) / .12); border-color: oklch(var(--su) / .5); color: oklch(var(--su)); }
+        #fActiveBox.off { background: oklch(var(--er) / .10); border-color: oklch(var(--er) / .5); color: oklch(var(--er)); }
+        #fActiveBox.on  .toggle { color: oklch(var(--su)); border-color: oklch(var(--su)); }
+        #fActiveBox.off .toggle { color: oklch(var(--er)); border-color: oklch(var(--er)); }
+        #fActiveBox .sale-title { font-weight: 600; }
+        #fActiveBox .sale-hint { font-size: .75rem; }
     </style>
 </head>
 <body class="bg-base-200 min-h-screen flex flex-col">
@@ -143,9 +151,12 @@
                     </div>
                     <span class="text-xs opacity-60 mt-1" id="fSampleHint"></span>
                 </div>
-                <label class="label cursor-pointer justify-start gap-2">
-                    <input type="checkbox" class="checkbox checkbox-sm" id="fActive" checked>
-                    <span class="label-text text-sm" data-i18n="shop_on_sale">В продаже</span>
+                <label class="flex items-center gap-3 cursor-pointer on" id="fActiveBox">
+                    <input type="checkbox" class="toggle" id="fActive" role="switch" checked>
+                    <span class="flex flex-col">
+                        <span class="sale-title" id="fActiveTitle">В продаже</span>
+                        <span class="sale-hint" id="fActiveHint">Виден на кассе</span>
+                    </span>
                 </label>
             </div>
             <div class="modal-action">
@@ -168,7 +179,7 @@
     <script src="../js/translit.js"></script>
     <script src="../js/shop-utils.js?v=3"></script>
     <script src="../js/photo-editor.js?v=1"></script>
-    <script src="../js/pages/shop-items.js?v=13"></script>
+    <script src="../js/pages/shop-items.js?v=14"></script>
     <script>
         async function init() {
             await Layout.init({ module: 'shop', menuId: 'shop_goods', itemId: 'shop_items' });
