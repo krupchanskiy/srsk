@@ -65,7 +65,7 @@ const ShopItems = (() => {
                 <td class="head" data-label="">
                     <div class="flex items-center gap-3">
                         ${(и.photo_url || и.sample_photo_url)
-                            ? `<img class="thumb" src="${e(и.photo_url || и.sample_photo_url)}" alt="" loading="lazy">`
+                            ? `<img class="thumb" src="${e(ShopUtils.миниатюра(и.photo_url || и.sample_photo_url))}" alt="" loading="lazy">`
                             : '<span class="thumb-empty bg-base-200 text-xs opacity-40">—</span>'}
                         <span>${e(Layout.getName(и))}
                             ${и.is_active ? '' : `<span class="badge badge-sm ml-1">${t('shop_withdrawn')}</span>`}</span>

@@ -268,7 +268,7 @@ const ShopInventory = (() => {
                 <div class="flex items-center gap-3">
                     ${с.photo_url
                         ? `<a href="${e(с.photo_url)}" target="_blank" rel="noopener" class="shrink-0">
-                               <img src="${e(с.photo_url)}" alt="" loading="lazy" class="w-12 h-12 rounded object-cover bg-base-200"></a>`
+                               <img src="${e(ShopUtils.миниатюра(с.photo_url))}" alt="" loading="lazy" class="w-12 h-12 rounded object-cover bg-base-200"></a>`
                         : `<span class="shrink-0 w-12 h-12 rounded bg-base-200"></span>`}
                     <div>
                         <div>${e(Layout.getName(с))}
@@ -487,7 +487,7 @@ const ShopInventory = (() => {
                     <span class="opacity-60">${String(когда.getHours()).padStart(2, '0')}:${String(когда.getMinutes()).padStart(2, '0')}</span></span></td>
                 <td class="head" data-label="">
                     <div class="flex items-center gap-3">
-                        ${фото ? `<img src="${e(фото)}" alt="" loading="lazy" class="w-10 h-10 rounded object-cover bg-base-200 shrink-0">`
+                        ${фото ? `<img src="${e(ShopUtils.миниатюра(фото))}" alt="" loading="lazy" class="w-10 h-10 rounded object-cover bg-base-200 shrink-0">`
                                : '<span class="shrink-0 w-10 h-10 rounded bg-base-200"></span>'}
                         <div>${e(Layout.getName(з.shop_items || {}))}
                             ${з.is_correction ? `<span class="badge badge-sm badge-warning">${тз('shop_log_correction')}</span>` : ''}</div>

@@ -268,7 +268,7 @@ const ShopTill = (() => {
             return `
             <button type="button" class="tile card bg-base-100 border border-base-300 ${n ? 'picked' : ''}" data-add="${i.id}">
                 <span class="shot bg-base-200">${(i.photo_url || i.sample_photo_url)
-                    ? `<img src="${e(i.photo_url || i.sample_photo_url)}" alt="" loading="lazy">`
+                    ? `<img src="${e(ShopUtils.миниатюра(i.photo_url || i.sample_photo_url, 360, 240))}" alt="" loading="lazy">`
                     : `<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2"
                             stroke-linejoin="round" stroke-linecap="round">${РИСУНКИ[i.кат] || РИСУНКИ['Книги']}</svg>`}</span>
                 ${i.source === 'own' ? `<span class="own-mark bg-base-100 opacity-80 border border-base-300">${t('shop_ours')}</span>` : ''}
