@@ -269,7 +269,7 @@ const Form3 = (() => {
             ? `<div class="alert mb-3 text-sm"><span>Нажмите <b>«Скопировать»</b> у человека → на портале New Entry → закладка <b>«ШРСК → Form III»</b>. После Submit — закладка «ШРСК ← номер анкеты»: человек отметится и уйдёт из этого списка.</span></div>`
             : `<div class="flex flex-wrap items-center gap-3 mb-3">
             <button class="btn btn-primary btn-lg" data-act="portal">Открыть портал FRRO</button>
-            <span class="text-sm opacity-70 max-w-md">Сбоку откроется маленькое окно ШРСК со списком, а в этой вкладке — портал. Войдите, там New Entry; в окне ШРСК «Скопировать» у человека → закладка <b>«ШРСК → Form III»</b>.</span>
+            <span class="text-sm opacity-70 max-w-md">Портал откроется в новой вкладке. Войдите и нажмите закладку <b>«ШРСК ↔ FRRO»</b> — сбоку откроется маленькое окно ШРСК: в нём подать и выписать.</span>
             ${people.length ? `<button class="btn btn-sm btn-ghost" data-act="queue" ${ready ? '' : 'disabled'}>Скопировать всех готовых (${ready})</button>` : ''}
             </div>`;
         document.getElementById('listSubmit').innerHTML = queueBar + (people.length ? (cntQ(people) ? table(people, 'submit') : nothingFound)
@@ -537,14 +537,11 @@ const Form3 = (() => {
 
     // Окно ШРСК открыто закладкой с портала: данные уходят туда напрямую (postMessage), без буфера обмена
     // Портал во вкладке с именем: уже открыт — только показать, не перезагружать (там может быть недозаполненная анкета)
-    // ВГ 09.12: одной кнопкой — маленькое окно ШРСК со списком сбоку и портал. Браузер даёт открыть
-    // одно новое окно на нажатие, поэтому портал грузится в эту же вкладку. Так окна ещё и связаны:
-    // закладки на портале находят это маленькое окно по имени, а не открывают новое.
+    // ВГ 10.12: портал — в новой вкладке, ШРСК остаётся. Маленькое окно ШРСК сбоку открывает закладка «ШРСК ↔ FRRO»
+    // (браузер даёт одно новое окно на нажатие). Вкладка с именем: уже открыт — только показать, не перезагружать
     function openPortal() {
-        const feat = 'popup,width=560,height=760,left=' + Math.max(0, screen.availWidth - 580) + ',top=40';
-        const w = window.open(location.origin + '/reception/form3.html#frro-submit', 'srsk_frro', feat);
-        if (!w) Layout.showNotification('Браузер не дал открыть окно ШРСК — разрешите всплывающие окна для in.rupaseva.com', 'error');
-        location.href = PORTAL + '/formIII/';
+        const w = window.open(PORTAL + '/formIII/', 'srsk_portal');
+        if (!w) Layout.showNotification('Браузер не дал открыть портал — разрешите всплывающие окна для in.rupaseva.com', 'error');
     }
 
     function fillOnPortal(p) {
