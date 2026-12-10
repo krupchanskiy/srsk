@@ -1383,7 +1383,7 @@ const Form3Checkout = (() => {
                 case 'save': saveRow(i); break;
                 case 'past': savePast(b.dataset.id); break;
                 case 'portal-co': startFromPortal(Form3.portalWin()); break;
-                case 'open-portal': if (!window.open(PORTAL + '/formIII/', 'srsk_portal')) Layout.showNotification('Браузер не дал открыть портал — разрешите всплывающие окна для in.rupaseva.com', 'error'); break;
+                case 'open-portal': Form3.openPortal(); break;
                 case 'manual':
                     if (confirm(`${nameOf(items[i].v)}: выезд уже отмечен на портале вручную? Человек уйдёт из очереди.\n\nПри следующей сверке ШРСК проверит: если на портале он всё ещё не выписан — отметка снимется и он вернётся в очередь.`))
                         markDone([items[i]], `Выписан на портале вручную — отмечено ${new Date().toLocaleString('ru-RU')}`);

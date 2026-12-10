@@ -540,6 +540,8 @@ const Form3 = (() => {
     // ВГ 10.12: портал — в новой вкладке, ШРСК остаётся. Маленькое окно ШРСК сбоку открывает закладка «ШРСК ↔ FRRO»
     // (браузер даёт одно новое окно на нажатие). Вкладка с именем: уже открыт — только показать, не перезагружать
     function openPortal() {
+        // Эта вкладка сама могла получить имя портала (ушли в ней назад с портала на ШРСК) — тогда портал грузился бы поверх (ВГ 10.12)
+        if (window.name === 'srsk_portal') window.name = '';
         const w = window.open(PORTAL + '/formIII/', 'srsk_portal');
         if (!w) Layout.showNotification('Браузер не дал открыть портал — разрешите всплывающие окна для in.rupaseva.com', 'error');
     }
@@ -1295,5 +1297,5 @@ const Form3 = (() => {
     }
 
     // mergeStays, COUNTRY — для form3-checkout.js; portalWin, bmFill, bmTakeId — одна закладка «ШРСК ↔ FRRO» и выписка из того же окна (ВГ 10.12)
-    return { init, reload: load, mergeStays, COUNTRY, portalWin: () => (portalOn() ? portalWin : null), bmFill, bmTakeId };
+    return { init, reload: load, mergeStays, COUNTRY, portalWin: () => (portalOn() ? portalWin : null), openPortal, bmFill, bmTakeId };
 })();
