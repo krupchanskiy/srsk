@@ -186,7 +186,8 @@ const Form3 = (() => {
         need(doc?.visa_number, 'нет номера визы / ETA / OCI');
         need(doc?.portal_visa_type, 'нет типа визы для портала');
         need(doc?.portal_visa_subtype, 'нет подтипа визы для портала');
-        need(v.visa_expiry, 'нет срока визы');
+        // У карты OCI срока нет (бессрочная) — не требуем
+        if (doc?.portal_visa_type !== 'OCI') need(v.visa_expiry, 'нет срока визы');
         need(v.indian_phone || v.phone, 'нет телефона (ни индийского, ни из анкеты)');
         need(v.email, 'нет почты');
         need(v.form3_photo_path || v.photo_url, 'нет фото');
