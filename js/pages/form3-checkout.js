@@ -31,6 +31,7 @@ const Form3Checkout = (() => {
     const cardJobs = new Map();   // form3_id → { resId, guest } — ждём данные анкеты от закладки
     let dupes = [];               // { form3_id, job, data, candidates } — похожие карточки, решает человек
     let log = [];
+    let coAck = false;   // портал ответил на «Выписка уехавших на портале» (новая закладка «ШРСК ↔ FRRO»)
     let loaded = null;
     let lastCheck;      // последняя строка form3_portal_checks (undefined — ещё не загружена, null — сверок не было)
 
@@ -211,6 +212,8 @@ const Form3Checkout = (() => {
         const queue = items.filter(inQueue);
         const urg = queue.filter(urgent);
         const nReady = queue.filter(ready).length + pastReady().length;
+        const coBadge = document.getElementById('f3CoReady');
+        if (coBadge) coBadge.textContent = nReady;
 
         // счётчик на вкладке
         const tab = document.querySelector('[data-tab="checkout"]');
@@ -310,12 +313,16 @@ const Form3Checkout = (() => {
 
     // До закладки кнопки выписки нет — показываем, как до неё дойти (и при сверке из базы — 02.12 инструкция пропадала)
     function howTo(nReady) {
+            if (Form3.portalWin()) return `<div class="bg-base-100 rounded-lg p-4 mb-4 border border-primary flex flex-wrap items-center gap-3">
+                <button class="btn btn-primary" data-co="portal-co">Сверить и выписать на портале</button>
+                <span class="text-sm opacity-80">Портал на связи${nReady ? ` · готовы к выписке: ${nReady}` : ''}. Портал перейдёт на список невыписанных, ШРСК сверит его и пришлёт на портал, кого выписать.</span></div>`;
             return `<div class="bg-base-100 rounded-lg p-4 mb-4 border border-primary space-y-2">
                 <div class="font-semibold">Как выписать${nReady ? ` (готовы: ${nReady})` : ''}</div>
                 <ol class="list-decimal ml-5 text-sm space-y-1">
                     <li>Откройте портал FRRO и войдите.
                         <a class="btn btn-xs btn-primary ml-1" href="${PORTAL}/formIII/" target="_blank" rel="noopener">Открыть портал</a></li>
-                    <li>На портале нажмите закладку <b>«ШРСК → выписка»</b> на панели закладок браузера.
+                    <li>На портале нажмите закладку <b>«ШРСК ↔ FRRO»</b> на панели закладок браузера, потом в окне ШРСК — «Сверить и выписать на портале».
+                        Старая закладка «ШРСК → выписка» тоже работает.
                         Её ещё нет — <a class="link" data-co="bookmarks">возьмите на вкладке «Закладки»</a> (перетащить на панель).</li>
                     <li>Откроется окно ШРСК: оно само отметит уже выписанных на портале и вернёт на портал тех, у кого всё заполнено. Вернитесь на вкладку портала и нажмите <b>«Выписать этих N чел.»</b> — выпишутся только они.</li>
                 </ol>
@@ -427,6 +434,8 @@ const Form3Checkout = (() => {
             log = [];
             showTab();
             Promise.resolve(loaded).then(autoSync);
+        } else if (m.type === 'checkout-ack') {
+            coAck = true;
         } else if (m.type === 'result') {
             onResult(m);
         } else if (m.type === 'link') {
@@ -749,7 +758,7 @@ const Form3Checkout = (() => {
 
     function sendQueue(auto) {
         if (!portal?.source || portal.source.closed) {
-            Layout.showNotification('Вкладка портала закрыта — нажмите закладку «ШРСК → выписка» на портале ещё раз', 'error');
+            Layout.showNotification('Вкладка портала закрыта — нажмите закладку «ШРСК ↔ FRRO» на портале ещё раз', 'error');
             return;
         }
         const list = items.filter(ready).map(it => ({
@@ -882,7 +891,7 @@ const Form3Checkout = (() => {
 
     // ==================== ЗАКЛАДКА (исполняется на indianfrro.gov.in) ====================
     // Техника заполнения — docs/form-iii.md, «Как выписывать скриптом». eval на портале запрещён CSP.
-    function bmCheckout() {
+    function bmCheckout(winArg) {
         (async () => {
             const SRSK = '__SRSK_ORIGIN__';
             const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -894,9 +903,10 @@ const Form3Checkout = (() => {
             // Окно ШРСК — маленькое отдельное сбоку, портал остаётся перед глазами (ВГ 02.12: вкладка перебрасывала).
             // Уже открыто — берём то же окно без перезагрузки; новое (about:blank) — ведём на ШРСК
             const feat = 'popup,width=560,height=760,left=' + Math.max(0, screen.availWidth - 580) + ',top=40';
-            const w = window.open('', 'srsk_frro', feat);
+            // Запуск из окна ШРСК (кнопка «Выписка уехавших на портале») — окно уже есть, берём его
+            const w = winArg || window.open('', 'srsk_frro', feat);
             let fresh = false;
-            if (w) {
+            if (w && !winArg) {
                 try { fresh = w.location.href === 'about:blank'; } catch (e) { fresh = false; }   // чужой origin — это уже ШРСК
                 if (fresh) w.location.href = SRSK + '/reception/form3.html#frro-checkout';
                 try { window.focus(); } catch (e) {}
@@ -1259,6 +1269,66 @@ const Form3Checkout = (() => {
         })();
     }
 
+    // ==================== ВЫПИСКА ИЗ ОКНА СБОКУ (ВГ 10.12) ====================
+    // Подали анкету — и тут же из того же маленького окна выписать уехавших, без второй закладки.
+    // Код на портале ставит одна закладка «ШРСК ↔ FRRO»: она слушает «checkout-start» и запускает выписку.
+    function startFromPortal(win) {
+        if (!win || win.closed) {
+            Layout.showNotification('Портал не на связи — на портале нажмите закладку «ШРСК ↔ FRRO»', 'warning');
+            return;
+        }
+        if (!confirm('Портал перейдёт на список невыписанных (Pending for checkout).\nАнкету, которую сейчас заполняете, сначала отправьте (Submit) или сохраните (Next).\n\nПродолжить?')) return;
+        coAck = false;
+        log = [{ ok: true, text: 'Запускаю выписку на портале: портал читает список невыписанных…' }];
+        win.postMessage({ srskFrro: 1, type: 'checkout-start' }, PORTAL);
+        showTab();
+        render();
+        setTimeout(() => {
+            if (coAck) return;
+            log = [{ ok: false, text: 'Портал не ответил: на портале старая закладка. Перетащите «ШРСК ↔ FRRO» с вкладки «Закладки» и нажмите её на портале (или старую «ШРСК → выписка»).' }];
+            render();
+        }, 6000);
+    }
+
+    // Одна закладка: на анкете/поиске — заполнить, после Submit — номер анкеты, по кнопке из окна ШРСК — выписка.
+    // Собирается из трёх закладок как есть (bmFill, bmTakeId — form3.js; bmCheckout — здесь).
+    function bmDispatch(SRSK, F, C, T) {
+        const st = window.__srskAll || (window.__srskAll = {});
+        st.C = C;
+        if (!st.on) {
+            st.on = true;
+            window.addEventListener('message', ev => {
+                if (ev.origin !== SRSK || !ev.data || !ev.data.srskFrro || ev.data.type !== 'checkout-start') return;
+                try { ev.source.postMessage({ srskFrro: 1, type: 'checkout-ack' }, SRSK); } catch (e) { /* */ }
+                try { if (window.__srskF3 && window.__srskF3.note) window.__srskF3.note.remove(); } catch (e) { /* */ }
+                window.__srskAll.C(ev.source);
+            });
+        }
+        const RE = /\b\d{6}(?=[A-Z0-9]{0,5}[A-Z])[A-Z0-9]{6}\b/;
+        const onForm = !!document.querySelector('[formcontrolname="getPptnotosearch"], [formcontrolname="given_name"], [formcontrolname="passnum"], [formcontrolname="arrivedFromPlace"], #imageUpload');
+        if (!onForm) {
+            // после Submit: сообщение с номером анкеты или строка того, кого заполняли, в списке — берём номер
+            const sw = Array.from(document.querySelectorAll('.swal2-popup')).find(x => x.offsetParent !== null);
+            const swt = sw ? sw.innerText : '';
+            let last = null, done = [];
+            try { last = JSON.parse(localStorage.getItem('srsk_form3_last') || 'null'); done = JSON.parse(localStorage.getItem('srsk_form3_done') || '[]') || []; } catch (e) { /* */ }
+            const fresh = last && last.vid && Date.now() - last.at < 6 * 3600 * 1000 && done.indexOf(last.vid) < 0;
+            const inList = fresh && last.passport && Array.from(document.querySelectorAll('tr, mat-row, .mat-row, .mat-mdc-row'))
+                .some(r => r.innerText.indexOf(last.passport) >= 0 && RE.test(r.innerText));
+            if ((swt && RE.test(swt) && !/CHECKOUT/i.test(swt)) || inList) { T(); return; }
+        }
+        F();
+    }
+
+    function comboHref() {
+        const src = fn => fn.toString().split('__SRSK_ORIGIN__').join(location.origin);
+        const code = '(function(){var F=' + src(Form3.bmFill) + ';var C=' + src(bmCheckout) + ';var T=' + src(Form3.bmTakeId) +
+            ';(' + bmDispatch.toString() + ')(' + JSON.stringify(location.origin) + ',F,C,T);})()';
+        // без отступов и строк-комментариев: закладка вдвое короче (Zen/Firefox — длинные закладки)
+        const slim = code.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('//')).join('\n');
+        return 'javascript:' + encodeURIComponent(slim);
+    }
+
     function bookmarkHref() {
         return 'javascript:' + encodeURIComponent('(' + bmCheckout.toString().replace('__SRSK_ORIGIN__', location.origin) + ')()');
     }
@@ -1281,6 +1351,25 @@ const Form3Checkout = (() => {
             <div class="text-sm opacity-70">Выписать можно только после отъезда: портал не даёт поставить будущее время. Без времени отъезда и «куда едет» человек в очередь на портал не попадает.</div>
             <div class="alert text-sm">Закладку обновили 30.11 (ищет по имени и по одному слову, спрашивает «это он(а)?» на портале, по найденным по имени заводит или дополняет карточку). Старую удалите и перетащите эту заново — в закладке браузера хранится её старый текст.</div>`;
         pane.appendChild(div);
+        // Главная — одна закладка на всё (ВГ 10.12); прежние ниже — запасные
+        if (Form3.bmFill && !document.getElementById('f3AllBookmark')) {
+            const top = document.createElement('div');
+            top.id = 'f3AllBookmark';
+            top.className = 'bg-base-100 rounded-lg p-4 space-y-3 max-w-3xl mb-4 border-2 border-primary';
+            const href = comboHref();
+            top.innerHTML = `
+                <div class="font-semibold">Одна закладка на всё: подать, номер анкеты, выписка</div>
+                <div><a class="btn btn-primary btn-lg f3-bm" href="${href}" title="Перетащите на панель закладок">ШРСК ↔ FRRO</a>
+                    <span class="text-xs opacity-60 ml-2">${Math.round(href.length / 1024)} КБ</span></div>
+                <ol class="list-decimal ml-5 text-sm space-y-1">
+                    <li>Перетащите кнопку на панель закладок (один раз). Старые «ШРСК → Form III», «ШРСК ← номер анкеты», «ШРСК → выписка» можно убрать — или оставить про запас.</li>
+                    <li>На портале нажмите закладку: сбоку откроется маленькое окно ШРСК (уже открыто — возьмёт его).</li>
+                    <li><b>Подать:</b> в окне «Заполнить на портале» у человека. После Next — закладка ещё раз (следующий шаг, фото). После Submit — закладка ещё раз: возьмёт номер анкеты и отметит человека.</li>
+                    <li><b>Выписать:</b> в том же окне кнопка «Выписка уехавших на портале» (или вкладка «Выписка» → «Сверить и выписать на портале»). Портал перейдёт на список невыписанных, справа появится «Выписать этих N чел.» — Submit необратим, проверьте список.</li>
+                </ol>
+                <div class="text-sm opacity-70">Закладка большая. Если браузер не сохранил её или по нажатию ничего не происходит — пользуйтесь запасными ниже и скажите Claude.</div>`;
+            pane.prepend(top);
+        }
     }
 
     // ==================== СОБЫТИЯ ====================
@@ -1296,6 +1385,7 @@ const Form3Checkout = (() => {
                 case 'bookmarks': document.querySelector('[data-tab="bookmarks"]')?.click(); break;
                 case 'save': saveRow(i); break;
                 case 'past': savePast(b.dataset.id); break;
+                case 'portal-co': startFromPortal(Form3.portalWin()); break;
                 case 'manual':
                     if (confirm(`${nameOf(items[i].v)}: выезд уже отмечен на портале вручную? Человек уйдёт из очереди.\n\nПри следующей сверке ШРСК проверит: если на портале он всё ещё не выписан — отметка снимется и он вернётся в очередь.`))
                         markDone([items[i]], `Выписан на портале вручную — отмечено ${new Date().toLocaleString('ru-RU')}`);
@@ -1337,5 +1427,5 @@ const Form3Checkout = (() => {
         setInterval(render, 5 * 60 * 1000); // сроки и «уже уехал» обновляются сами
     }
 
-    return { init, reload: load };
+    return { init, reload: load, readyCount: () => items.filter(ready).length + pastReady().length };
 })();

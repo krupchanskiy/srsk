@@ -262,7 +262,9 @@ const Form3 = (() => {
         }
         const ready = people.filter(p => !p.issues.length).length;
         const queueBar = portalOn()
-            ? `<div class="alert alert-info mb-3 text-sm"><span>Портал на связи. Нажмите <b>«Заполнить на портале»</b> у человека — анкета заполнится там. После Next — закладка «ШРСК → Form III» ещё раз; после Submit — «ШРСК ← номер анкеты».</span></div>`
+            ? `<div class="alert alert-info mb-3 text-sm"><span>Портал на связи. Нажмите <b>«Заполнить на портале»</b> у человека — анкета заполнится там. После Next и после Submit — та же закладка ещё раз (после Submit она возьмёт номер анкеты).</span></div>
+              <div class="flex flex-wrap items-center gap-2 mb-3 text-sm"><button class="btn btn-sm btn-outline" data-co="portal-co">Выписка уехавших на портале</button>
+              <span class="opacity-70">готовы к выписке: <b id="f3CoReady">${typeof Form3Checkout !== 'undefined' ? Form3Checkout.readyCount() : '…'}</b> — портал перейдёт на список невыписанных, ШРСК сверит его и пришлёт, кого выписать</span></div>`
             : inSideWindow()
             ? `<div class="alert mb-3 text-sm"><span>Нажмите <b>«Скопировать»</b> у человека → на портале New Entry → закладка <b>«ШРСК → Form III»</b>. После Submit — закладка «ШРСК ← номер анкеты»: человек отметится и уйдёт из этого списка.</span></div>`
             : `<div class="flex flex-wrap items-center gap-3 mb-3">
@@ -1180,7 +1182,8 @@ const Form3 = (() => {
         const href = fn => 'javascript:' + encodeURIComponent('(' + fn.toString().replace('__SRSK_ORIGIN__', location.origin) + ')()');
         document.getElementById('bookmarksPane').innerHTML = `
             <div class="bg-base-100 rounded-lg p-4 space-y-4 max-w-3xl">
-                <p>Перетащите кнопки на панель закладок браузера (один раз). Нажимаются на портале FRRO после входа.</p>
+                <div class="font-semibold">Запасные закладки (по отдельности)</div>
+                <p class="text-sm opacity-70">Нужны, только если одна закладка «ШРСК ↔ FRRO» выше не работает в вашем браузере. Печать анкеты — по-прежнему отдельной закладкой.</p>
                 <div class="flex flex-wrap gap-3">
                     <a class="btn btn-primary f3-bm" href="${href(bmFill)}" title="Перетащите на панель закладок">ШРСК → Form III</a>
                     <a class="btn f3-bm" href="${href(bmTakeId)}" title="Перетащите на панель закладок">ШРСК ← номер анкеты</a>
@@ -1292,5 +1295,6 @@ const Form3 = (() => {
         onHash();
     }
 
-    return { init, reload: load, mergeStays, COUNTRY };   // mergeStays, COUNTRY — для form3-checkout.js
+    // mergeStays, COUNTRY — для form3-checkout.js; portalWin, bmFill, bmTakeId — одна закладка «ШРСК ↔ FRRO» и выписка из того же окна (ВГ 10.12)
+    return { init, reload: load, mergeStays, COUNTRY, portalWin: () => (portalOn() ? portalWin : null), bmFill, bmTakeId };
 })();
