@@ -272,7 +272,7 @@ const Form3Checkout = (() => {
         const since = at ? DateUtils.toISO(at) : '0000-00-00';
         const leftSince = items.filter(it => it.ended && it.date >= since).length;
         const old = !at || Date.now() - at.getTime() > DAY;
-        const how = 'на портале нажмите закладку «Выписка» — ШРСК сверит каждую невыписанную анкету';
+        const how = 'на портале нажмите закладку «ШРСК ↔ FRRO» и в окне ШРСК «Сверить и выписать на портале» — ШРСК сверит каждую невыписанную анкету';
         if (old && leftSince) return `<div class="alert alert-error mb-3"><div>
             <b>⚠ Сверки с порталом FRRO ${at ? 'не было с ' + fmtAt(at) : 'ещё не было'}</b>, а уехали ${leftSince} чел.
             <div class="text-sm">Без сверки не видно, кто на портале остался невыписанным: ${how}.</div></div></div>`;
@@ -339,7 +339,7 @@ const Form3Checkout = (() => {
                 ${l.it.known || l.it.byName ? '' : `<div class="text-xs">гражданство в ШРСК не указано → ${e(isoOf(l.row.nationality) || 'выбрать вручную')}</div>`}</td>
             <td class="text-xs">${e(l.why)}${l.sure ? '' : ' <span class="text-warning">⚠ проверьте</span>'}</td></tr>`).join('');
         return `<div class="bg-base-100 rounded-lg p-4 mb-4 space-y-3 border border-primary">
-            ${portal.offline ? `<div class="alert text-sm">Сверка из базы — список с портала от ${fmtAt(new Date(portal.at))}. Связывать и подтверждать можно сейчас; выписать и обновить список — нажмите закладку «Выписка» на портале.</div>` : ''}
+            ${portal.offline ? `<div class="alert text-sm">Сверка из базы — список с портала от ${fmtAt(new Date(portal.at))}. Связывать и подтверждать можно сейчас; выписать и обновить список — закладка «ШРСК ↔ FRRO» на портале, потом «Сверить и выписать на портале».</div>` : ''}
             ${reconPanel()}
             ${portal.offline ? '' : `<div class="font-semibold">Портал FRRO: невыписанных ${portal.rows.length}${portal.total != null ? ` из ${portal.total}` : ''} (список на ${fmtAt(new Date(portal.at))})</div>`}
             ${full ? '' : '<div class="alert alert-warning text-sm">⚠ С портала пришёл неполный список — «уже выписаны» не проверяю. Нажмите закладку ещё раз.</div>'}
