@@ -1429,5 +1429,5 @@ const Form3Checkout = (() => {
         setInterval(render, 5 * 60 * 1000); // сроки и «уже уехал» обновляются сами
     }
 
-    return { init, reload: load, readyCount: () => items.filter(ready).length + pastReady().length };
+    return { init, reload: load, render, readyCount: () => items.filter(ready).length + pastReady().length };
 })();

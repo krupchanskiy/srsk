@@ -562,7 +562,9 @@ const Form3 = (() => {
         if (ev.origin !== PORTAL || !ev.data || !ev.data.srskFrro || ev.data.type !== 'submit-hello') return;
         ev.source.postMessage({ srskFrro: 1, type: 'submit-got' }, PORTAL);
         portalWin = ev.source;
-        showTab('submit');
+        // Нажали закладку, когда в окне открыта «Выписка», — остаёмся на ней, там появится «Сверить и выписать на портале» (ВГ 10.12)
+        if (!document.querySelector('[data-tab="checkout"]')?.classList.contains('tab-active')) showTab('submit');
+        if (typeof Form3Checkout !== 'undefined') Form3Checkout.render();
         load();   // свежий список: кого-то могли подать из другого окна
     }
 
