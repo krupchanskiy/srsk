@@ -106,6 +106,7 @@
                 </div>
 
                 <div class="flex flex-wrap items-center gap-3">
+                    <button class="btn btn-sm" id="addFromCatalog" style="background: var(--current-color); color: #fff;">Выбрать из каталога</button>
                     <button class="btn btn-sm btn-outline" id="addRow" data-i18n="shop_add_row">Добавить строку</button>
                     <button class="btn btn-sm btn-outline" id="addPrint">Принт: цвет × размер</button>
                     <button class="btn btn-sm" id="saveRec" data-permission="shop_receive"
@@ -133,6 +134,22 @@
             </div>
         </div>
     </main>
+
+    <!-- выбор из уже заведённых карточек: категория и название (10.12) -->
+    <dialog id="catalogPick" class="modal">
+        <div class="modal-box max-w-xl">
+            <h3 class="font-bold text-lg mb-3">Выбрать из каталога</h3>
+            <div class="flex flex-col sm:flex-row gap-2 mb-2">
+                <select class="select select-bordered select-sm sm:w-56" id="cpCat" aria-label="Категория"></select>
+                <input type="search" class="input input-bordered input-sm flex-1" id="cpSearch" placeholder="Название" autocomplete="off">
+            </div>
+            <div class="max-h-[60vh] overflow-y-auto" id="cpList"></div>
+            <div class="modal-action">
+                <button class="btn btn-ghost" onclick="catalogPick.close()" data-i18n="close">Закрыть</button>
+            </div>
+        </div>
+        <form method="dialog" class="modal-backdrop"><button data-i18n="close">закрыть</button></form>
+    </dialog>
 
     <!-- приход принта (ВГ 09.12): количества по клеткам «цвет × размер» -->
     <dialog id="receivePrint" class="modal">
@@ -192,7 +209,7 @@
     <script src="../js/shop-utils.js?v=3"></script>
     <script src="../js/photo-editor.js?v=1"></script>
     <script src="../js/shop-suppliers-card.js?v=1"></script>
-    <script src="../js/pages/shop-receive.js?v=11"></script>
+    <script src="../js/pages/shop-receive.js?v=12"></script>
     <script>
         async function init() {
             await Layout.init({ module: 'shop', menuId: 'shop_goods', itemId: 'shop_receive' });

@@ -21,6 +21,8 @@
     <link rel="stylesheet" href="../css/common.css?v=30">
     <style>
         .nums { font-variant-numeric: tabular-nums; }
+        .color-fill { display: inline-block; padding: 3px 10px; border-radius: 6px; border: 1px solid rgba(0,0,0,.2); font-weight: 600; white-space: nowrap; }
+        #ipGrid th, #ipGrid td { padding: 4px 3px; }
         .diff-neg { color: hsl(var(--er)); font-weight: 600; }
         .diff-pos { color: hsl(var(--su)); font-weight: 600; }
     </style>
@@ -147,6 +149,24 @@
         <form method="dialog" class="modal-backdrop"><button data-i18n="close">закрыть</button></form>
     </dialog>
 
+    <!-- подсчёт принта сеткой «цвет × размер» (10.12) -->
+    <dialog id="invPrintModal" class="modal">
+        <div class="modal-box max-w-2xl">
+            <h3 class="font-bold text-lg mb-3" id="ipTitle"></h3>
+            <div class="overflow-x-auto"><table class="table table-xs" id="ipGrid"></table></div>
+            <p class="text-xs opacity-70 mt-2" id="ipHint"></p>
+            <label class="form-control mt-2">
+                <div class="label py-1"><span class="label-text text-sm">Причина расхождения (если есть)</span></div>
+                <input type="text" class="input input-bordered input-sm" id="ipReason">
+            </label>
+            <div class="modal-action">
+                <button class="btn btn-ghost" onclick="invPrintModal.close()" data-i18n="cancel">Отмена</button>
+                <button class="btn" id="ipSave" style="background: var(--current-color); color: #fff;" data-i18n="save">Сохранить</button>
+            </div>
+        </div>
+        <form method="dialog" class="modal-backdrop"><button data-i18n="close">закрыть</button></form>
+    </dialog>
+
     <div id="footer-placeholder"></div>
 
     <script src="../js/config.js?v=5"></script>
@@ -156,7 +176,7 @@
     <script src="../js/date-utils.js?v=5"></script>
     <script src="../js/auth-check.js?v=18"></script>
     <script src="../js/shop-utils.js?v=3"></script>
-    <script src="../js/pages/shop-inventory.js?v=16"></script>
+    <script src="../js/pages/shop-inventory.js?v=17"></script>
     <script>
         async function init() {
             await Layout.init({ module: 'shop', menuId: 'shop_goods', itemId: 'shop_inventory' });

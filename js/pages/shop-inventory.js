@@ -158,7 +158,12 @@ const ShopInventory = (() => {
     // список категорий с числом: товаров (вкладка «Товары») или записей (журнал)
     function вариантыКатегорий(записи = строки, выбрано = катФильтр) {
         const кат = new Map();
+        // принт — одна позиция, сколько бы у него ни было клеток
+        const принты = new Set();
+        let всего = 0;
         записи.forEach(с => {
+            if (с.print_id) { if (принты.has(с.print_id)) return; принты.add(с.print_id); }
+            всего++;
             const к = кодКат(с);
             if (!кат.has(к)) кат.set(к, { имя: имяКат(с), n: 0 });
             кат.get(к).n++;
@@ -167,7 +172,7 @@ const ShopInventory = (() => {
             (a[0] === БЕЗ_КАТ) - (b[0] === БЕЗ_КАТ) || a[1].имя.localeCompare(b[1].имя, 'ru'));
         if (выбрано && !кат.has(выбрано)) выбрано = '';
         if (записи === строки) катФильтр = выбрано;
-        return `<option value="">${тз('shop_all_categories')} (${записи.length})</option>` + список.map(([к, в]) =>
+        return `<option value="">${тз('shop_all_categories')} (${всего})</option>` + список.map(([к, в]) =>
             `<option value="${e(к)}" ${к === выбрано ? 'selected' : ''}>${e(в.имя)} (${в.n})</option>`).join('');
     }
 
@@ -221,7 +226,7 @@ const ShopInventory = (() => {
                         <th class="text-right">${t('shop_actual')}</th><th class="text-right">${t('shop_difference')}</th>
                         <th>${t('reason')}</th><th>${t('shop_at_whose_cost')}</th><th></th>
                     </tr></thead>
-                    <tbody>${строки.map((с, i) => заголовокПринта(с, строки[i - 1]) + рисоватьСтроку(с)).join('')}</tbody>
+                    <tbody>${строки.map((с, i) => с.print_id ? строкаПринта(с, строки[i - 1]) : рисоватьСтроку(с)).join('')}</tbody>
                 </table>
             </div>
             <div class="text-center opacity-60 py-6" id="invNone" style="display:none;">${тз('shop_nothing_found')}</div>`;
@@ -246,15 +251,110 @@ const ShopInventory = (() => {
     }
 
     // заголовок принта над его клетками; сами клетки считаются каждая отдельно
-    function заголовокПринта(с, пред) {
-        if (!с.print_id || пред?.print_id === с.print_id) return '';
-        const всего = строки.filter(x => x.print_id === с.print_id).length;
-        return `<tr data-print-head="${с.print_id}" class="bg-base-200"><td colspan="7" class="font-semibold">
-            <div class="flex items-center gap-3">
-                ${с.print_photo_url ? `<img class="w-12 h-8 object-cover rounded" src="${e(ShopUtils.миниатюра(с.print_photo_url, 96, 64))}" alt="" loading="lazy">` : ''}
-                <span>${e(Layout.getName({ name_ru: с.print_ru, name_en: с.print_en, name_hi: с.print_hi }))}</span>
-                <span class="text-xs font-normal opacity-60">${поЯзыку({ ru: `принт · ${всего} клеток «цвет × размер», каждую считаем отдельно`, en: `print · ${всего} colour × size cells, count each`, hi: `प्रिंट · ${всего} सेल` })}</span>
+    // Принт в ведомости — одна строка-карточка (ВГ/продавец 10.12): считают сеткой
+    // «цвет × размер», как в карточке принта; каждая клетка уходит в учёт отдельно.
+    const имяПринта = с => Layout.getName({ name_ru: с.print_ru, name_en: с.print_en, name_hi: с.print_hi });
+    function строкаПринта(с, пред) {
+        if (пред?.print_id === с.print_id) return '';
+        const клетки = строки.filter(x => x.print_id === с.print_id);
+        const посчитано = клетки.filter(x => x.applied_at).length;
+        const вУчёте = клетки.reduce((s, x) => s + Number(x.current_qty || 0), 0);
+        return `<tr data-print-head="${с.print_id}"><td colspan="7">
+            <div class="flex flex-wrap items-center gap-3">
+                ${с.print_photo_url ? `<img class="w-16 h-11 object-cover rounded" src="${e(ShopUtils.миниатюра(с.print_photo_url, 128, 88))}" alt="" loading="lazy">` : ''}
+                <div class="flex-1 min-w-40">
+                    <div class="font-semibold">${e(имяПринта(с))}</div>
+                    <div class="text-xs opacity-70">${поЯзыку({ ru: `принт · в учёте ${штук(вУчёте)} шт. · посчитано клеток ${посчитано} из ${клетки.length}`,
+                        en: `print · ${штук(вУчёте)} in records · counted ${посчитано} of ${клетки.length} cells`,
+                        hi: `प्रिंट · रिकॉर्ड में ${штук(вУчёте)} · ${посчитано}/${клетки.length}` })}</div>
+                </div>
+                ${можно() ? `<button class="btn btn-sm" data-print-count="${с.print_id}" style="background: var(--current-color); color:#fff;">
+                    ${поЯзыку({ ru: 'Посчитать сеткой', en: 'Count in grid', hi: 'ग्रिड में गिनें' })}</button>` : ''}
             </div></td></tr>`;
+    }
+    function перерисоватьПринт(id) {
+        const tr = document.querySelector(`[data-print-head="${id}"]`);
+        const с = строки.find(x => x.print_id === id);
+        if (tr && с) tr.outerHTML = строкаПринта(с, null);
+    }
+
+    let сеткаПринта = null;      // { id, клетки: [{стр, color_id, size_id}], цвета, размеры }
+    async function открытьСеткуПринта(id) {
+        const ответы = await Promise.all([
+            Layout.db.from('shop_items').select('id, color_id, size_id').eq('print_id', id),
+            Layout.db.from('shop_colors').select('id, name_ru, name_en, name_hi, hex, sort_order').order('sort_order'),
+            Layout.db.from('shop_sizes').select('id, code, sort_order').order('sort_order'),
+        ]);
+        if (ShopUtils.ошибка(ответы, t('shop_err_load_sheet'))) return;
+        const [{ data: ит }, { data: цв }, { data: рз }] = ответы;
+        const клетки = (ит || []).map(и => ({ ...и, стр: строки.find(с => с.item_id === и.id) })).filter(к => к.стр);
+        const цвета = (цв || []).filter(ц => клетки.some(к => к.color_id === ц.id));
+        const размеры = (рз || []).filter(р => клетки.some(к => к.size_id === р.id));
+        сеткаПринта = { id, клетки };
+        const заливка = hex => {
+            if (!/^#[0-9a-f]{6}$/i.test(hex || '')) return '';
+            const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+            return `background:${hex};color:${(0.299 * r + 0.587 * g + 0.114 * b) < 150 ? '#fff' : '#111'};`;
+        };
+        $('#ipTitle').textContent = имяПринта(клетки[0].стр);
+        $('#ipGrid').innerHTML = `<thead><tr><th></th>${размеры.map(р => `<th class="text-center">${e(р.code)}</th>`).join('')}</tr></thead>
+            <tbody>${цвета.map(ц => `<tr><td><span class="color-fill" style="${заливка(ц.hex)}">${e(Layout.getName(ц))}</span></td>${размеры.map(р => {
+                const к = клетки.find(x => x.color_id === ц.id && x.size_id === р.id);
+                if (!к) return '<td></td>';
+                const с = к.стр;
+                return `<td class="text-center align-top">
+                    <input class="input input-bordered input-sm w-12 text-center nums px-1" inputmode="decimal" data-ip="${с.item_id}"
+                        placeholder="${штук(с.current_qty)}" aria-label="${e(Layout.getName(с))}">
+                    <div class="text-[11px] mt-0.5 ${Number(с.current_qty) < 0 ? 'text-error font-semibold' : 'opacity-60'}">${поЯзыку({ ru: 'учёт', en: 'rec.', hi: 'रिकॉर्ड' })} ${штук(с.current_qty)}</div>
+                    ${с.applied_at ? `<div class="text-[11px] text-success font-semibold">✓ ${штук(с.actual_qty)}</div>` : ''}</td>`;
+            }).join('')}</tr>`).join('')}</tbody>`;
+        $('#ipReason').value = '';
+        $('#ipHint').textContent = поЯзыку({
+            ru: 'Впишите, сколько штук каждого цвета и размера на полке. Пустая клетка — не считали. ✓ — уже посчитано в этой ведомости (новая цифра будет пересчётом).',
+            en: 'Enter how many of each colour and size are on the shelf. Empty = not counted. ✓ = already counted (a new number recounts).',
+            hi: 'हर रंग और साइज़ की गिनती लिखें। खाली = नहीं गिना।' });
+        invPrintModal.showModal();
+    }
+
+    async function сохранитьСеткуПринта() {
+        if (!сеткаПринта || занято) return;
+        const причина = $('#ipReason').value.trim();
+        const ввод = [...document.querySelectorAll('[data-ip]')].filter(вв => вв.value.trim() !== '')
+            .map(вв => ({ стр: строки.find(с => с.item_id === вв.dataset.ip), факт: вв.value.trim().replace(',', '.') }));
+        if (!ввод.length) return Layout.showNotification(тз('shop_enter_count'), 'warning');
+        // минус в учёте закрывается только с причиной (мигр. 881)
+        if (!причина && ввод.some(x => Number(x.стр.current_qty) < 0 && Number(x.факт) !== Number(x.стр.current_qty))) {
+            $('#ipReason').focus();
+            return Layout.showNotification(тз('shop_minus_reason'), 'warning');
+        }
+        занято = true;
+        $('#ipSave').setAttribute('disabled', 'disabled');
+        let сохранено = 0, сРазницей = false;
+        try {
+            for (const { стр, факт } of ввод) {
+                const { data, error } = await Layout.db.rpc('shop_count_item', { payload: {
+                    item_id: стр.item_id, actual_qty: факт, reason: причина, recount: !!стр.applied_at,
+                    at_whose_cost: стр.has_owner ? общийСчёт : null,
+                } });
+                if (error) { Layout.handleError(error, `${t('shop_err_save_sheet')}: ${Layout.getName(стр)}`); break; }
+                const сейчас = new Date().toISOString();
+                Object.assign(стр, { actual_qty: факт, reason: причина || null, counted_at: сейчас,
+                    applied_at: стр.applied_at || сейчас, current_qty: data?.остаток ?? стр.current_qty });
+                delete черновик[стр.item_id];
+                if (Number(data?.разница)) сРазницей = true;
+                сохранено++;
+            }
+        } finally {
+            занято = false;
+            $('#ipSave').removeAttribute('disabled');
+        }
+        журнал = null;
+        писатьЧерновик();
+        перерисоватьПринт(сеткаПринта.id);
+        обновитьСчётчик();
+        if (сохранено === ввод.length) invPrintModal.close();
+        if (сохранено) Layout.showNotification(поЯзыку({ ru: `Посчитано клеток: ${сохранено}`, en: `Cells counted: ${сохранено}`, hi: `गिने गए: ${сохранено}` }), 'success');
+        if (сРазницей) обновитьСписания();
     }
 
     function рисоватьСтроку(с) {
@@ -627,6 +727,8 @@ const ShopInventory = (() => {
                 if (error) return Layout.handleError(error, t('shop_err_start_inv'));
                 return перерисовать();
             }
+            if (b.dataset.printCount) return открытьСеткуПринта(b.dataset.printCount);
+            if (b.id === 'ipSave') return сохранитьСеткуПринта();
             if (b.dataset.saveRow) {
                 if (занято) return;
                 занято = true;
@@ -721,6 +823,8 @@ const ShopInventory = (() => {
         const стр = строки.find(с => с.item_id === id);
         if (!стр) return Layout.showNotification(поЯзыку({ ru: 'Этого товара нет в инвентаризации',
             en: 'This item is not in the stocktaking', hi: 'यह सामान स्टॉक गिनती में नहीं है' }), 'warning');
+        // клетка принта считается в сетке принта
+        if (стр.print_id) return открытьСеткуПринта(стр.print_id);
         катФильтр = '';
         поиск = мелко(стр.name_ru);
         if ($('#invCat')) $('#invCat').value = '';
