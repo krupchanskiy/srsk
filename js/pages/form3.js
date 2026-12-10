@@ -702,6 +702,7 @@ const Form3 = (() => {
         }).eq('id', p.entry.id);
         if (error) { Layout.handleError(error, 'Анкета'); return; }
         Layout.showNotification('Отмечено как поданное', 'success');
+        await arriveIfNeeded(p);
         document.getElementById('personModal').close();
         await load();
     }
@@ -731,9 +732,23 @@ const Form3 = (() => {
                 ...row, vaishnava_id: p.v.id, resident_id: p.stay.rows[0].id,
                 arrival_date: p.stay.check_in, expected_checkout: p.stay.check_out });
         if (error) { Layout.handleError(error, 'Анкета'); return false; }
+        await arriveIfNeeded(p);
         document.getElementById('personModal').close();
         await load();
         return true;
+    }
+
+    // Анкета подана — человек точно приехал: в шахматке «Заселить», если ещё не заселён (ВГ 10.12).
+    // Как кнопка «Заселить» в шахматке: status confirmed + arrived_at = сейчас; только заезд этого приезда, уже наступивший
+    async function arriveIfNeeded(p) {
+        const ids = p.stay.rows.filter(r => r.check_in === p.stay.check_in && !r.arrived_at
+            && ['confirmed', 'booked'].includes(r.status) && r.check_in <= DateUtils.toISO(new Date())).map(r => r.id);
+        if (!ids.length) return;
+        const { data, error } = await Layout.db.from('residents')
+            .update({ status: 'confirmed', arrived_at: new Date().toISOString() })
+            .in('id', ids).is('arrived_at', null).select('id');
+        if (error) { Layout.showNotification(`${nameOf(p.v)}: анкета отмечена, но в шахматке не заселён — ${error.message}`, 'warning'); return; }
+        if (data?.length) Layout.showNotification(`${nameOf(p.v)}: заселён в шахматке`, 'success');
     }
 
     // Номер анкеты пришёл с портала закладкой «ШРСК ← номер анкеты»: #submitted=ID&v=<id контакта>
