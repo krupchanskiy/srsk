@@ -313,21 +313,16 @@ const Form3Checkout = (() => {
 
     // До закладки кнопки выписки нет — показываем, как до неё дойти (и при сверке из базы — 02.12 инструкция пропадала)
     function howTo(nReady) {
-            if (Form3.portalWin()) return `<div class="bg-base-100 rounded-lg p-4 mb-4 border border-primary flex flex-wrap items-center gap-3">
-                <button class="btn btn-primary" data-co="portal-co">Сверить и выписать на портале</button>
-                <span class="text-sm opacity-80">Портал на связи${nReady ? ` · готовы к выписке: ${nReady}` : ''}. Портал перейдёт на список невыписанных, ШРСК сверит его и пришлёт на портал, кого выписать.</span></div>`;
-            return `<div class="bg-base-100 rounded-lg p-4 mb-4 border border-primary space-y-2">
-                <div class="font-semibold">Как выписать${nReady ? ` (готовы: ${nReady})` : ''}</div>
-                <ol class="list-decimal ml-5 text-sm space-y-1">
-                    <li>Откройте портал FRRO и войдите.
-                        <a class="btn btn-xs btn-primary ml-1" href="${PORTAL}/formIII/" target="_blank" rel="noopener">Открыть портал</a></li>
-                    <li>На портале нажмите закладку <b>«ШРСК ↔ FRRO»</b> на панели закладок браузера, потом в окне ШРСК — «Сверить и выписать на портале».
-                        Старая закладка «ШРСК → выписка» тоже работает.
-                        Её ещё нет — <a class="link" data-co="bookmarks">возьмите на вкладке «Закладки»</a> (перетащить на панель).</li>
-                    <li>Откроется окно ШРСК: оно само отметит уже выписанных на портале и вернёт на портал тех, у кого всё заполнено. Вернитесь на вкладку портала и нажмите <b>«Выписать этих N чел.»</b> — выпишутся только они.</li>
-                </ol>
-                <div class="text-xs opacity-70">Выписали на портале руками — нажмите «Выписан вручную» у человека, он уйдёт из очереди.</div>
-            </div>`;
+        // Как на «Подать» (ВГ 10.12: одинаковый вид): портал на связи — строка и кнопка; нет — большая «Открыть портал FRRO»
+        if (Form3.portalWin()) return `<div class="alert alert-info mb-3 text-sm flex flex-wrap items-center gap-3">
+                <button class="btn btn-sm btn-primary" data-co="portal-co">Сверить и выписать на портале</button>
+                <span>Портал на связи${nReady ? ` · готовы к выписке: <b>${nReady}</b>` : ''}. Портал перейдёт на список невыписанных, ШРСК сверит его и пришлёт, кого выписать. Справа на портале — «Выписать этих N чел.».</span></div>`;
+        return `<div class="flex flex-wrap items-center gap-3 mb-3">
+            <button class="btn btn-primary btn-lg" data-co="open-portal">Открыть портал FRRO</button>
+            <span class="text-sm opacity-70 max-w-md">Портал откроется в новой вкладке. Войдите и нажмите закладку <b>«ШРСК ↔ FRRO»</b> — сбоку откроется маленькое окно ШРСК: в нём «Сверить и выписать на портале»${nReady ? ` (готовы: ${nReady})` : ''}.
+                Закладки ещё нет — <a class="link" data-co="bookmarks">возьмите на вкладке «Закладки»</a>.</span>
+            </div>
+            <div class="text-xs opacity-70 mb-3">Выписали на портале руками — нажмите «Выписан вручную» у человека, он уйдёт из очереди.</div>`;
     }
 
     function portalBody(nReady) {
@@ -1388,6 +1383,7 @@ const Form3Checkout = (() => {
                 case 'save': saveRow(i); break;
                 case 'past': savePast(b.dataset.id); break;
                 case 'portal-co': startFromPortal(Form3.portalWin()); break;
+                case 'open-portal': if (!window.open(PORTAL + '/formIII/', 'srsk_portal')) Layout.showNotification('Браузер не дал открыть портал — разрешите всплывающие окна для in.rupaseva.com', 'error'); break;
                 case 'manual':
                     if (confirm(`${nameOf(items[i].v)}: выезд уже отмечен на портале вручную? Человек уйдёт из очереди.\n\nПри следующей сверке ШРСК проверит: если на портале он всё ещё не выписан — отметка снимется и он вернётся в очередь.`))
                         markDone([items[i]], `Выписан на портале вручную — отмечено ${new Date().toLocaleString('ru-RU')}`);
