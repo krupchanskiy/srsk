@@ -1326,7 +1326,9 @@ const Form3Checkout = (() => {
             ';(' + bmDispatch.toString() + ')(' + JSON.stringify(location.origin) + ',F,C,T);})()';
         // без отступов и строк-комментариев: закладка вдвое короче (Zen/Firefox — длинные закладки)
         const slim = code.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('//')).join('\n');
-        return 'javascript:' + encodeURIComponent(slim);
+        // Кодируем только то, что ломает адрес: % # и переводы строк (браузер их выкинул бы). Пробелы, скобки, кавычки —
+        // как есть: так закладка короче лимита Firefox/Zen в 65 536 символов (ВГ 10.12: с encodeURIComponent не сохранялась)
+        return 'javascript:' + slim.replace(/%/g, '%25').replace(/#/g, '%23').replace(/\t/g, '%09').replace(/\r?\n/g, '%0A');
     }
 
     function bookmarkHref() {
@@ -1359,8 +1361,8 @@ const Form3Checkout = (() => {
             const href = comboHref();
             top.innerHTML = `
                 <div class="font-semibold">Одна закладка на всё: подать, номер анкеты, выписка</div>
-                <div><a class="btn btn-primary btn-lg f3-bm" href="${href}" title="Перетащите на панель закладок">ШРСК ↔ FRRO</a>
-                    <span class="text-xs opacity-60 ml-2">${Math.round(href.length / 1024)} КБ</span></div>
+                <div><a class="btn btn-primary btn-lg f3-bm" href="${e(href)}" title="Перетащите на панель закладок">ШРСК ↔ FRRO</a>
+                    <span class="text-xs opacity-60 ml-2">${Math.round(new URL(href).href.length / 1024)} КБ из 64</span></div>
                 <ol class="list-decimal ml-5 text-sm space-y-1">
                     <li>Перетащите кнопку на панель закладок (один раз). Старые «ШРСК → Form III», «ШРСК ← номер анкеты», «ШРСК → выписка» можно убрать — или оставить про запас.</li>
                     <li>На портале нажмите закладку: сбоку откроется маленькое окно ШРСК (уже открыто — возьмёт его).</li>
