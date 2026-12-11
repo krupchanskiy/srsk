@@ -139,7 +139,7 @@ async function loadSimilarDrafts(drafts) {
     if (!chats.length) return;
     const since = new Date(Math.min(...drafts.map(d => new Date(d.created_at).getTime())) - SIMILAR_DAYS * 864e5);
     const { data, error } = await Layout.db.from('tg_drafts')
-        .select('id, amount, currency, status, created_at, resolved_at, raw_text, chat_id')
+        .select('id, amount, currency, status, created_at, resolved_at, raw_text, chat_id, note, operation_id, author_vaishnava_id')
         .in('status', ['posted', 'pending']).in('chat_id', chats)
         .gte('created_at', since.toISOString()).limit(5000);
     if (error) { console.warn('Похожие заявки:', error); return; }
@@ -154,13 +154,38 @@ async function loadSimilarDrafts(drafts) {
                 || otherAmounts(x.raw_text, Number(x.amount)).some(n => mentioned.includes(n)))) : [];
         if (same.length || fromText.length) similarByDraft[d.id] = { same, fromText };
     }
+    // Кто писал похожие сообщения — чтобы было видно, чьё это сообщение
+    const ids = [...new Set(Object.values(similarByDraft).flatMap(s => [...s.same, ...s.fromText])
+        .map(x => x.author_vaishnava_id).filter(Boolean))];
+    if (ids.length) {
+        const { data: people } = await Layout.db.from('vaishnavas')
+            .select('id, spiritual_name, first_name, last_name').in('id', ids);
+        similarAuthors = Object.fromEntries((people || []).map(v =>
+            [v.id, v.spiritual_name || `${v.first_name || ''} ${v.last_name || ''}`.trim()]));
+    }
 }
+let similarAuthors = {};
 
+// Похожее сообщение целиком (ВГ, 11.12.2026): исходный текст из чата как есть,
+// кто и когда написал, проведено или висит, пояснение — и ссылка на операцию
 function similarLine(x, cur) {
-    const when = DateUtils.formatShort(new Date(x.status === 'posted' && x.resolved_at ? x.resolved_at : x.created_at));
-    const what = x.status === 'posted' ? `уже проведено ${when}` : `ещё висит, пришло ${when}`;
-    const text = (x.raw_text || '').length > 90 ? x.raw_text.slice(0, 90) + '…' : (x.raw_text || '');
-    return `<li>${FinUtils.fmtMoney(x.amount, cur)} — ${what}: «${e(text)}»</li>`;
+    const sent = DateUtils.formatDateTime(new Date(x.created_at));
+    const status = x.status === 'posted'
+        ? `<span class="badge badge-success badge-sm">проведено${x.resolved_at ? ' ' + DateUtils.formatShort(new Date(x.resolved_at)) : ''}</span>`
+        : `<span class="badge badge-ghost badge-sm">ещё висит</span>`;
+    const author = similarAuthors[x.author_vaishnava_id];
+    const open = x.status === 'posted' && x.operation_id
+        ? `<a class="link text-xs" href="dds.html?op=${x.operation_id}" target="_blank" rel="noopener">Открыть операцию</a>` : '';
+    return `<div class="bg-base-100 text-base-content rounded p-2 mt-2 w-full">
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+            <span class="font-mono font-semibold text-sm">${FinUtils.fmtMoney(x.amount, cur)}</span>
+            ${status}
+            <span class="opacity-70">${sent}${author ? ' · ' + e(author) : ''}</span>
+            <span class="ml-auto">${open}</span>
+        </div>
+        <div class="whitespace-pre-line mt-1">${e(x.raw_text || '')}</div>
+        ${x.note ? `<div class="text-xs mt-1"><span class="font-medium">Пояснение:</span> ${e(x.note)}</div>` : ''}
+    </div>`;
 }
 
 function similarDraftsHtml(d) {
@@ -168,8 +193,8 @@ function similarDraftsHtml(d) {
     if (!s) return '';
     const cur = d.currency || 'INR';
     return `<div class="alert alert-warning py-2 mt-2 text-sm block">
-        <div class="font-medium">⚠ Похоже на повтор — проверьте, не проведено ли это уже:</div>
-        <ul class="list-disc pl-5 mt-1">${[...s.same, ...s.fromText].map(x => similarLine(x, cur)).join('')}</ul>
+        <div class="font-medium">⚠ Похоже на повтор — в этом чате уже есть такие сообщения:</div>
+        ${[...s.same, ...s.fromText].sort((a, b) => a.created_at.localeCompare(b.created_at)).map(x => similarLine(x, cur)).join('')}
     </div>`;
 }
 
@@ -888,6 +913,7 @@ function splitRowHtml(amount, categoryId, objectId, deptId) {
         </div>
         <div class="text-xs text-warning hidden" data-split-warn>⚠️ ${t('fin_split_no_expense_warn')}</div>
         <div class="text-xs text-warning hidden" data-split-debt></div>
+        <div class="text-xs bg-amber-50 border border-amber-300 text-amber-900 rounded px-2 py-1 hidden" data-retreat-note></div>
     </div>`;
 }
 
@@ -996,6 +1022,52 @@ function splitAmountPicksHtml(d) {
     </div>`;
 }
 
+// Слово «ретрит» в заявке — ставим ретрит, который шёл в дату заявки, и жёлтой
+// плашкой просим проверить (ВГ, 11.12.2026). Без слова — ничего не подставляем:
+// ретрит идёт почти всегда, и хозяйственные траты уходили бы в него.
+// Берём все открытые ретриты, а не только «для кафе» — Ретрит Художников тоже.
+const RETREAT_WORD = /ретрит|retreat|паломнич/i;
+function draftHasRetreatWord(d) {
+    return RETREAT_WORD.test(`${d?.raw_text || ''} ${d?.purpose || ''} ${d?.note || ''}`);
+}
+let allRetreatRanges = null;
+async function retreatsOnDate(dateStr) {
+    if (!allRetreatRanges) {
+        const { data } = await Layout.db.from('retreats').select('id, start_date, end_date');
+        const byId = new Map((data || []).map(r => [r.id, r]));
+        allRetreatRanges = FinUtils.refs.objects
+            .filter(o => o.retreat_id && !o.is_closed && byId.has(o.retreat_id))
+            .map(o => ({ object_id: o.id, name: o.display_name, ...byId.get(o.retreat_id) }));
+    }
+    const day = (dateStr || '').slice(0, 10);
+    if (!day) return [];
+    // идущие в этот день, самый поздно начавшийся — первым
+    return allRetreatRanges.filter(r => r.start_date <= day && day <= r.end_date)
+        .sort((a, b) => b.start_date.localeCompare(a.start_date));
+}
+function draftDay(d) { return (d?.occurred_on || d?.created_at || '').slice(0, 10); }
+// Ставит ретрит по слову; true — если поставил (дальше кафе-подсказка не нужна)
+async function suggestRetreatByWord(row, draft, selAttr) {
+    const note = row.querySelector('[data-retreat-note]');
+    note.classList.add('hidden');
+    if (!draftHasRetreatWord(draft)) return false;
+    const list = await retreatsOnDate(draftDay(draft));
+    const sel = row.querySelector(selAttr);
+    if (row.dataset.objectAuto === '0') return true;   // уже выбрали руками — не трогаем
+    if (!list.length) {
+        note.textContent = '⚠ В тексте есть «ретрит», но в эту дату ретрит не шёл — выберите сами, если трата для ретрита.';
+        note.classList.remove('hidden');
+        return true;
+    }
+    FinUtils.setObjectValue(sel, list[0].object_id);
+    const others = list.slice(1).map(r => `«${r.name}»`).join(', ');
+    note.textContent = `⚠ Поставлен ретрит «${list[0].name}» — в тексте есть слово «ретрит». Будьте внимательны: проверьте, что трата именно для него.`
+        + (others ? ` В эти дни шли ещё: ${others}.` : '');
+    note.classList.remove('hidden');
+    return true;
+}
+function hideRetreatNote(row) { row.querySelector('[data-retreat-note]')?.classList.add('hidden'); }
+
 // Ретрит для строки кафе подсказываем по дате заявки — своя (без выбора в
 // data-split-dept) строка кафе, если сама заявка из чата департамента «Кафе»
 function rowIsCafe(row) {
@@ -1004,8 +1076,9 @@ function rowIsCafe(row) {
 }
 
 async function maybeSuggestSplitObject(row) {
-    if (!row || row.dataset.objectAuto === '0' || !splitDraft) return;
-    if (!rowIsCafe(row)) return;
+    if (!row || !splitDraft) return;
+    if (await suggestRetreatByWord(row, splitDraft, '[data-split-object]')) return;
+    if (row.dataset.objectAuto === '0' || !rowIsCafe(row)) return;
     const dateStr = (splitDraft.created_at || '').slice(0, 10);
     const objId = await FinUtils.nearestRetreatObject(dateStr);
     if (objId) FinUtils.setObjectValue(row.querySelector('[data-split-object]'), objId);
@@ -1227,7 +1300,7 @@ async function guessLaborByPayroll(row) {
 }
 
 function refineRowHtml(amount, categoryId, objectId) {
-    return `<div class="flex items-center gap-2" data-refine-row data-object-auto="1">
+    return `<div class="flex flex-wrap items-center gap-2" data-refine-row data-object-auto="1">
         <input type="number" class="input input-bordered input-sm w-24 shrink-0 font-mono" step="0.01" min="0.01"
                value="${amount ?? ''}" data-refine-amount>
         <select class="select select-bordered select-sm flex-1 min-w-0" data-refine-cat><option value="">—</option>${outCategoryOptions(categoryId)}</select>
@@ -1237,6 +1310,7 @@ function refineRowHtml(amount, categoryId, objectId) {
         <select class="select select-bordered select-sm flex-1 min-w-0 hidden" data-refine-month
                 title="За какой месяц оплата труда"></select>
         <button type="button" class="btn btn-ghost btn-sm shrink-0 text-error" data-refine-remove aria-label="${t('delete')}">✕</button>
+        <div class="basis-full text-xs bg-amber-50 border border-amber-300 text-amber-900 rounded px-2 py-1 hidden" data-retreat-note></div>
     </div>`;
 }
 
@@ -1281,9 +1355,10 @@ function renderRefineRemainder() {
 // Ретрит подсказываем по дате заявки для каждой строки отдельно — только когда
 // деньги выданы кафе и отмечены как уже потраченные
 async function maybeSuggestRefineObject(row) {
-    if (!row || row.dataset.objectAuto === '0' || !refineDraft) return;
-    if (!document.getElementById('refineSpent').checked) return;
-    if (!refineTargetIsCafe()) return;
+    if (!row || !refineDraft) return;
+    if (!document.getElementById('refineSpent').checked) { hideRetreatNote(row); return; }
+    if (await suggestRetreatByWord(row, refineDraft, '[data-refine-object]')) return;
+    if (row.dataset.objectAuto === '0' || !refineTargetIsCafe()) return;
     const dateStr = (refineDraft.created_at || '').slice(0, 10);
     const objId = await FinUtils.nearestRetreatObject(dateStr);
     if (objId) FinUtils.setObjectValue(row.querySelector('[data-refine-object]'), objId);
@@ -1497,7 +1572,7 @@ async function init() {
     document.getElementById('refineRows').addEventListener('change', ev => {
         const row = ev.target.closest('[data-refine-row]');
         if (!row) return;
-        if (ev.target.matches('[data-refine-object]')) row.dataset.objectAuto = '0';
+        if (ev.target.matches('[data-refine-object]')) { row.dataset.objectAuto = '0'; hideRetreatNote(row); }
         else if (ev.target.matches('[data-refine-cat]')) syncRefinePayrollField(row);
         else if (ev.target.matches('[data-refine-payroll]')) syncRefinePayrollField(row);
         else if (ev.target.matches('[data-refine-month]')) ev.target.dataset.touched = '1';
@@ -1542,7 +1617,7 @@ async function init() {
         if (ev.target.matches('[data-split-dept]')) asExpense.checked = !debt;
         else if (ev.target === asExpense && asExpense.checked && debt && !warnDebtDeptSpent(debt)) asExpense.checked = false;
         syncRowState(row);
-        if (ev.target.matches('[data-split-object]')) row.dataset.objectAuto = '0';
+        if (ev.target.matches('[data-split-object]')) { row.dataset.objectAuto = '0'; hideRetreatNote(row); }
         else if (ev.target.matches('[data-split-dept]')) { maybeSuggestSplitObject(row); syncSplitPayrollField(row); }
         else if (ev.target.matches('[data-split-cat]')) syncSplitPayrollField(row);
         else if (ev.target.matches('[data-split-payroll]')) syncSplitPayrollField(row);
