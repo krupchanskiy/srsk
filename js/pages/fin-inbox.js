@@ -802,7 +802,7 @@ function splitRowHtml(amount, categoryId, objectId, deptId) {
                  выборе департамента, и о такой возможности не знали (ВГ, 05.08.2026) -->
             <label class="label cursor-pointer gap-2 opacity-40" data-split-expense-box
                    title="${t('fin_split_as_expense_hint')}">
-                <input type="checkbox" class="checkbox checkbox-sm" checked disabled data-split-as-expense>
+                <input type="checkbox" class="checkbox checkbox-sm" ${debtDeptName(deptId) ? '' : 'checked'} disabled data-split-as-expense>
                 <span class="label-text text-sm">${t('fin_split_as_expense')}</span>
             </label>
             <select class="select select-bordered select-sm flex-1 min-w-0 hidden" data-split-payroll
@@ -811,6 +811,7 @@ function splitRowHtml(amount, categoryId, objectId, deptId) {
                     title="За какой месяц оплата труда"></select>
         </div>
         <div class="text-xs text-warning hidden" data-split-warn>⚠️ ${t('fin_split_no_expense_warn')}</div>
+        <div class="text-xs text-warning hidden" data-split-debt></div>
     </div>`;
 }
 
@@ -823,8 +824,17 @@ function syncRowState(row) {
     // без департамента галочка бессмысленна — гасим, но не прячем
     box.classList.toggle('opacity-40', !dept);
     asExpense.disabled = !dept;
-    row.querySelector('[data-split-warn]').classList.toggle('hidden', !dept || asExpense.checked);
+    // Завод/Стройка: без галочки остаток у них — это и есть их долг, общее
+    // предупреждение не нужно; с галочкой — говорим, что долг пропадёт
+    const debt = debtDeptName(dept);
+    row.querySelector('[data-split-warn]').classList.toggle('hidden', !dept || asExpense.checked || !!debt);
+    const debtBox = row.querySelector('[data-split-debt]');
+    debtBox.classList.toggle('hidden', !debt);
+    if (debt) debtBox.textContent = asExpense.checked
+        ? `⚠️ «Уже потрачено» — долг ${debtGen(debt)} перед ШРСК не появится, будто ${debt === 'Завод' ? 'завод потратил' : 'стройка потратила'} свои деньги.`
+        : `Долг ${debtGen(debt)} перед ШРСК: деньги останутся на счёте «${debt}».`;
 }
+function debtGen(name) { return name === 'Завод' ? 'завода' : 'стройки'; }
 
 // Строка «Оплата труда» — подгружаем позиции ведомости того департамента,
 // за кем в итоге числится расход (свой, если поле пусто)
@@ -915,6 +925,13 @@ function openSplit(id) {
 async function submitSplit(ev) {
     ev.preventDefault();
     if (!confirmDraftAmount(splitDraft)) return;
+    // Завод/Стройка с «уже потрачено» — ещё раз спрашиваем перед проведением
+    const debtSpent = [...document.querySelectorAll('[data-split-row]')]
+        .map(r => r.querySelector('[data-split-as-expense]').checked && debtDeptName(r.querySelector('[data-split-dept]').value))
+        .filter(Boolean);
+    for (const name of new Set(debtSpent)) {
+        if (!confirm(`Провести как расход «${name}»?\n\nДолг ${debtGen(name)} перед ШРСК на эту сумму НЕ появится.`)) return;
+    }
     const rows = [...document.querySelectorAll('[data-split-row]')].map(r => {
         const dept = r.querySelector('[data-split-dept]').value || null;
         return {
@@ -1368,6 +1385,11 @@ async function init() {
     document.getElementById('splitRows').addEventListener('change', ev => {
         const row = ev.target.closest('[data-split-row]');
         if (!row) return;
+        const asExpense = row.querySelector('[data-split-as-expense]');
+        const debt = debtDeptName(row.querySelector('[data-split-dept]').value);
+        // Завод/Стройка — по умолчанию без «уже потрачено» (их долг); остальным галочка как была
+        if (ev.target.matches('[data-split-dept]')) asExpense.checked = !debt;
+        else if (ev.target === asExpense && asExpense.checked && debt && !warnDebtDeptSpent(debt)) asExpense.checked = false;
         syncRowState(row);
         if (ev.target.matches('[data-split-object]')) row.dataset.objectAuto = '0';
         else if (ev.target.matches('[data-split-dept]')) { maybeSuggestSplitObject(row); syncSplitPayrollField(row); }
