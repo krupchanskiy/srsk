@@ -109,6 +109,79 @@ function otherAmounts(rawText, amount) {
     return [...new Set(nums)];
 }
 
+// ==================== ПОХОЖИЕ ЗАЯВКИ (ВГ, 11.12.2026) ====================
+// Автор пишет исправление новой заявкой («добавить 4000») — и иногда второй раз
+// то же самое. Одно совпадение суммы не годится: такси почти всегда ₹ 3 500.
+// Поэтому в том же чате за 90 дней ищем:
+//  • ту же сумму с почти тем же текстом (сходство слов ≥ 90%) — проверено на истории:
+//    ловит «Бакалея 40775» дважды, не ловит поездки с другой датой/человеком;
+//  • суммы из текста («вместо 83 283») — среди проведённых заявок и в текстах
+//    прежних исправлений той же траты.
+// Проводить не мешаем: показываем и переспрашиваем перед проведением.
+const SIMILAR_DAYS = 90;
+const SIMILAR_TEXT = 0.9;
+let similarByDraft = {};
+
+function textTokens(text) {
+    return new Set(((text || '').toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || []).filter(w => !/^\d{3,}$/.test(w)));
+}
+
+function textSimilarity(a, b) {
+    const ta = textTokens(a), tb = textTokens(b);
+    const union = new Set([...ta, ...tb]).size;
+    return union ? [...ta].filter(w => tb.has(w)).length / union : 0;
+}
+
+async function loadSimilarDrafts(drafts) {
+    similarByDraft = {};
+    if (!drafts.length) return;
+    const chats = [...new Set(drafts.map(d => d.chat_id).filter(Boolean))];
+    if (!chats.length) return;
+    const since = new Date(Math.min(...drafts.map(d => new Date(d.created_at).getTime())) - SIMILAR_DAYS * 864e5);
+    const { data, error } = await Layout.db.from('tg_drafts')
+        .select('id, amount, currency, status, created_at, resolved_at, raw_text, chat_id')
+        .in('status', ['posted', 'pending']).in('chat_id', chats)
+        .gte('created_at', since.toISOString()).limit(5000);
+    if (error) { console.warn('Похожие заявки:', error); return; }
+    for (const d of drafts) {
+        const own = [Number(d.amount), Number(d.amount_original)].filter(n => n > 0);
+        const mentioned = otherAmounts(d.raw_text, Number(d.amount)).filter(n => !own.includes(n));
+        const near = (data || []).filter(x => x.id !== d.id && x.chat_id === d.chat_id && x.currency === d.currency
+            && Math.abs(new Date(x.created_at) - new Date(d.created_at)) <= SIMILAR_DAYS * 864e5);
+        const same = near.filter(x => own.includes(Number(x.amount)) && textSimilarity(x.raw_text, d.raw_text) >= SIMILAR_TEXT);
+        const fromText = mentioned.length ? near.filter(x => x.status === 'posted' && !same.includes(x)
+            && (mentioned.includes(Number(x.amount))
+                || otherAmounts(x.raw_text, Number(x.amount)).some(n => mentioned.includes(n)))) : [];
+        if (same.length || fromText.length) similarByDraft[d.id] = { same, fromText };
+    }
+}
+
+function similarLine(x, cur) {
+    const when = DateUtils.formatShort(new Date(x.status === 'posted' && x.resolved_at ? x.resolved_at : x.created_at));
+    const what = x.status === 'posted' ? `уже проведено ${when}` : `ещё висит, пришло ${when}`;
+    const text = (x.raw_text || '').length > 90 ? x.raw_text.slice(0, 90) + '…' : (x.raw_text || '');
+    return `<li>${FinUtils.fmtMoney(x.amount, cur)} — ${what}: «${e(text)}»</li>`;
+}
+
+function similarDraftsHtml(d) {
+    const s = similarByDraft[d.id];
+    if (!s) return '';
+    const cur = d.currency || 'INR';
+    return `<div class="alert alert-warning py-2 mt-2 text-sm block">
+        <div class="font-medium">⚠ Похоже на повтор — проверьте, не проведено ли это уже:</div>
+        <ul class="list-disc pl-5 mt-1">${[...s.same, ...s.fromText].map(x => similarLine(x, cur)).join('')}</ul>
+    </div>`;
+}
+
+// Перед проведением — ещё раз спросить, если такая же сумма уже есть
+function confirmSimilar(d) {
+    const s = d && similarByDraft[d.id];
+    const hits = s ? [...s.same, ...s.fromText] : [];
+    if (!hits.length) return true;
+    const lines = hits.map(x => `• ${FinUtils.fmtMoney(x.amount, d.currency || 'INR')} — ${x.status === 'posted' ? 'уже проведено' : 'ещё висит'} ${DateUtils.formatShort(new Date(x.status === 'posted' && x.resolved_at ? x.resolved_at : x.created_at))}`).join('\n');
+    return confirm(`Похоже на повтор — в этом чате уже есть:\n${lines}\n\nЭто точно новая трата? Провести всё равно?`);
+}
+
 function amountDoubtHtml(d) {
     // Сумму уже исправил человек (806) — предупреждения бота больше ни к чему
     if (d.amount_original != null) return `
@@ -368,6 +441,7 @@ function chatDraftCardHtml(d) {
                 </div>
             </div>
             <div class="text-xs opacity-60 mt-1">${e([d.author, d.raw_text].filter(Boolean).join(' · '))}</div>
+            ${similarDraftsHtml(d)}
             ${amountDoubtHtml(d)}
             ${d.note ? `<div class="text-xs mt-1"><span class="font-medium">${Layout.translations?.['fin_draft_note'] ? t('fin_draft_note') : 'Пояснение'}:</span> ${e(d.note)}</div>` : ''}
         </div>
@@ -458,6 +532,7 @@ async function loadList() {
             await loadCounts();
             return;
         }
+        await loadSimilarDrafts(chatDrafts);
         list.innerHTML = data.map(chatDraftCardHtml).join('');
         await loadCounts();
         return;
@@ -587,6 +662,7 @@ async function postDraft(id) {
     const draft = chatDrafts.find(d => d.id === id);
     if (isAccountsChatExpense(draft)) { openSplit(id); return; }
     if (!confirmDraftAmount(draft)) return;
+    if (!confirmSimilar(draft)) return;
     if (draft?.kind === 'transfer' && draft.target_department_id) {
         const holders = await loadHolders(draft.target_department_id);
         if (!holders) return;
@@ -944,7 +1020,7 @@ function openSplit(id) {
     document.getElementById('splitTotalCur').textContent = splitDraft.currency || '';
     // «Есть ещё сумма» — и здесь: в этом окне как раз пытались дописать вторую трату строкой.
     // Кнопка «Исправить сумму» из карточки здесь не работает — вместо неё свои кнопки.
-    document.getElementById('splitOthers').innerHTML =
+    document.getElementById('splitOthers').innerHTML = similarDraftsHtml(splitDraft) +
         amountDoubtHtml(splitDraft).replace(/<button[^>]*data-action="edit-amount"[^>]*>.*?<\/button>/g, '')
         + splitAmountPicksHtml(splitDraft);
     // Откуда списываем: свой подотчёт первым и назван прямо, кассы — ниже
@@ -972,6 +1048,7 @@ async function submitSplit(ev) {
     ev.preventDefault();
     // Сумму поставил человек — переспрашивать «верна ли сумма» незачем
     if (!splitTotalChanged() && !confirmDraftAmount(splitDraft)) return;
+    if (!confirmSimilar(splitDraft)) return;
     // Завод/Стройка с «уже потрачено» — ещё раз спрашиваем перед проведением
     const debtSpent = [...document.querySelectorAll('[data-split-row]')]
         .map(r => r.querySelector('[data-split-as-expense]').checked && debtDeptName(r.querySelector('[data-split-dept]').value))
