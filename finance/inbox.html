@@ -131,6 +131,16 @@
         <div id="splitOthers" class="mb-3 empty:hidden"></div>
         <form id="splitForm">
             <input type="hidden" id="splitDraftId">
+            <!-- Сумму заявки можно заменить на любую прямо здесь (ВГ, 11.12.2026):
+                 прочитанное ботом сохраняется, «сумма исправлена» уходит в пояснение -->
+            <div class="flex flex-wrap items-center gap-2 mb-3">
+                <span class="label-text font-medium">Сумма заявки</span>
+                <label class="input input-bordered input-sm flex items-center gap-2 w-44">
+                    <input type="number" id="splitTotal" class="grow w-full font-mono" step="0.01" min="0.01" required>
+                    <span id="splitTotalCur" class="opacity-60"></span>
+                </label>
+                <span id="splitTotalWas" class="text-sm"></span>
+            </div>
             <!-- Откуда ушли деньги: по умолчанию подотчёт департамента-автора,
                  но казначей может указать кассу (просьба ВГ 05.08.2026) -->
             <label class="form-control mb-3">
@@ -220,7 +230,7 @@
 <script src="../js/layout.js?v=136"></script>
 <script src="../js/date-utils.js?v=5"></script>
 <script src="../js/fin-utils.js?v=25"></script>
-<script src="../js/pages/fin-inbox.js?v=55"></script>
+<script src="../js/pages/fin-inbox.js?v=56"></script>
 
 </body>
 </html>

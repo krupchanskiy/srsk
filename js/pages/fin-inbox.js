@@ -856,7 +856,7 @@ async function syncSplitPayrollField(row) {
 function splitEvenly() {
     const rows = [...document.querySelectorAll('[data-split-row]')];
     if (!rows.length) return;
-    const total = Math.round(Number(splitDraft.amount));
+    const total = Math.round(splitTotal());
     const base = Math.floor(total / rows.length);
     rows.forEach((r, i) => {
         const amount = i === rows.length - 1 ? total - base * (rows.length - 1) : base;
@@ -865,17 +865,59 @@ function splitEvenly() {
     renderRemainder();
 }
 
+// Сумма заявки в окне «Статьи расхода» — её можно заменить на любую (ВГ, 11.12.2026)
+function splitTotal() {
+    return Math.round(Number(document.getElementById('splitTotal').value) * 100) / 100 || 0;
+}
+
+function splitTotalChanged() {
+    return splitTotal() !== Math.round(Number(splitDraft.amount) * 100) / 100;
+}
+
+// «Бот прочитал …» — рядом с полем суммы, чтобы было видно, что меняем
+function renderSplitTotalWas() {
+    const cur = splitDraft.currency || 'INR';
+    const bot = splitDraft.amount_original ?? splitDraft.amount;
+    const el = document.getElementById('splitTotalWas');
+    if (splitTotalChanged() && splitTotal() > 0)
+        el.innerHTML = `<span class="text-warning-content bg-warning/30 rounded px-1">Бот прочитал ${FinUtils.fmtMoney(bot, cur)} — проведётся ${FinUtils.fmtMoney(splitTotal(), cur)}, пометка останется</span>`;
+    else if (splitDraft.amount_original != null)
+        el.innerHTML = `<span class="opacity-70">Бот прочитал ${FinUtils.fmtMoney(bot, cur)}</span>`;
+    else el.innerHTML = '';
+}
+
 function renderRemainder() {
-    const total = Number(splitDraft.amount);
-    const sum = [...document.querySelectorAll('[data-split-amount]')]
-        .reduce((acc, i) => acc + (Number(i.value) || 0), 0);
+    const total = splitTotal();
+    const amounts = [...document.querySelectorAll('[data-split-amount]')].map(i => Number(i.value) || 0);
+    const sum = amounts.reduce((acc, n) => acc + n, 0);
     const left = Math.round((total - sum) * 100) / 100;
     const el = document.getElementById('splitRemainder');
-    const ok = left === 0;
+    const ok = left === 0 && total > 0;
+    // Одна строка с другой суммой — скорее всего, это и есть верная сумма заявки
+    const one = amounts.length === 1 && amounts[0] > 0 && !ok ? amounts[0] : null;
     el.innerHTML = ok
         ? `<span class="text-success">${t('fin_split_ok')}</span>`
-        : `<span class="text-error">${t('fin_split_left')}: ${FinUtils.fmtMoney(left, splitDraft.currency)}</span>`;
+        : `<span class="text-error">${t('fin_split_left')}: ${FinUtils.fmtMoney(left, splitDraft.currency)}</span>`
+          + (one ? ` <button type="button" class="btn btn-outline btn-xs ml-2" data-split-set-total="${one}">Сделать суммой заявки ${FinUtils.fmtMoney(one, splitDraft.currency)}</button>` : '');
     document.getElementById('splitSubmit').disabled = !ok;
+    renderSplitTotalWas();
+}
+
+// Поставить новую сумму заявки; одну строку подтягиваем за ней
+function setSplitTotal(amount) {
+    document.getElementById('splitTotal').value = amount;
+    const rows = document.querySelectorAll('[data-split-amount]');
+    if (rows.length === 1) rows[0].value = amount;
+    renderRemainder();
+}
+
+// Найденные в сообщении суммы — кнопками: одним нажатием сделать любую суммой заявки
+function splitAmountPicksHtml(d) {
+    const others = d.amount_original == null ? otherAmounts(d.raw_text, Number(d.amount)) : [];
+    return `<div class="flex flex-wrap items-center gap-2 mt-2 text-sm">
+        ${others.map(n => `<button type="button" class="btn btn-outline btn-sm" data-split-set-total="${n}">Провести ${FinUtils.fmtMoney(n, d.currency || 'INR')}</button>`).join('')}
+        <button type="button" class="btn btn-ghost btn-sm" data-split-focus-total>${others.length ? 'Другая сумма…' : 'Исправить сумму'}</button>
+    </div>`;
 }
 
 // Ретрит для строки кафе подсказываем по дате заявки — своя (без выбора в
@@ -897,10 +939,14 @@ function openSplit(id) {
     splitDraft = chatDrafts.find(d => d.id === id);
     if (!splitDraft) return;
     document.getElementById('splitDraftId').value = id;
-    document.getElementById('splitInfo').textContent =
-        `${FinUtils.fmtMoney(splitDraft.amount, splitDraft.currency)} · ${splitDraft.purpose || splitDraft.raw_text || ''}`;
-    // «Есть ещё сумма» — и здесь: в этом окне как раз пытались дописать вторую трату строкой
-    document.getElementById('splitOthers').innerHTML = amountDoubtHtml(splitDraft);
+    document.getElementById('splitInfo').textContent = splitDraft.purpose || splitDraft.raw_text || '';
+    document.getElementById('splitTotal').value = splitDraft.amount;
+    document.getElementById('splitTotalCur').textContent = splitDraft.currency || '';
+    // «Есть ещё сумма» — и здесь: в этом окне как раз пытались дописать вторую трату строкой.
+    // Кнопка «Исправить сумму» из карточки здесь не работает — вместо неё свои кнопки.
+    document.getElementById('splitOthers').innerHTML =
+        amountDoubtHtml(splitDraft).replace(/<button[^>]*data-action="edit-amount"[^>]*>.*?<\/button>/g, '')
+        + splitAmountPicksHtml(splitDraft);
     // Откуда списываем: свой подотчёт первым и назван прямо, кассы — ниже
     const ownAcc = FinUtils.refs.accounts.find(a => a.department_id === splitDraft.department_id
         && a.kind === 'custodial' && a.currency_code === splitDraft.currency && a.is_active);
@@ -924,7 +970,8 @@ function openSplit(id) {
 
 async function submitSplit(ev) {
     ev.preventDefault();
-    if (!confirmDraftAmount(splitDraft)) return;
+    // Сумму поставил человек — переспрашивать «верна ли сумма» незачем
+    if (!splitTotalChanged() && !confirmDraftAmount(splitDraft)) return;
     // Завод/Стройка с «уже потрачено» — ещё раз спрашиваем перед проведением
     const debtSpent = [...document.querySelectorAll('[data-split-row]')]
         .map(r => r.querySelector('[data-split-as-expense]').checked && debtDeptName(r.querySelector('[data-split-dept]').value))
@@ -944,11 +991,27 @@ async function submitSplit(ev) {
             period: laborPeriod(r.querySelector('[data-split-month]'))
         };
     });
+    const draftId = document.getElementById('splitDraftId').value;
+    let note = document.getElementById('splitNote').value;
+    // Новая сумма заявки: сначала исправляем её (806 — старая сумма в amount_original),
+    // и отметку «сумма исправлена: … → …» переносим в пояснение — иначе p_note её затрёт
+    if (splitTotalChanged()) {
+        const { data: sa, error: se } = await Layout.db.rpc('tg_set_draft_amount', { p_id: draftId, p_amount: splitTotal() });
+        if (se) { Layout.handleError(se, 'Исправить сумму'); return; }
+        if (!sa?.ok) { Layout.showNotification(sa?.error || t('error'), 'error'); return; }
+        const { data: fresh } = await Layout.db.from('tg_drafts').select('amount, amount_original, note').eq('id', draftId);
+        if (fresh?.[0]) {
+            Object.assign(splitDraft, fresh[0]);
+            const mark = (fresh[0].note || '').match(/сумма исправлена: [^·]*/)?.[0]?.trim();
+            note = [note.replace(/( · )?сумма исправлена: [^·]*/g, '').trim(), mark].filter(Boolean).join(' · ');
+            document.getElementById('splitNote').value = note;
+        }
+    }
     const { data, error } = await Layout.db.rpc('tg_post_draft', {
-        p_id: document.getElementById('splitDraftId').value,
+        p_id: draftId,
         p_rows: rows,
         p_source_account: document.getElementById('splitSource').value || null,
-        p_note: document.getElementById('splitNote').value
+        p_note: note
     });
     if (error) { Layout.handleError(error, t('fin_post_draft')); return; }
     if (data?.ok) {
@@ -1382,6 +1445,17 @@ async function init() {
         syncSplitPayrollField(row);
     });
     document.getElementById('splitRows').addEventListener('input', renderRemainder);
+    // Новая сумма заявки: одна строка идёт следом, несколько — делят сами
+    document.getElementById('splitTotal').addEventListener('input', () => {
+        const rows = document.querySelectorAll('[data-split-amount]');
+        if (rows.length === 1) rows[0].value = document.getElementById('splitTotal').value;
+        renderRemainder();
+    });
+    ['splitOthers', 'splitRemainder'].forEach(id => document.getElementById(id).addEventListener('click', ev => {
+        const set = ev.target.closest('[data-split-set-total]');
+        if (set) { setSplitTotal(Number(set.dataset.splitSetTotal)); return; }
+        if (ev.target.closest('[data-split-focus-total]')) document.getElementById('splitTotal').select();
+    }));
     document.getElementById('splitRows').addEventListener('change', ev => {
         const row = ev.target.closest('[data-split-row]');
         if (!row) return;
