@@ -32,6 +32,7 @@ let rooms = [];           // цены номеров по услугам CRM (з
 let bookings = [];        // брони события: мест в брони / в шахматке
 let advances = [];        // аванс группы: «Предоплата/Аванс» на событие без человека (ВГ, 02.10)
 let payerKey = null;      // организатор выбран из строки списка — карточка заведётся при сохранении
+let focusResident = null; // место, с карточки которого пришли из шахматки — подсвечено (ВГ 12.12)
 const ПРИЧИНА = 'за счёт ашрама';
 
 // Питание по умолчанию, когда в шахматке оно было выключено: как у кухни без времени
@@ -237,7 +238,9 @@ function итоги(list = lines.filter(вСчётГруппы)) {
 }
 
 // ==================== ЗАГРУЗКА ====================
-async function open() {
+async function open(focus = null) {
+    // из onclick приходит событие — берём только id места
+    focusResident = typeof focus === 'string' ? focus : null;
     const retreatId = FinParticipants.currentRetreat();
     if (!retreatId) return;
     const modal = document.getElementById('groupChargeModal');
@@ -279,6 +282,7 @@ async function open() {
     renderPayer();
     renderRates();
     render();
+    if (focusResident) document.querySelector('#grBody tr[data-gr-focus]')?.scrollIntoView({ block: 'center' });
 }
 
 // Строки из шахматки + сохранённые правки. Если даты места в шахматке поменялись
@@ -583,7 +587,8 @@ function placeRow(l, i) {
     const числа = (k, v, w, step = 1, title = '') => `<input type="number" min="0" step="${step}" class="input input-bordered input-xs ${w} px-1 text-right" data-gr-f="${i}" data-k="${k}" value="${v}" ${title ? `title="${title}"` : ''} ${выкл ? 'disabled' : ''}>`;
     const питаниеВыкл = p && неПитается(p) && !l.mealsOn;
     const как = какПосчитано(l, r);
-    return `<tr class="${marked.has(l.key) ? 'bg-primary/5' : ''} ${выкл ? 'opacity-50' : ''}">
+    const фокус = focusResident && l.resident_id === focusResident;
+    return `<tr class="${фокус ? 'bg-warning/20 outline outline-2 outline-warning' : marked.has(l.key) ? 'bg-primary/5' : ''} ${выкл ? 'opacity-50' : ''}" ${фокус ? 'data-gr-focus' : ''}>
         <td><input type="checkbox" class="checkbox checkbox-xs" data-gr-mark="${l.key}" ${marked.has(l.key) ? 'checked' : ''}></td>
         <td><input type="checkbox" class="checkbox checkbox-xs checkbox-success" data-gr-inc="${i}" ${l.included ? 'checked' : ''} title="Начисляем"></td>
         <td><input type="text" class="input input-ghost input-xs w-40 px-1" data-gr-f="${i}" data-k="label" value="${e(l.label)}" placeholder="${p ? 'имя / место' : ''}">

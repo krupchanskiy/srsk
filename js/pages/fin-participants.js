@@ -3842,6 +3842,9 @@ async function init() {
         await selectRetreat(preset);
         const openPid = params.get('open');
         if (openPid && participants.some(p => p.participant_id === openPid)) openCard(openPid);
+        // из шахматки (ВГ 12.12): карточка члена группы → окно «Начислить группе», его строка подсвечена
+        else if (params.get('group') && retreats.find(r => r.id === preset)?.is_external
+            && window.hasPermission?.('fin_admin')) window.FinGroup?.open(params.get('focus'));
     }
 }
 

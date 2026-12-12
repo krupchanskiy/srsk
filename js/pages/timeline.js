@@ -2901,6 +2901,16 @@ function openResidentModal(guestData, buildingName, roomName) {
         </div>`;
     }
 
+    // Группа (стороннее мероприятие): платит организатор за все места — из карточки любого
+    // члена группы сразу в окно «Начислить группе», его строка подсвечена (ВГ 12.12)
+    if (res.retreat_id && allRetreats.find(r => r.id === res.retreat_id)?.is_external
+        && window.hasPermission?.('fin_admin')) {
+        infoHtml += `<div class="flex justify-between py-1 border-b">
+            <span class="text-gray-500">${Layout.escapeHtml(tf('timeline_group_payment', 'Оплата группы'))}:</span>
+            <a href="../finance/participants.html?retreat=${res.retreat_id}&group=1&focus=${res.id}" class="link link-primary font-medium">${Layout.escapeHtml(tf('timeline_group_charge', 'Начислить группе и оплата'))} →</a>
+        </div>`;
+    }
+
     // Больше 3 дней до/после ретрита — подсказка вынести хвост в «Гости без события» (вариант 2, ВГ 01.10)
     {
         const o = outsideRetreat(res.retreat_id, res.check_in, res.check_out);
