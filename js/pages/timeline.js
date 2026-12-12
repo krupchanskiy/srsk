@@ -3246,11 +3246,12 @@ function openResidentModal(guestData, buildingName, roomName) {
         }
         // Нажали «Заселить» по ошибке — вернуть в бронь, даты не трогаем (ВГ 04.12)
         if (!isBooking && !isCheckedOut && res.arrived_at && !res.arrived_auto) {
-            actionsHtml += `<button class="btn btn-warning btn-outline" data-action="undo-arrival">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            // Длинная надпись: перенос внутри кнопки, иконка слева (ВГ 12.12 — текст вылезал за рамку)
+            actionsHtml += `<button class="btn btn-warning btn-outline h-auto min-h-12 py-2 flex-nowrap leading-tight" data-action="undo-arrival">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h10a5 5 0 015 5v2M3 10l5-5M3 10l5 5" />
                 </svg>
-                ${e(tf('timeline_undo_arrival', 'Отменить заезд — ещё не приехал'))}
+                <span>${e(tf('timeline_undo_arrival', 'Отменить заезд — ещё не приехал'))}</span>
             </button>`;
         }
         // Выселили по ошибке или человек остался (ВГ 02.12, случаи единичные) — вернуть «живёт»
