@@ -3216,22 +3216,23 @@ function openResidentModal(guestData, buildingName, roomName) {
                 ${e(tf('timeline_resettle', 'Переселить'))}
             </button>`;
         }
-        // «Остаётся как гость с …» (844): у места ретрита/группы в номере, ещё без продолжения
-        if (!isCheckedOut && res.retreat_id && res.room_id && !stayPartners(res).cont) {
-            actionsHtml += `<button class="btn btn-outline" data-action="extend-guest">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7l5 5m0 0l-5 5m5-5H6" />
-                </svg>
-                ${e(tf('timeline_extend_btn', 'Остаётся как гость'))}
-            </button>`;
-        }
-        // «Приехал раньше сам» (883): у места ретрита/группы в номере, ещё без первой части
+        // «Приехал раньше сам» (883): у места ретрита/группы в номере, ещё без первой части.
+        // Слева — то, что раньше по времени (заезд), справа — «Остаётся» (ВГ 12.12); цвета разные, чтобы не путать
         if (!isCheckedOut && res.retreat_id && res.room_id && !stayPartners(res).pred) {
-            actionsHtml += `<button class="btn btn-outline" data-action="early-self">
+            actionsHtml += `<button class="btn border-emerald-400 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 hover:border-emerald-500" data-action="early-self">
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 17l-5-5m0 0l5-5m-5 5h12" />
                 </svg>
                 ${e(tf('timeline_early_btn', 'Приехал раньше сам'))}
+            </button>`;
+        }
+        // «Остаётся как гость с …» (844): у места ретрита/группы в номере, ещё без продолжения
+        if (!isCheckedOut && res.retreat_id && res.room_id && !stayPartners(res).cont) {
+            actionsHtml += `<button class="btn border-violet-400 bg-violet-50 text-violet-700 hover:bg-violet-100 hover:border-violet-500" data-action="extend-guest">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7l5 5m0 0l-5 5m5-5H6" />
+                </svg>
+                ${e(tf('timeline_extend_btn', 'Остаётся как гость'))}
             </button>`;
         }
         // Заезд/выезд отметила ночная задача (756), а не ресепшен — «Не приехал» остаётся
