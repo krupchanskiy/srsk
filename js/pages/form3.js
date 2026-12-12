@@ -320,7 +320,8 @@ const Form3 = (() => {
                         : inSideWindow() ? `<button class="btn btn-sm btn-primary mt-1 whitespace-nowrap" data-copy="${i}" title="Скопировать данные — потом на портале закладка «ШРСК → Form III»">Скопировать</button>` : ''}</td>
                 <td class="whitespace-nowrap">${fmtDate(p.stay.check_in)}${p.arrival.time ? ' ' + e(p.arrival.time) : ''} → ${fmtDate(expectedCheckout(p))}</td>
                 <td>${kind === 'submit' ? deadlineBadge(p) : ''}</td>
-                ${kind === 'submit' ? `<td><button class="btn btn-xs btn-ghost whitespace-nowrap" data-already="${i}" title="Анкета уже подана на портале раньше — убрать из списка">Уже подана</button></td>` : '<td></td>'}
+                ${kind === 'submit' ? `<td><button class="btn btn-xs btn-ghost whitespace-nowrap" data-already="${i}" title="Анкета уже подана на портале раньше — убрать из списка">Уже подана</button>
+                    <button class="btn btn-xs btn-ghost whitespace-nowrap" data-skip="people:${i}" title="Этого человека в Form III не регистрируем (как галочка «Не подавать прибытие» в шахматке) — не встанет и в выписку">Не подаём</button></td>` : '<td></td>'}
                 <td>${status}</td>
             </tr>`;
         }).join('');
@@ -337,6 +338,7 @@ const Form3 = (() => {
             <td class="whitespace-nowrap">
                 <button class="btn btn-xs" data-cit="${i}:IND">Индия</button>
                 <button class="btn btn-xs btn-outline" data-cit="${i}:ask">Иностранец…</button>
+                <button class="btn btn-xs btn-ghost" data-skip="unknown:${i}" title="Этого человека в Form III не регистрируем — не встанет и в выписку">Не подаём</button>
             </td></tr>`).join('');
         return `<p class="text-sm opacity-70 mb-2">Иностранец — каждый, у кого нет индийского паспорта. Укажите гражданство; у иностранцев оно потом уточнится по паспорту.</p>
             <div class="overflow-x-auto bg-base-100 rounded-lg"><table class="table table-sm">
@@ -717,6 +719,17 @@ const Form3 = (() => {
         if (form3Id && !/^[0-9A-Z]{8,20}$/.test(form3Id)) { Layout.showNotification('Номер анкеты выглядит неверно', 'error'); return; }
         if (await setSubmitted(p, form3Id, 'Подана на портале раньше — отмечено кнопкой «Уже подана»'))
             Layout.showNotification('Отмечено: анкета уже подана', 'success');
+    }
+
+    // «Не подаём» (ВГ 12.12) — то же, что галочки в шахматке (849): не подавать прибытие и не выписывать
+    async function skipArrival(p) {
+        if (!p || !confirm(`${nameOf(p.v)}: в Form III не регистрируем?\n\nУйдёт из списка «Подать» и не встанет в «Выписку». Снять — галочки в карточке проживания в шахматке.`)) return;
+        const { error } = await Layout.db.from('residents').update({ form3_skip_arrival: true, form3_skip_checkout: true })
+            .in('id', p.stay.rows.map(r => r.id));
+        if (error) { Layout.handleError(error, 'Не подаём'); return; }
+        Layout.showNotification(`${nameOf(p.v)}: в Form III не подаём`, 'success');
+        await load();
+        if (typeof Form3Checkout !== 'undefined') Form3Checkout.reload();
     }
 
     // Отметить анкету поданной (создаёт запись заезда, если её нет)
@@ -1228,6 +1241,8 @@ const Form3 = (() => {
             if (g) { showTab(g.dataset.goto); return; }
             const al = ev.target.closest('[data-already]');
             if (al) { markAlready(people[+al.dataset.already]); return; }
+            const sk = ev.target.closest('[data-skip]');
+            if (sk) { const [k, i] = sk.dataset.skip.split(':'); skipArrival((k === 'unknown' ? unknown : people)[+i]); return; }
             const cp = ev.target.closest('[data-copy]');
             if (cp) { copyForPortal(people[+cp.dataset.copy]); return; }
             const fl = ev.target.closest('[data-fill]');

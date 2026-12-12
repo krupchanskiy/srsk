@@ -10,6 +10,9 @@
 //     портал присылает список PENDING FOR CHECKOUT → здесь сверка (связать анкеты без номера, убрать уже
 //     выписанных — само, ВГ 27.11) → заполненные сразу уходят на портал → «Выписать этих N чел.» — портал выписывает подряд,
 //     на любом расхождении останавливается и шлёт сюда результат по каждому → form3_entries.checkout_marked_at.
+// ВГ 12.12: правду говорит портал. Уехал, номера анкеты нет и среди невыписанных на портале не нашёлся — выписывать
+//   нечего, при сверке уходит из очереди сам. Нашёлся по имени/паспорту — только с «Да, это он(а)», сам не связываем.
+//   «Не подаём» (галочка в шахматке или кнопка на «Подать») = и не выписываем; «Не выписывать» — кнопка в строке.
 // Выписать можно только после фактического отъезда: портал не даёт поставить будущее время.
 
 const Form3Checkout = (() => {
@@ -39,7 +42,7 @@ const Form3Checkout = (() => {
     async function load() {
         const today = DateUtils.toISO(new Date());
         const from = DateUtils.toISO(new Date(Date.now() - LOOKBACK_DAYS * DAY));
-        const cols = 'id, vaishnava_id, check_in, check_out, arrival_time, departure_time, next_destination, arrived_at, arrived_auto, has_housing, status, form3_skip_checkout, rooms(number, buildings(name_ru, name_en, name_hi))';
+        const cols = 'id, vaishnava_id, check_in, check_out, arrival_time, departure_time, next_destination, arrived_at, arrived_auto, has_housing, status, form3_skip_arrival, form3_skip_checkout, rooms(number, buildings(name_ru, name_en, name_hi))';
 
         const { data: res, error } = await Layout.db.from('residents').select('vaishnava_id')
             .not('vaishnava_id', 'is', null).neq('status', 'cancelled')
@@ -104,8 +107,10 @@ const Form3Checkout = (() => {
                     (stay.rows.some(r => r.id === en.resident_id) ||
                      (en.arrival_date && en.arrival_date >= stay.check_in && en.arrival_date <= stay.check_out))) ||
                     bnEntries.find(en => stay.rows.some(r => r.id === en.resident_id)) || null;
-                // «Не выписывать в Form III» у проживания (849) — не висит в очереди, если ещё не выписан
-                if (!entry?.checkout_marked_at && stay.rows.some(r => r.form3_skip_checkout)) continue;
+                // «Не выписывать в Form III» у проживания (849) — не висит в очереди, если ещё не выписан;
+                // «Не подавать прибытие» — тоже, если анкету всё-таки не подали (ВГ 12.12)
+                if (!entry?.checkout_marked_at && stay.rows.some(r => r.form3_skip_checkout ||
+                    (r.form3_skip_arrival && !entry?.form3_id))) continue;
                 const time = last.departure_time ? last.departure_time.slice(0, 5) : null;
                 const moment = time ? new Date(`${stay.check_out}T${time}`) : DateUtils.parseDate(stay.check_out);
                 items.push({
@@ -117,7 +122,8 @@ const Form3Checkout = (() => {
             }
         }
         for (const r of bnRows) {
-            if (r.form3_skip_checkout && !bnEntries.find(en => en.resident_id === r.id)?.checkout_marked_at) continue;
+            const bnEn = bnEntries.find(en => en.resident_id === r.id);
+            if ((r.form3_skip_checkout || (r.form3_skip_arrival && !bnEn?.form3_id)) && !bnEn?.checkout_marked_at) continue;
             const time = r.departure_time ? r.departure_time.slice(0, 5) : null;
             const moment = time ? new Date(`${r.check_out}T${time}`) : DateUtils.parseDate(r.check_out);
             items.push({
@@ -187,7 +193,9 @@ const Form3Checkout = (() => {
     const fmtAt = d => d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
     function deadlineBadge(it) {
-        if (marked(it)) return `<span class="badge badge-success whitespace-nowrap">выписан ${fmtAt(new Date(it.entry.checkout_marked_at))}</span>`;
+        if (marked(it)) return it.entry.form3_id
+            ? `<span class="badge badge-success whitespace-nowrap">выписан ${fmtAt(new Date(it.entry.checkout_marked_at))}</span>`
+            : `<span class="badge badge-ghost whitespace-nowrap" title="${e(it.entry.notes || '')}">не было на портале — нечего выписывать</span>`;
         if (it.moment.getTime() > Date.now()) return `<span class="badge badge-ghost whitespace-nowrap" title="Портал не даёт отметить выезд заранее">выписать после ${it.time || 'отъезда'}</span>`;
         const left = it.deadline.getTime() - Date.now();
         const h = Math.max(0, Math.round(Math.abs(left) / HOUR));
@@ -299,7 +307,8 @@ const Form3Checkout = (() => {
                 <button class="btn btn-xs" data-co="save" data-i="${i}">Сохранить</button></div></td>
             <td>${deadlineBadge(it)}</td>
             <td>${iss.length ? `<span class="text-warning">⚠</span> <span class="text-xs">${e(iss.join('; '))}</span>` : '<span class="badge badge-success badge-sm">готов</span>'}
-                <div><button class="btn btn-ghost btn-xs mt-1" data-co="manual" data-i="${i}" title="Выписан на портале вручную — убрать из очереди">Выписан вручную</button></div></td>
+                <div><button class="btn btn-ghost btn-xs mt-1" data-co="manual" data-i="${i}" title="Выписан на портале вручную — убрать из очереди">Выписан вручную</button>
+                    <button class="btn btn-ghost btn-xs mt-1" data-co="skip" data-i="${i}" title="Выписывать на портале не нужно (как галочка «Не выписывать в Form III» в шахматке)">Не выписывать</button></div></td>
         </tr>`;
     }
 
@@ -735,17 +744,21 @@ const Form3Checkout = (() => {
         if (reverted.length) await load();
         analyze();
         render();
-        const sure = links.filter(l => l.sure);
-        if (sure.length) { await linkList(sure, true); askDetails(sure); }
+        // Связки с анкетами портала — только после «Да, это он(а)» (ВГ 12.12), сами не записываем
+        const sure = [];
         // Номер анкеты есть, а карточки нет или она неполная (нет гражданства/паспорта) — дочитать с портала (ВГ 30.11)
         const pendingIds = new Set(portal.rows.map(r => r.id));
         const thin = items.filter(it => !marked(it) && it.entry?.form3_id && pendingIds.has(it.entry.form3_id)
             && (it.byName || !it.known || !it.doc?.passport_number) && !sure.some(l => l.it === it));
         if (thin.length) askDetails(thin.map(it => ({ it, row: { id: it.entry.form3_id } })));
         if (stale.length) await markDone(stale, `На портале уже не в PENDING FOR CHECKOUT — выписан (сверка ${new Date().toLocaleDateString('ru-RU')})`, true);
-        if (sure.length || stale.length) await load();
+        // Уехал, номера анкеты нет и на портале среди невыписанных не нашёлся — выписывать нечего (ВГ 12.12)
+        const gone = [...notFound];
+        if (gone.length) await markDone(gone, `Нет среди невыписанных на портале (сверка ${new Date().toLocaleString('ru-RU')}) — выписывать нечего, убран из очереди`, true);
+        if (sure.length || stale.length || gone.length) await load();
         if (sure.length) log.push({ ok: true, text: `Связано с анкетами портала: ${sure.map(l => nameOf(l.it.v)).join(', ')}` });
         if (stale.length) log.push({ ok: true, text: `Уже выписаны на портале — отмечено в ШРСК: ${stale.map(it => nameOf(it.v)).join(', ')}` });
+        if (gone.length) log.push({ ok: true, text: `Нет на портале — выписывать нечего, убраны из очереди: ${gone.map(it => nameOf(it.v)).join(', ')}` });
         if (reverted.length) log.push({ ok: false, text: `⚠ Были отмечены выписанными, а на портале висят — отметка снята, снова в очереди: ${reverted.join(', ')}` });
         await saveCheck(reverted.length);
         sendQueue(true);
@@ -846,6 +859,15 @@ const Form3Checkout = (() => {
         }
         if (quiet) return;
         Layout.showNotification(`Отмечено: ${list.length}`, 'success');
+        await load();
+    }
+
+    // «Не выписывать» (ВГ 12.12) — то же, что галочка «Не выписывать в Form III» в шахматке (849)
+    async function skipCheckout(it) {
+        if (!it || !confirm(`${nameOf(it.v)}: выписывать на портале не нужно?\n\nЧеловек уйдёт из очереди. Снять — галочка «Не выписывать в Form III» в карточке проживания в шахматке.`)) return;
+        const { error } = await Layout.db.from('residents').update({ form3_skip_checkout: true }).in('id', it.stay.rows.map(r => r.id));
+        if (error) { Layout.handleError(error, 'Не выписывать'); return; }
+        Layout.showNotification(`${nameOf(it.v)}: не выписываем`, 'success');
         await load();
     }
 
@@ -1388,6 +1410,7 @@ const Form3Checkout = (() => {
                     if (confirm(`${nameOf(items[i].v)}: выезд уже отмечен на портале вручную? Человек уйдёт из очереди.\n\nПри следующей сверке ШРСК проверит: если на портале он всё ещё не выписан — отметка снимется и он вернётся в очередь.`))
                         markDone([items[i]], `Выписан на портале вручную — отмечено ${new Date().toLocaleString('ru-RU')}`);
                     break;
+                case 'skip': skipCheckout(items[i]); break;
                 case 'link': linkChosen(); break;
                 case 'pick': pickLink(b.dataset.id); break;
                 case 'yes': confirmLink(b.dataset.id); break;
