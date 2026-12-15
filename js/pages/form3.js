@@ -1328,5 +1328,5 @@ const Form3 = (() => {
     }
 
     // mergeStays, COUNTRY — для form3-checkout.js; portalWin, bmFill, bmTakeId — одна закладка «ШРСК ↔ FRRO» и выписка из того же окна (ВГ 10.12)
-    return { init, reload: load, mergeStays, COUNTRY, portalWin: () => (portalOn() ? portalWin : null), openPortal, bmFill, bmTakeId };
+    return { init, reload: load, mergeStays, COUNTRY, portalWin: () => (portalOn() ? portalWin : null), openPortal, bmFill, bmTakeId, storePhoto };
 })();

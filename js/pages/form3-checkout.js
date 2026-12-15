@@ -78,7 +78,7 @@ const Form3Checkout = (() => {
 
         const none = { data: [], error: null };
         const [vs, allRes, docs, entries] = !ids.length ? [none, none, none, none] : await Promise.all([
-            Layout.db.from('vaishnavas').select('id, spiritual_name, first_name, last_name, citizenship').in('id', ids)
+            Layout.db.from('vaishnavas').select('id, spiritual_name, first_name, last_name, citizenship, form3_photo_path').in('id', ids)
                 .or('citizenship.is.null,citizenship.neq.IND'),   // без гражданства — только для сверки с порталом
             Layout.db.from('residents').select(cols).in('vaishnava_id', ids).neq('status', 'cancelled').order('check_in'),
             Layout.db.from('vaishnava_documents').select('vaishnava_id, passport_number, passport_surname, passport_given_name').in('vaishnava_id', ids),
@@ -673,10 +673,11 @@ const Form3Checkout = (() => {
 
     // ==================== КАРТОЧКА ПО ДАННЫМ ПОРТАЛА ====================
     // Связали по имени → просим закладку открыть анкету (👁) и прислать имя, гражданство, паспорт, визу
-    function askDetails(chosen) {
+    function askDetails(chosen, photoOnly) {
         if (!portal?.source || portal.source.closed) return;
         for (const l of chosen) cardJobs.set(l.row.id, {
-            resId: l.it.last.id, guest: l.it.byName ? l.it.v.spiritual_name : null, who: labelOf(l.it.v)
+            resId: l.it.last.id, guest: l.it.byName ? l.it.v.spiritual_name : null, who: labelOf(l.it.v),
+            vid: l.it.v.id || null, photoOnly: !!photoOnly
         });
         if (chosen.length) portal.source.postMessage({ srskFrro: 1, type: 'details', ids: chosen.map(l => l.row.id) }, PORTAL);
     }
@@ -701,7 +702,43 @@ const Form3Checkout = (() => {
         if (!job) return;
         cardJobs.delete(m.form3_id);
         if (!m.ok) { log.push({ ok: false, text: `${job.who}: анкету на портале не прочитал — ${m.error}` }); render(); return; }
+        if (job.photoOnly) {
+            if (await portalPhoto(job.vid, m.data, job.who)) { await load(); render(); }
+            return;
+        }
         await callCard(job, m.data, {});
+    }
+
+    // Фото из анкеты портала → «фото для FRRO» (ВГ 15.12). Только если его ещё нет: загруженное вручную не заменяем
+    const PHOTO_NONE = 'srsk_form3_photo_none';
+    function photoNone() { try { return JSON.parse(localStorage.getItem(PHOTO_NONE) || '[]') || []; } catch (e) { return []; } }
+    async function portalPhoto(vid, data, who) {
+        if (!vid) return false;
+        if (!data.photo) {
+            localStorage.setItem(PHOTO_NONE, JSON.stringify([...photoNone(), data.id].slice(-500)));
+            return false;
+        }
+        const { data: v, error } = await Layout.db.from('vaishnavas').select('form3_photo_path').eq('id', vid).maybeSingle();
+        if (error) { log.push({ ok: false, text: `${who}: фото с портала не записалось — ${error.message}` }); return false; }
+        if (v?.form3_photo_path) return false;
+        try {
+            const img = await new Promise((resolve, reject) => {
+                const i = new Image();
+                i.onload = () => resolve(i);
+                i.onerror = () => reject(new Error('картинка не открылась'));
+                i.src = data.photo;
+            });
+            const canvas = document.createElement('canvas');
+            canvas.width = img.width; canvas.height = img.height;
+            canvas.getContext('2d').drawImage(img, 0, 0);
+            const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.9));
+            await Form3.storePhoto(vid, null, blob);
+            log.push({ ok: true, text: `${who} (${data.id}): фото для FRRO взято с портала` });
+            return true;
+        } catch (err) {
+            log.push({ ok: false, text: `${who}: фото с портала не записалось — ${err.message || err}` });
+            return false;
+        }
     }
 
     async function callCard(job, data, extra) {
@@ -725,6 +762,7 @@ const Form3Checkout = (() => {
         } else {
             dupes = dupes.filter(x => x.form3_id !== data.id);
             log.push({ ok: true, text: `${job.who} (${data.id}): ${what}${res.diff?.length ? ' ⚠ на портале другое: ' + res.diff.join('; ') : ''}` });
+            await portalPhoto(res.vaishnava_id || job.vid, data, job.who);
             await load();
         }
         render();
@@ -751,6 +789,11 @@ const Form3Checkout = (() => {
         const thin = items.filter(it => !marked(it) && it.entry?.form3_id && pendingIds.has(it.entry.form3_id)
             && (it.byName || !it.known || !it.doc?.passport_number) && !sure.some(l => l.it === it));
         if (thin.length) askDetails(thin.map(it => ({ it, row: { id: it.entry.form3_id } })));
+        // Карточка полная, а фото для FRRO нет — берём фото из анкеты на портале (ВГ 15.12); где на портале
+        // фото не нашлось, второй раз не открываем
+        const noPhoto = items.filter(it => !marked(it) && it.entry?.form3_id && pendingIds.has(it.entry.form3_id)
+            && it.v.id && !it.v.form3_photo_path && !thin.includes(it) && !photoNone().includes(it.entry.form3_id));
+        if (noPhoto.length) askDetails(noPhoto.map(it => ({ it, row: { id: it.entry.form3_id } })), true);
         if (stale.length) await markDone(stale, `На портале уже не в PENDING FOR CHECKOUT — выписан (сверка ${new Date().toLocaleDateString('ru-RU')})`, true);
         // Уехал, номера анкеты нет и на портале среди невыписанных не нашёлся — выписывать нечего (ВГ 12.12)
         const gone = [...notFound];
@@ -1178,6 +1221,8 @@ const Form3Checkout = (() => {
                             const get = re => { const l = lines.find(x => re.test(x)); if (!l) return ''; const v = l.indexOf('\t') >= 0 ? l.split('\t').slice(1).join(' ') : l.replace(re, '').replace(/^[\s:]+/, ''); const t = v.trim(); return t === '-' ? '' : t; };
                             const data = { id: id, name: get(/Name of foreign visitor/i), nationality: get(/^\s*ii\)\s*Nationality/i),
                                 passport: get(/Passport Number/i), visa: get(/Visa Number/i), visa_type: get(/^\s*v\)\s*Type/i) };
+                            const im = Array.from(dlg.querySelectorAll('img')).filter(i => /^data:image\//.test(i.src || '')).sort((p, q) => q.naturalWidth * q.naturalHeight - p.naturalWidth * p.naturalHeight)[0];
+                            data.photo = im ? im.src : '';
                             const x = Array.from(dlg.querySelectorAll('button')).find(b => norm(b.textContent) === 'X' || norm(b.textContent) === 'CLOSE');
                             if (x) x.click();
                             await sleep(800);
@@ -1289,14 +1334,17 @@ const Form3Checkout = (() => {
     // ==================== ВЫПИСКА ИЗ ОКНА СБОКУ (ВГ 10.12) ====================
     // Подали анкету — и тут же из того же маленького окна выписать уехавших, без второй закладки.
     // Код на портале ставит одна закладка «ШРСК ↔ FRRO»: она слушает «checkout-start» и запускает выписку.
-    function startFromPortal(win) {
+    // sync — кнопка «Синхронизировать с порталом» (ВГ 15.12): вписали номер анкеты вручную → паспорт, виза и фото
+    // подтягиваются с портала сразу. Это та же сверка; выписывает на портале только «Выписать этих N чел.»
+    function startFromPortal(win, sync) {
         if (!win || win.closed) {
-            Layout.showNotification('Портал не на связи — на портале нажмите закладку «ШРСК ↔ FRRO»', 'warning');
+            Layout.showNotification('Портал не на связи: откройте портал FRRO, войдите и нажмите закладку «ШРСК ↔ FRRO», затем — эту кнопку ещё раз', 'warning');
             return;
         }
         if (!confirm('Портал перейдёт на список невыписанных (Pending for checkout).\nАнкету, которую сейчас заполняете, сначала отправьте (Submit) или сохраните (Next).\n\nПродолжить?')) return;
         coAck = false;
-        log = [{ ok: true, text: 'Запускаю выписку на портале: портал читает список невыписанных…' }];
+        log = [{ ok: true, text: sync ? 'Синхронизация: портал читает список невыписанных, ШРСК дочитает паспорт, визу и фото по вписанным номерам…'
+            : 'Запускаю выписку на портале: портал читает список невыписанных…' }];
         win.postMessage({ srskFrro: 1, type: 'checkout-start' }, PORTAL);
         showTab();
         render();
@@ -1405,6 +1453,7 @@ const Form3Checkout = (() => {
                 case 'save': saveRow(i); break;
                 case 'past': savePast(b.dataset.id); break;
                 case 'portal-co': startFromPortal(Form3.portalWin()); break;
+                case 'sync': startFromPortal(Form3.portalWin(), true); break;
                 case 'open-portal': Form3.openPortal(); break;
                 case 'manual':
                     if (confirm(`${nameOf(items[i].v)}: выезд уже отмечен на портале вручную? Человек уйдёт из очереди.\n\nПри следующей сверке ШРСК проверит: если на портале он всё ещё не выписан — отметка снимется и он вернётся в очередь.`))

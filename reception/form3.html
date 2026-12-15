@@ -31,7 +31,10 @@
     <main class="container mx-auto px-4 py-6 flex-1">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
             <h1 class="text-2xl font-bold">Form III</h1>
-            <button class="btn btn-primary btn-sm" data-act="new">+ Новый иностранец</button>
+            <div class="flex flex-wrap gap-2">
+                <button class="btn btn-outline btn-sm" data-co="sync" title="Вписали номер анкеты вручную — паспорт, виза и фото подтянутся с портала (если у нас их нет). Портал должен быть открыт, закладка «ШРСК ↔ FRRO» нажата">Синхронизировать с порталом</button>
+                <button class="btn btn-primary btn-sm" data-act="new">+ Новый иностранец</button>
+            </div>
         </div>
         <p class="text-sm opacity-70 mb-4">Регистрация иностранцев в FRRO: подать в течение 24 часов после приезда, отметить выезд в течение суток после отъезда.</p>
 
@@ -86,8 +89,8 @@
     <script src="../js/utils.js?v=23"></script>
     <script src="../js/date-utils.js?v=5"></script>
     <script src="../js/layout.js?v=137"></script>
-    <script src="../js/pages/form3.js?v=37"></script>
-    <script src="../js/pages/form3-checkout.js?v=29"></script>
+    <script src="../js/pages/form3.js?v=38"></script>
+    <script src="../js/pages/form3-checkout.js?v=30"></script>
     <script>
         async function init() {
             await Layout.init({ module: 'housing', menuId: 'reception', itemId: 'form3' });
