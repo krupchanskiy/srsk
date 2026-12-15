@@ -12,6 +12,11 @@ const Form3 = (() => {
     // Окно портала, где нажали закладку «ШРСК → Form III» (ВГ 09.12: одно маленькое окно ШРСК сбоку, без буфера и новых вкладок)
     let portalWin = null;
     const portalOn = () => !!(portalWin && !portalWin.closed);
+    // «?» — подсказка при наведении (ВГ 15.12); показывает общий плавающий блок, чтобы таблица его не обрезала
+    const SKIP_TIP = 'Этого человека в Form III не регистрируем (например, гражданин Индии). Не встанет ни в подачу, ни в выписку. Снять — галочки в проживании в шахматке.';
+    const ALREADY_TIP = 'Анкету этого приезда подавали раньше не через ШРСК. Номер впишите, если знаете.';
+    const COPY_TIP = 'Запасной путь, если «Заполнить на портале» не работает: скопировать, потом на портале нажать закладку.';
+    const q = text => `<span class="f3-q" data-q="${e(text)}">?</span>`;
     // Это маленькое окно ШРСК сбоку (его открывают «Открыть портал FRRO» и закладки — одно имя на всех)
     const inSideWindow = () => window.name === 'srsk_frro';
 
@@ -271,7 +276,7 @@ const Form3 = (() => {
             : `<div class="flex flex-wrap items-center gap-3 mb-3">
             <button class="btn btn-primary btn-lg" data-act="portal">Открыть портал FRRO</button>
             <span class="text-sm opacity-70 max-w-md">Портал откроется в новой вкладке. Войдите и нажмите закладку <b>«ШРСК ↔ FRRO»</b> — сбоку откроется маленькое окно ШРСК: в нём подать и выписать.</span>
-            ${people.length ? `<button class="btn btn-sm btn-ghost" data-act="queue" ${ready ? '' : 'disabled'}>Скопировать всех готовых (${ready})</button>` : ''}
+            ${people.length ? `<button class="btn btn-sm btn-ghost" data-act="queue" ${ready ? '' : 'disabled'}>Скопировать всех готовых (${ready})</button>${q(COPY_TIP)}` : ''}
             </div>`;
         document.getElementById('listSubmit').innerHTML = queueBar + (people.length ? (cntQ(people) ? table(people, 'submit') : nothingFound)
             : '<div class="opacity-60 p-4">Нет иностранцев без анкеты.</div>');
@@ -311,17 +316,17 @@ const Form3 = (() => {
                 ? (issues.length
                     ? `<span class="text-warning font-medium">⚠ ${issues.length}</span> <span class="text-xs opacity-80">${e(issues.slice(0, 3).join('; '))}${issues.length > 3 ? '…' : ''}</span>`
                     : `<div class="flex items-center gap-2"><span class="badge badge-success whitespace-nowrap">Готово к подаче</span>
-                        <button class="btn btn-xs btn-primary whitespace-nowrap" data-copy="${i}" title="Скопировать данные для закладки «ШРСК → Form III» на портале">Скопировать для портала</button></div>`)
+                        <button class="btn btn-xs btn-primary whitespace-nowrap" data-copy="${i}" title="Скопировать данные для закладки «ШРСК → Form III» на портале">Скопировать для портала</button>${q(COPY_TIP)}</div>`)
                 : `<span class="font-mono">${e(p.entry.form3_id || '—')}</span> <span class="text-xs opacity-70">${fmtDate(DateUtils.toISO(new Date(p.entry.submitted_at)))}</span>`;
             return `<tr class="f3-row" data-open="${kind}:${i}">
                 <td><div class="font-medium">${e(nameOf(p.v))}</div><div class="text-xs opacity-70">${e(p.v.citizenship || '')} · ${e(placeOf(p))}</div>
                     ${kind !== 'submit' || issues.length ? ''
-                        : portalOn() ? `<button class="btn btn-sm btn-primary mt-1 whitespace-nowrap" data-fill="${i}" title="Заполнить анкету этого человека на портале">Заполнить на портале</button>`
+                        : portalOn() ? `<button class="btn btn-sm btn-primary mt-1 whitespace-nowrap" data-fill="${i}" title="Заполнить анкету этого человека на портале">Заполнить на портале</button>${q('Анкета заполнится на портале сама. Проверьте дату и время заезда → Next → закладка ещё раз (фото) → Next → Submit → сразу закладка ещё раз (номер уйдёт в ШРСК).')}`
                         : inSideWindow() ? `<button class="btn btn-sm btn-primary mt-1 whitespace-nowrap" data-copy="${i}" title="Скопировать данные — потом на портале закладка «ШРСК → Form III»">Скопировать</button>` : ''}</td>
                 <td class="whitespace-nowrap">${fmtDate(p.stay.check_in)}${p.arrival.time ? ' ' + e(p.arrival.time) : ''} → ${fmtDate(expectedCheckout(p))}</td>
                 <td>${kind === 'submit' ? deadlineBadge(p) : ''}</td>
-                ${kind === 'submit' ? `<td><button class="btn btn-xs btn-ghost whitespace-nowrap" data-already="${i}" title="Анкета уже подана на портале раньше — убрать из списка">Уже подана</button>
-                    <button class="btn btn-xs btn-ghost whitespace-nowrap" data-skip="people:${i}" title="Этого человека в Form III не регистрируем (как галочка «Не подавать прибытие» в шахматке) — не встанет и в выписку">Не подаём</button></td>` : '<td></td>'}
+                ${kind === 'submit' ? `<td><button class="btn btn-xs btn-ghost whitespace-nowrap" data-already="${i}" title="Анкета уже подана на портале раньше — убрать из списка">Уже подана</button>${q(ALREADY_TIP)}
+                    <button class="btn btn-xs btn-ghost whitespace-nowrap" data-skip="people:${i}" title="Этого человека в Form III не регистрируем (как галочка «Не подавать прибытие» в шахматке) — не встанет и в выписку">Не подаём</button>${q(SKIP_TIP)}</td>` : '<td></td>'}
                 <td>${status}</td>
             </tr>`;
         }).join('');
@@ -338,7 +343,7 @@ const Form3 = (() => {
             <td class="whitespace-nowrap">
                 <button class="btn btn-xs" data-cit="${i}:IND">Индия</button>
                 <button class="btn btn-xs btn-outline" data-cit="${i}:ask">Иностранец…</button>
-                <button class="btn btn-xs btn-ghost" data-skip="unknown:${i}" title="Этого человека в Form III не регистрируем — не встанет и в выписку">Не подаём</button>
+                <button class="btn btn-xs btn-ghost" data-skip="unknown:${i}" title="Этого человека в Form III не регистрируем — не встанет и в выписку">Не подаём</button>${q(SKIP_TIP)}
             </td></tr>`).join('');
         return `<p class="text-sm opacity-70 mb-2">Иностранец — каждый, у кого нет индийского паспорта. Укажите гражданство; у иностранцев оно потом уточнится по паспорту.</p>
             <div class="overflow-x-auto bg-base-100 rounded-lg"><table class="table table-sm">
@@ -419,11 +424,11 @@ const Form3 = (() => {
 
             <div class="flex flex-wrap gap-2 mt-5">
                 <button class="btn btn-primary btn-sm" data-act="save">Сохранить</button>
-                <button class="btn btn-sm" data-act="copy" ${issues.length ? 'disabled title="Сначала разберите все ⚠ и сохраните"' : ''}>Скопировать для портала</button>
+                <button class="btn btn-sm" data-act="copy" ${issues.length ? 'disabled title="Сначала разберите все ⚠ и сохраните"' : ''}>Скопировать для портала</button>${q(COPY_TIP)}
                 <button class="btn btn-sm btn-ghost" data-act="upload">Загрузить фото</button>
                 ${photoOf(v) ? '<button class="btn btn-sm btn-ghost" data-act="photo">Скачать фото</button>' : ''}
-                ${!p.entry?.submitted_at ? `<button class="btn btn-sm btn-success" data-act="submitted" ${issues.length ? 'disabled' : ''}>Анкета подана…</button>
-                <button class="btn btn-sm btn-outline" data-act="already" title="Подана на портале раньше, до раздела — без проверки полей">Уже подана ранее</button>` : ''}
+                ${!p.entry?.submitted_at ? `<button class="btn btn-sm btn-success" data-act="submitted" ${issues.length ? 'disabled' : ''}>Анкета подана…</button>${q('Номер не попал в ШРСК сам — впишите номер анкеты с портала (12 знаков), потом вверху «Синхронизировать с порталом».')}
+                <button class="btn btn-sm btn-outline" data-act="already" title="Подана на портале раньше, до раздела — без проверки полей">Уже подана ранее</button>${q(ALREADY_TIP)}` : ''}
             </div>`;
         document.getElementById('personModal').showModal();
     }
@@ -1244,9 +1249,100 @@ const Form3 = (() => {
             </div>`;
     }
 
+    // ==================== ИНСТРУКЦИИ (ВГ 15.12) ====================
+    // Три инструкции для Нитьи — по «?» у вкладок «Подать», «Выписка» и у «Синхронизировать с порталом»
+    const HELP_PORTAL = `<h4 class="font-semibold mt-1">Сначала: открыть портал</h4><ol class="list-decimal ml-5 space-y-0.5">
+        <li>Ресепшен → Form III → «Открыть портал FRRO».</li>
+        <li>Войти на портал: логин, пароль, капча.</li>
+        <li>Нажать закладку <b>«ШРСК ↔ FRRO»</b> — сбоку откроется маленькое окно ШРСК.</li></ol>
+        <p class="text-sm opacity-80">Окно не открылось — разрешить браузеру всплывающие окна и нажать закладку ещё раз.</p>`;
+    const HELP = {
+        submit: ['Заселение: подать анкету на приехавшего иностранца', `
+        <p><b>Срок — 24 часа с приезда.</b></p>
+        <h4 class="font-semibold mt-3">В ШРСК</h4><ol class="list-decimal ml-5 space-y-0.5">
+        <li>Человек заселён в шахматке (номер, даты). Без этого его нет в Form III.</li>
+        <li>Нет карточки — «+ Новый иностранец», потом заселить в шахматке.</li>
+        <li>Вкладка «Подать» → нажать на человека → проверить паспорт, визу, гражданство, телефон, почту, время заезда, фото. Чего не хватает — помечено ⚠. Дописать → «Сохранить».</li></ol>
+        ${HELP_PORTAL}
+        <h4 class="font-semibold mt-3">На портале</h4><ol class="list-decimal ml-5 space-y-0.5">
+        <li>Слева Form III Details → New Entry.</li>
+        <li>В окне ШРСК у человека — «Заполнить на портале».</li>
+        <li>Проверить глазами дату и время заезда.</li>
+        <li>Next → закладка ещё раз.</li>
+        <li>Шаг «Photo Upload» → закладка ещё раз (подставит фото) → проверить рамку → Next.</li>
+        <li>Проверить сводку → <b>Submit</b> (отменить нельзя).</li>
+        <li>Сразу после Submit — закладка ещё раз: номер анкеты попадёт в ШРСК, человек уйдёт в «Поданы».</li></ol>
+        <h4 class="font-semibold mt-3">Заполняли на портале руками, не из ШРСК</h4>
+        <p>После Submit — закладка → «ОК» → в ШРСК наверху «Чья это анкета?» → выбрать человека → «Связать». Паспорт, виза и фото подтянутся сами.</p>`],
+        sync: ['Синхронизация: подтянуть данные с портала', `
+        <p><b>Когда:</b> номер анкеты вписали вручную, а паспорта, визы или фото в ШРСК нет.</p>
+        ${HELP_PORTAL}
+        <h4 class="font-semibold mt-3">Дальше</h4><ol class="list-decimal ml-5 space-y-0.5">
+        <li>Вверху Form III — «Синхронизировать с порталом» → ОК.</li>
+        <li>Портал сам перейдёт на список невыписанных — это нормально.</li>
+        <li>Подождать: ШРСК допишет паспорт, гражданство, визу, фото. Уже заполненное не трогает.</li>
+        <li>Если наверху жёлтый блок «Анкеты с портала ждут ответа» — ответить «Да, это он(а)» / «Нет» или выбрать человека и «Связать».</li>
+        <li>Результат — во вкладке «Выписка», журнал сверху.</li></ol>
+        <p class="mt-2">На портале ничего не выписывает, только читает.</p>`],
+        checkout: ['Выписка: отметить, что гость уехал', `
+        <p><b>В течение суток после отъезда и только после отъезда</b> — портал не даёт поставить будущее время.</p>
+        <h4 class="font-semibold mt-3">В ШРСК, вкладка «Выписка»</h4><ol class="list-decimal ml-5 space-y-0.5">
+        <li>У каждого уехавшего должны быть номер анкеты, время отъезда и «куда едет» (город).</li>
+        <li>Чего нет — вписать в строке → «Сохранить». Без этих трёх полей на портал не уйдёт.</li>
+        <li><b>Человек ещё живёт</b> (у нас или за территорией) — продлите его в шахматке. Из очереди уйдёт сам и встанет к новой дате.</li></ol>
+        ${HELP_PORTAL}
+        <h4 class="font-semibold mt-3">Дальше</h4><ol class="list-decimal ml-5 space-y-0.5">
+        <li>В окне ШРСК — «Выписка уехавших на портале» → ОК.</li>
+        <li>Подождать: ШРСК сверит и сам отметит тех, кто уже выписан.</li>
+        <li>На портале справа сверху — список «кто / дата / время / куда». Проверить каждую строку.</li>
+        <li>«Выписать этих N чел.» — портал выписывает по одному, в ШРСК отметится само. <b>Отменить нельзя.</b></li>
+        <li>⚠ в блоке «Сверка с порталом» внизу «Выписки» — не разбирать, оставить ВГ.</li></ol>`]
+    };
+
+    function openHelp(key) {
+        const [title, body] = HELP[key] || [];
+        if (!title) return;
+        let dlg = document.getElementById('f3HelpModal');
+        if (!dlg) {
+            dlg = document.createElement('dialog');
+            dlg.id = 'f3HelpModal';
+            dlg.className = 'modal';
+            dlg.innerHTML = `<div class="modal-box max-w-2xl"><form method="dialog"><button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2">✕</button></form>
+                <div data-help-body></div></div><form method="dialog" class="modal-backdrop"><button>close</button></form>`;
+            document.body.appendChild(dlg);
+        }
+        dlg.querySelector('[data-help-body]').innerHTML = `<h3 class="text-lg font-bold mb-2">${e(title)}</h3><div class="space-y-1">${body}</div>`;
+        dlg.showModal();
+    }
+
+    // Плавающая подсказка у «?»: внутри открытого окна (dialog) — в нём, иначе в body
+    function bindTips() {
+        const box = document.createElement('div');
+        box.className = 'f3-tipbox';
+        box.hidden = true;
+        document.addEventListener('mouseover', ev => {
+            const t = ev.target.closest('[data-q]');
+            if (!t) { box.hidden = true; return; }
+            (t.closest('dialog') || document.body).appendChild(box);
+            box.textContent = t.dataset.q;
+            box.hidden = false;
+            const r = t.getBoundingClientRect();
+            const w = box.offsetWidth, h = box.offsetHeight;
+            box.style.left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 8)) + 'px';
+            box.style.top = (r.top - h - 6 < 8 ? r.bottom + 6 : r.top - h - 6) + 'px';
+        });
+    }
+
     // ==================== СОБЫТИЯ ====================
     function bind() {
         document.querySelectorAll('[data-tab]').forEach(t => t.addEventListener('click', () => showTab(t.dataset.tab)));
+        // «?» и инструкции — в фазе захвата, чтобы не срабатывали вкладка и строка под ними
+        document.addEventListener('click', ev => {
+            const h = ev.target.closest('[data-help]');
+            if (h) { ev.preventDefault(); ev.stopPropagation(); openHelp(h.dataset.help); return; }
+            if (ev.target.closest('[data-q]')) { ev.preventDefault(); ev.stopPropagation(); }
+        }, true);
+        bindTips();
         document.addEventListener('click', ev => {
             const g = ev.target.closest('[data-goto]');
             if (g) { showTab(g.dataset.goto); return; }
@@ -1339,5 +1435,5 @@ const Form3 = (() => {
     }
 
     // mergeStays, COUNTRY — для form3-checkout.js; portalWin, bmFill, bmTakeId — одна закладка «ШРСК ↔ FRRO» и выписка из того же окна (ВГ 10.12)
-    return { init, reload: load, mergeStays, COUNTRY, portalWin: () => (portalOn() ? portalWin : null), openPortal, bmFill, bmTakeId, storePhoto };
+    return { q, init, reload: load, mergeStays, COUNTRY, portalWin: () => (portalOn() ? portalWin : null), openPortal, bmFill, bmTakeId, storePhoto };
 })();

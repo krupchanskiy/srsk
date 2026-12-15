@@ -12,10 +12,12 @@
 //     на любом расхождении останавливается и шлёт сюда результат по каждому → form3_entries.checkout_marked_at.
 // ВГ 12.12: правду говорит портал. Уехал, номера анкеты нет и среди невыписанных на портале не нашёлся — выписывать
 //   нечего, при сверке уходит из очереди сам. Нашёлся по имени/паспорту — только с «Да, это он(а)», сам не связываем.
-//   «Не подаём» (галочка в шахматке или кнопка на «Подать») = и не выписываем; «Не выписывать» — кнопка в строке.
+//   «Не подаём» (галочка в шахматке или кнопка на «Подать») = и не выписываем; «Не выписывать» — только галочка в шахматке (ВГ 15.12: кнопку из очереди убрали —
+//   живёт дольше → продлить в шахматке, иначе ошибка прячется).
 // Выписать можно только после фактического отъезда: портал не даёт поставить будущее время.
 
 const Form3Checkout = (() => {
+    const MANUAL_TIP = 'Сверка делает это сама. Нажимать, только если список с портала прочитался не целиком.';
     const e = s => Layout.escapeHtml(s == null ? '' : String(s));
     const PORTAL = 'https://indianfrro.gov.in';
     const HOUR = 3600 * 1000, DAY = 24 * HOUR;
@@ -314,8 +316,7 @@ const Form3Checkout = (() => {
                 <button class="btn btn-xs" data-co="save" data-i="${i}">Сохранить</button></div></td>
             <td>${deadlineBadge(it)}</td>
             <td>${iss.length ? `<span class="text-warning">⚠</span> <span class="text-xs">${e(iss.join('; '))}</span>` : '<span class="badge badge-success badge-sm">готов</span>'}
-                <div><button class="btn btn-ghost btn-xs mt-1" data-co="manual" data-i="${i}" title="Выписан на портале вручную — убрать из очереди">Выписан вручную</button>
-                    <button class="btn btn-ghost btn-xs mt-1" data-co="skip" data-i="${i}" title="Выписывать на портале не нужно (как галочка «Не выписывать в Form III» в шахматке)">Не выписывать</button></div></td>
+                <div><button class="btn btn-ghost btn-xs mt-1" data-co="manual" data-i="${i}" title="Выписан на портале вручную — убрать из очереди">Выписан вручную</button>${Form3.q('Выезд отметили на портале сами. Если на портале он не выписан — сверка вернёт его в очередь. Человек ещё живёт — не эта кнопка: продлите его в шахматке.')}</div></td>
         </tr>`;
     }
 
@@ -360,11 +361,11 @@ const Form3Checkout = (() => {
                 <button class="btn btn-sm btn-primary mt-1" data-co="link">Связать отмеченные</button></div>` : ''}
             ${stale.length ? `<div><div class="font-medium mb-1">Уже не в PENDING FOR CHECKOUT — значит, выписаны на портале раньше (${stale.length}):</div>
                 <div class="text-sm">${stale.map(it => `${e(nameOf(it.v))} <span class="font-mono text-xs">${e(it.entry.form3_id)}</span>`).join('; ')}</div>
-                <button class="btn btn-sm mt-1" data-co="stale">Отметить выписанными</button></div>` : ''}
+                <button class="btn btn-sm mt-1" data-co="stale">Отметить выписанными</button>${Form3.q(MANUAL_TIP)}</div>` : ''}
             ${notFound.length ? `<div><div class="font-medium mb-1">Уехали, номера анкеты нет, и среди невыписанных на портале не нашлись (${notFound.length}):</div>
                 <div class="text-sm">${notFound.map(it => `${e(nameOf(it.v))} (${fmtDate(it.stay.check_in)} → ${fmtDate(it.date)})`).join('; ')}</div>
                 <div class="text-xs opacity-70">Скорее всего, уже выписаны по учётной книге или анкету не подавали. Проверьте на портале и уберите из очереди.</div>
-                <button class="btn btn-sm mt-1" data-co="notfound">Убрать из очереди</button></div>` : ''}
+                <button class="btn btn-sm mt-1" data-co="notfound">Убрать из очереди</button>${Form3.q(MANUAL_TIP)}</div>` : ''}
             ${dupes.length ? `<div><div class="font-medium mb-1">Похоже, карточка уже есть — это тот же человек?</div>
                 ${dupes.map((d, k) => `<div class="text-sm border-t py-1">${e(d.job.who)} — на портале <b>${e(d.data.name)}</b> ${e(d.data.passport || '')}
                     <div class="flex flex-wrap gap-1 mt-1">${d.candidates.map(c => `<button class="btn btn-xs" data-co="dupe" data-k="${k}" data-v="${e(c.id)}">Да: ${e(c.name)}${c.civil && c.civil !== c.name ? ' (' + e(c.civil) + ')' : ''} ${e(c.citizenship || '')} ${e(c.passport || '')}</button>`).join('')}
@@ -956,15 +957,6 @@ const Form3Checkout = (() => {
         await load();
     }
 
-    // «Не выписывать» (ВГ 12.12) — то же, что галочка «Не выписывать в Form III» в шахматке (849)
-    async function skipCheckout(it) {
-        if (!it || !confirm(`${nameOf(it.v)}: выписывать на портале не нужно?\n\nЧеловек уйдёт из очереди. Снять — галочка «Не выписывать в Form III» в карточке проживания в шахматке.`)) return;
-        const { error } = await Layout.db.from('residents').update({ form3_skip_checkout: true }).in('id', it.stay.rows.map(r => r.id));
-        if (error) { Layout.handleError(error, 'Не выписывать'); return; }
-        Layout.showNotification(`${nameOf(it.v)}: не выписываем`, 'success');
-        await load();
-    }
-
     async function linkChosen() {
         const chosen = links.filter((l, k) => document.querySelector(`[data-co-link="${k}"]`)?.checked);
         if (!chosen.length) return;
@@ -1510,7 +1502,6 @@ const Form3Checkout = (() => {
                     if (confirm(`${nameOf(items[i].v)}: выезд уже отмечен на портале вручную? Человек уйдёт из очереди.\n\nПри следующей сверке ШРСК проверит: если на портале он всё ещё не выписан — отметка снимется и он вернётся в очередь.`))
                         markDone([items[i]], `Выписан на портале вручную — отмечено ${new Date().toLocaleString('ru-RU')}`);
                     break;
-                case 'skip': skipCheckout(items[i]); break;
                 case 'link': linkChosen(); break;
                 case 'pick': pickLink(b.dataset.id, b); break;
                 case 'yes': confirmLink(b.dataset.id); break;

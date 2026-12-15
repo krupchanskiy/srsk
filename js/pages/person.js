@@ -131,6 +131,7 @@ function renderForm3() {
     </div>`).join('');
     document.getElementById('form3List').innerHTML = (rows || '<div class="opacity-60">анкет нет</div>') +
         `<div class="flex gap-2 mt-1"><button type="button" class="btn btn-xs btn-outline" data-form3-add>+ Добавить анкету</button>
+         <span class="btn btn-xs btn-ghost btn-circle cursor-help" title="Вписали номер анкеты — потом в разделе Form III нажмите «Синхронизировать с порталом»: паспорт, виза и фото подтянутся с портала">?</span>
          <a class="btn btn-xs btn-ghost" href="../reception/form3.html">Раздел Form III</a></div>`;
 }
 
