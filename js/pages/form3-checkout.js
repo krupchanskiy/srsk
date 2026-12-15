@@ -392,6 +392,17 @@ const Form3Checkout = (() => {
         return d[a.length][b.length];
     }
     const near = (a, b) => a === b || lev(a, b) <= (Math.max(a.length, b.length) >= 6 ? 2 : 1);
+    // Сколько слов совпало — каждое слово с обеих сторон засчитывается один раз (ВГ 15.12: «Atanasova Atanasova»
+    // дважды совпала с TARASOVA, и Анастасия Тарасова «нашлась» как прошлый приезд Ралицы)
+    function hitCount(our, their) {
+        const left = [...their];
+        let n = 0;
+        for (const t of new Set(our)) {
+            const i = left.findIndex(x => near(t, x));
+            if (i >= 0) { left.splice(i, 1); n++; }
+        }
+        return n;
+    }
     // Страна портала → ISO3 (обратный словарь Form3.COUNTRY)
     const isoOf = name => Object.keys(Form3.COUNTRY).find(k => Form3.COUNTRY[k] === (name || '').trim().toUpperCase()) || null;
     const dayDiff = (a, b) => Math.abs(DateUtils.parseDate(a) - DateUtils.parseDate(b)) / DAY;
@@ -411,7 +422,7 @@ const Form3Checkout = (() => {
             // близкая дата только поднимает выше и делает связку уверенной
             const cands = rows.filter(r => !usedIds.has(r.id) && !rejected.has(r.id + '|' + keyOf(it))).map(r => {
                 const their = tokens(r.name);
-                const hit = our.filter(t => their.some(x => near(t, x))).length;
+                const hit = hitCount(our, their);
                 const passOk = !!pass && !!r.passport && r.passport.replace(/\s/g, '').toUpperCase() === pass;
                 const dd = r.arrival ? dayDiff(r.arrival, it.stay.check_in) : 99;
                 return { r, hit, passOk, dd, score: (passOk ? 100 : 0) + hit * 10 + (dd <= 1 ? 5 : dd <= 7 ? 2 : 0) };
@@ -547,7 +558,7 @@ const Form3Checkout = (() => {
             if (pass && normPass(it.doc?.passport_number) === pass) return true;
             if (pass && portal.rows.some(x => x.id === it.entry.form3_id && normPass(x.passport) === pass)) return true;
             const our = latinOf(it) ? tokens(latinOf(it)) : tokens(`${it.v.first_name || ''} ${it.v.last_name || ''}`);
-            return our.length >= 2 && our.filter(t => their.some(x => near(t, x))).length >= 2;
+            return new Set(our).size >= 2 && hitCount(our, their) >= 2;
         }) || null;
     }
 
@@ -561,7 +572,7 @@ const Form3Checkout = (() => {
     function nameHits(it, r) {
         const their = tokens(r.name);
         const our = [...new Set([...tokens(latinOf(it)), ...tokens(labelOf(it.v).replace(/[()]/g, ' '))])];
-        return our.filter(t => t.length > 1 && their.some(x => near(t, x))).length;
+        return hitCount(our.filter(t => t.length > 1), their);
     }
     // Выбор человека к анкете портала: сначала похожие по имени, потом заезд рядом, потом все по алфавиту
     function pick(x) {
