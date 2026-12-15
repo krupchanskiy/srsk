@@ -5035,6 +5035,10 @@ async function convertToCheckin() {
 
 // Текущий запрос поиска
 let _searchQuery = '';
+// Найденные полосы (по одной на человека), текущая позиция и её человек — для стрелок ↑↓
+let _searchMatches = [];
+let _searchIndex = 0;
+let _searchCurrentId = null;
 // Ищем по имени и по департаменту: «кухня» подсветит всех, кто едет в Кухню, и покажет их число
 const guestMatchesSearch = guest => `${guest.name} ${guest.dept || ''}`.toLowerCase().includes(_searchQuery);
 
@@ -5077,14 +5081,11 @@ function onTimelineSearch(query) {
         }
     }
 
-    if (needRerender) {
-        renderTable(); // applySearchHighlight вызовется внутри
-    } else {
-        applySearchHighlight();
-    }
+    if (needRerender) renderTable(); // подсветит без прокрутки
+    applySearchHighlight({ reset: true });
 }
 
-function applySearchHighlight() {
+function applySearchHighlight(opts = {}) {
     if (!_searchQuery || _searchQuery.length < 2) return;
 
     const matchedIds = new Set();
@@ -5094,46 +5095,97 @@ function applySearchHighlight() {
         }
     }
 
-    const bars = document.querySelectorAll('.guest-bar');
-    let firstMatch = null;
-
-    bars.forEach(bar => {
+    // Совпадения — по одной полосе на человека, в порядке сверху вниз (как в таблице)
+    const seen = new Set();
+    _searchMatches = [];
+    document.querySelectorAll('.guest-bar').forEach(bar => {
         const id = bar.dataset.id;
         if (matchedIds.has(id)) {
             bar.classList.add('search-highlight');
-            bar.classList.remove('search-dim');
-            if (!firstMatch) firstMatch = bar;
+            bar.classList.remove('search-dim', 'search-current');
+            if (!seen.has(id)) { seen.add(id); _searchMatches.push(bar); }
         } else {
             bar.classList.add('search-dim');
-            bar.classList.remove('search-highlight');
+            bar.classList.remove('search-highlight', 'search-current');
         }
     });
 
-    // Счётчик
-    const countEl = document.getElementById('searchCount');
-    if (countEl) {
-        if (matchedIds.size > 0) {
-            countEl.textContent = matchedIds.size;
-            countEl.classList.remove('hidden');
-        } else {
-            countEl.textContent = '0';
-            countEl.classList.remove('hidden');
-        }
+    // После перерисовки остаёмся на том же человеке, при новом запросе — на первом
+    if (opts.reset) {
+        _searchIndex = 0;
+    } else if (_searchCurrentId) {
+        const i = _searchMatches.findIndex(b => b.dataset.id === _searchCurrentId);
+        _searchIndex = i >= 0 ? i : 0;
     }
+    if (_searchIndex >= _searchMatches.length) _searchIndex = 0;
 
-    // Прокрутка к первому совпадению
-    if (firstMatch) {
-        firstMatch.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
+    showSearchMatch(opts.reset);
+}
+
+// Показать текущее совпадение: счётчик «2 / 6», рамка, прокрутка только таблицы
+function showSearchMatch(scroll) {
+    const countEl = document.getElementById('searchCount');
+    const navEl = document.getElementById('searchNav');
+    const total = _searchMatches.length;
+    if (countEl) {
+        countEl.textContent = total ? `${_searchIndex + 1} / ${total}` : '0';
+        countEl.classList.remove('hidden');
+    }
+    if (navEl) navEl.classList.toggle('hidden', total < 2);
+
+    document.querySelectorAll('.guest-bar.search-current').forEach(b => b.classList.remove('search-current'));
+    const bar = _searchMatches[_searchIndex];
+    _searchCurrentId = bar?.dataset.id || null;
+    if (!bar) return;
+    bar.classList.add('search-current');
+    if (scroll) scrollToSearchBar(bar);
+}
+
+// Прокручиваем только контейнер шахматки: страница и строка поиска стоят на месте.
+// По горизонтали — к началу полосы (а не к её середине), справа от закреплённой колонки.
+function scrollToSearchBar(bar) {
+    const container = document.getElementById('tableContainer');
+    if (!container) return;
+    const c = container.getBoundingClientRect();
+    const b = bar.getBoundingClientRect();
+    const stickyW = container.querySelector('thead th.sticky-col')?.offsetWidth || 0;
+    const headH = container.querySelector('thead')?.offsetHeight || 0;
+    const top = container.scrollTop + (b.top - c.top) - headH - (c.height - headH - b.height) / 2;
+    const left = container.scrollLeft + (b.left - c.left) - stickyW - 40;
+    container.scrollTo({ top: Math.max(0, top), left: Math.max(0, left), behavior: 'smooth' });
+}
+
+function stepTimelineSearch(dir) {
+    const total = _searchMatches.length;
+    if (!total) return;
+    _searchIndex = (_searchIndex + dir + total) % total;
+    showSearchMatch(true);
+}
+
+function onTimelineSearchKey(ev) {
+    if (ev.key === 'Enter' || ev.key === 'ArrowDown') {
+        ev.preventDefault();
+        stepTimelineSearch(ev.shiftKey || ev.key === 'ArrowUp' ? -1 : 1);
+    } else if (ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        stepTimelineSearch(-1);
+    } else if (ev.key === 'Escape') {
+        ev.target.value = '';
+        clearTimelineSearch();
     }
 }
 
 function clearTimelineSearch() {
     _searchQuery = '';
-    document.querySelectorAll('.guest-bar.search-highlight, .guest-bar.search-dim').forEach(bar => {
-        bar.classList.remove('search-highlight', 'search-dim');
+    _searchMatches = [];
+    _searchIndex = 0;
+    _searchCurrentId = null;
+    document.querySelectorAll('.guest-bar.search-highlight, .guest-bar.search-dim, .guest-bar.search-current').forEach(bar => {
+        bar.classList.remove('search-highlight', 'search-dim', 'search-current');
     });
     const countEl = document.getElementById('searchCount');
     if (countEl) countEl.classList.add('hidden');
+    document.getElementById('searchNav')?.classList.add('hidden');
 }
 
 // Рендер таблицы
