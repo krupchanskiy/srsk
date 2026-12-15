@@ -78,7 +78,7 @@ const Form3Checkout = (() => {
 
         const none = { data: [], error: null };
         const [vs, allRes, docs, entries] = !ids.length ? [none, none, none, none] : await Promise.all([
-            Layout.db.from('vaishnavas').select('id, spiritual_name, first_name, last_name, citizenship, form3_photo_path').in('id', ids)
+            Layout.db.from('vaishnavas').select('id, spiritual_name, first_name, last_name, citizenship, form3_photo_path, is_draft').in('id', ids)
                 .or('citizenship.is.null,citizenship.neq.IND'),   // без гражданства — только для сверки с порталом
             Layout.db.from('residents').select(cols).in('vaishnava_id', ids).neq('status', 'cancelled').order('check_in'),
             Layout.db.from('vaishnava_documents').select('vaishnava_id, passport_number, passport_surname, passport_given_name').in('vaishnava_id', ids),
@@ -236,6 +236,13 @@ const Form3Checkout = (() => {
             alertBox.id = 'f3CheckoutAlert';
             document.getElementById('f3Summary')?.before(alertBox);
         }
+        let askBox = document.getElementById('f3AskBox');
+        if (!askBox) {
+            askBox = document.createElement('div');
+            askBox.id = 'f3AskBox';
+            alertBox.before(askBox);
+        }
+        askBox.innerHTML = askPanel();
         alertBox.innerHTML = checkAlert() + (urg.length ? `<div class="alert alert-error mb-3"><div>
             <b>⚠ Выписка FRRO: ${urg.length} чел. — срок меньше 4 часов или просрочен.</b>
             <div class="text-sm">${urg.map(it => `${e(nameOf(it.v))} — ${it.deadline < new Date() ? 'просрочено' : 'до ' + fmtAt(it.deadline)}`).join('; ')}</div>
@@ -414,7 +421,7 @@ const Form3Checkout = (() => {
             const best = cands[0];
             const tie = cands.length > 1 && cands[1].score === best.score;
             links.push({
-                it, row: best.r,
+                it, row: best.r, passOk: best.passOk && !tie,
                 // ±3 дня: на портале дата заезда — по правилу FRRO, обычно на 1–2 дня позже шахматки (02.12: так повисли 25 чел. группы 12.11)
                 sure: !tie && (best.passOk || best.hit >= 2) && best.dd <= 3,
                 why: [best.passOk ? 'паспорт совпал' : `имя совпало (${best.hit} из ${our.length})`,
@@ -547,33 +554,74 @@ const Form3Checkout = (() => {
     // дата заезда в шахматке бывает совсем другой — ВГ 02.12, Гульнара Дьяконова)
     const freeItems = () => items.filter(it => !marked(it) && !it.entry?.form3_id && !links.some(l => l.it === it));
 
+    const pr = x => `${e(x.r.name)}${x.r.nationality ? ` <span class="text-xs opacity-70">${e(x.r.nationality)}</span>` : ''} <span class="font-mono text-xs opacity-70">${e(x.r.id)}</span> <span class="text-xs opacity-70">заезд ${fmtDate(x.r.arrival)}</span>`;
+    const opt = it => `<option value="${items.indexOf(it)}">${e(labelOf(it.v))} · ${fmtDate(it.stay.check_in)}→${fmtDate(it.date)}${it.ended ? '' : ' · живёт'}${it.v.is_draft ? ' · черновая' : ''}</option>`;
+    // Сколько слов имени совпало: русское имя карточки переводится в латиницу, мелкие расхождения прощаются
+    function nameHits(it, r) {
+        const their = tokens(r.name);
+        const our = [...new Set([...tokens(latinOf(it)), ...tokens(labelOf(it.v).replace(/[()]/g, ' '))])];
+        return our.filter(t => t.length > 1 && their.some(x => near(t, x))).length;
+    }
+    // Выбор человека к анкете портала: сначала похожие по имени, потом заезд рядом, потом все по алфавиту
+    function pick(x) {
+        const free = freeItems();
+        if (!free.length) return ' <span class="text-xs opacity-60">в ШРСК все уже связаны с анкетами</span>';
+        const byHits = free.map(it => ({ it, h: nameHits(it, x.r) })).filter(c => c.h > 0)
+            .sort((a, b) => b.h - a.h || (x.r.arrival ? dayDiff(a.it.stay.check_in, x.r.arrival) - dayDiff(b.it.stay.check_in, x.r.arrival) : 0)).map(c => c.it);
+        const close = x.r.arrival ? free.filter(it => !byHits.includes(it) && dayDiff(it.stay.check_in, x.r.arrival) <= 7)
+            .sort((a, b) => dayDiff(a.stay.check_in, x.r.arrival) - dayDiff(b.stay.check_in, x.r.arrival)) : [];
+        const rest = free.filter(it => !byHits.includes(it) && !close.includes(it)).sort((a, b) => labelOf(a.v).localeCompare(labelOf(b.v), 'ru'));
+        return ` <select class="select select-bordered select-xs max-w-md" data-co-pick="${e(x.r.id)}"><option value="">это… (кто в ШРСК)</option>
+            ${byHits.length ? `<optgroup label="Похожи по имени">${byHits.map(opt).join('')}</optgroup>` : ''}
+            ${close.length ? `<optgroup label="Заезд рядом (±7 дней)">${close.map(opt).join('')}</optgroup>` : ''}
+            <optgroup label="Все без анкеты — по алфавиту">${rest.map(opt).join('')}</optgroup></select>
+            <button class="btn btn-xs" data-co="pick" data-id="${e(x.r.id)}">Связать</button>`;
+    }
+    const confirmRow = x => `${pr(x)} → это <b>${e(labelOf(x.l.it.v))}</b> <span class="text-xs opacity-70">(${fmtDate(x.l.it.stay.check_in)}→${fmtDate(x.l.it.date)}${x.l.it.ended ? '' : ', живёт'}; ${e(x.l.why)})</span>?
+        <button class="btn btn-xs btn-primary" data-co="yes" data-id="${e(x.r.id)}">Да, это он(а)</button>
+        <button class="btn btn-xs btn-ghost" data-co="no" data-id="${e(x.r.id)}">Нет, не он(а)</button>`;
+
+    // ==================== ВОПРОСЫ НАВЕРХУ СТРАНИЦЫ (ВГ 15.12) ====================
+    // Анкету подали на портале руками — «это он(а)?» и «чья это анкета?» видны сразу, на любой вкладке,
+    // а не внизу «Выписки». Только свежие: заезд за последний месяц или номер пришёл закладкой после Submit.
+    const claims = new Set();   // номера анкет, пришедшие закладкой после Submit без человека
+    function askPanel() {
+        if (!portal?.known) return '';
+        const c = recon();
+        const from = DateUtils.toISO(new Date(Date.now() - LOOKBACK_DAYS * DAY));
+        const fresh = c.unknown.filter(x => claims.has(x.r.id) || (x.r.arrival && x.r.arrival >= from))
+            .sort((a, b) => (claims.has(b.r.id) - claims.has(a.r.id)));
+        const waiting = [...claims].filter(id => !portal.rows.some(r => r.id === id));
+        if (!c.confirm.length && !fresh.length && !waiting.length) return '';
+        return `<div class="rounded-lg p-3 mb-3 border-2 border-warning bg-warning/10">
+            <div class="font-semibold">⚠ Анкеты с портала ждут ответа: ${c.confirm.length + fresh.length + waiting.length}</div>
+            <div class="text-xs opacity-70">Ответьте здесь: после «Да» или «Связать» номер анкеты привяжется к карточке, а паспорт, виза и фото подтянутся с портала сами (портал должен быть на связи).</div>
+            ${c.confirm.length ? `<div class="mt-2 text-sm space-y-1"><div class="font-medium">Это он(а)?</div>${c.confirm.map(x => `<div>${confirmRow(x)}</div>`).join('')}</div>` : ''}
+            ${fresh.length ? `<div class="mt-2 text-sm space-y-1"><div class="font-medium">Чья это анкета?</div>${fresh.map(x => `<div>${pr(x)}${pick(x)}</div>`).join('')}</div>` : ''}
+            ${waiting.length ? `<div class="mt-2 text-sm">Анкета ${waiting.map(e).join(', ')}: жду список с портала — нажмите «Синхронизировать с порталом».</div>` : ''}
+        </div>`;
+    }
+    // Номер пришёл закладкой после Submit, а чей — неизвестно (анкету заполняли на портале руками)
+    function claim(id) {
+        claims.add(id);
+        Layout.showNotification(`Анкета ${id}: читаю её с портала, затем выберите, чья она`, 'info');
+        const win = Form3.portalWin();
+        if (win && !win.closed) startFromPortal(win, true, true);
+        else Layout.showNotification('Портал не на связи — нажмите на портале закладку «ШРСК ↔ FRRO», затем «Синхронизировать с порталом»', 'warning');
+        render();
+    }
+
     function reconPanel() {
         if (!portal?.known) return '';
         const c = recon();
         const bad = badOf(c);
-        const pr = x => `${e(x.r.name)} <span class="font-mono text-xs opacity-70">${e(x.r.id)}</span> <span class="text-xs opacity-70">заезд ${fmtDate(x.r.arrival)}</span>`;
-        const free = freeItems();
-        const opt = it => `<option value="${items.indexOf(it)}">${e(labelOf(it.v))} · ${fmtDate(it.stay.check_in)}→${fmtDate(it.date)}${it.ended ? '' : ' · живёт'}</option>`;
-        const byName = [...free].sort((a, b) => labelOf(a.v).localeCompare(labelOf(b.v), 'ru'));
-        const pick = x => {
-            if (!free.length) return ' <span class="text-xs opacity-60">в ШРСК все уже связаны с анкетами</span>';
-            const near = x.r.arrival ? free.filter(it => dayDiff(it.stay.check_in, x.r.arrival) <= 7)
-                .sort((a, b) => dayDiff(a.stay.check_in, x.r.arrival) - dayDiff(b.stay.check_in, x.r.arrival)) : [];
-            return ` <select class="select select-bordered select-xs max-w-md" data-co-pick="${e(x.r.id)}"><option value="">это… (кто в ШРСК)</option>
-                ${near.length ? `<optgroup label="Заезд рядом (±7 дней)">${near.map(opt).join('')}</optgroup>` : ''}
-                <optgroup label="Все без анкеты — по алфавиту">${byName.filter(it => !near.includes(it)).map(opt).join('')}</optgroup></select>
-                <button class="btn btn-xs" data-co="pick" data-id="${e(x.r.id)}">Связать</button>`;
-        };
         const sec = (title, list, hint, fn = pr) => list.length ? `<div class="mt-2"><div class="font-medium">⚠ ${title} (${list.length})</div>
             ${hint ? `<div class="text-xs opacity-70">${hint}</div>` : ''}
             <div class="text-sm space-y-1 mt-1">${list.map(x => `<div>${fn(x)}</div>`).join('')}</div></div>` : '';
         return `<div class="rounded-lg p-3 border ${bad ? 'border-error bg-error/5' : 'border-success bg-success/5'}">
             <div class="font-semibold">Сверка с порталом: невыписанных там ${portal.rows.length} — ${bad ? `<span class="text-error">не сходится ${bad}</span>` : '<span class="text-success">всё сходится ✓</span>'}</div>
             <div class="text-sm">Живут у нас: <b>${c.live.length}</b> · уехали, в очереди на выписку: <b>${c.queue.length}</b></div>
-            ${sec('Ждут «Да, это он(а)»', c.confirm, 'Нашлись по имени, но не уверенно (дата заезда далеко или похожих несколько). Проверьте и ответьте прямо здесь.',
-                x => `${pr(x)} → это <b>${e(labelOf(x.l.it.v))}</b> <span class="text-xs opacity-70">(${fmtDate(x.l.it.stay.check_in)}→${fmtDate(x.l.it.date)}${x.l.it.ended ? '' : ', живёт'}; ${e(x.l.why)})</span>?
-                    <button class="btn btn-xs btn-primary" data-co="yes" data-id="${e(x.r.id)}">Да, это он(а)</button>
-                    <button class="btn btn-xs btn-ghost" data-co="no" data-id="${e(x.r.id)}">Нет, не он(а)</button>`)}
+            ${sec('Ждут «Да, это он(а)»', c.confirm, 'Нашлись по имени, но не уверенно (дата заезда далеко или похожих несколько). Проверьте и ответьте прямо здесь.', confirmRow)}
             ${sec('В ШРСК отмечены выписанными, а на портале висят', c.hanging, 'Отметку поставили, а на портале выписка не прошла (например, «Выписан вручную» без выписки на портале). Выпишите на портале.',
                 x => `${pr(x)}${x.it ? ' — ' + e(labelOf(x.it.v)) : ''}`)}
             ${sec('Анкета в ШРСК есть, а проживания за последний месяц нет', c.old, 'Уехали давно — впишите, когда был выезд (из учётной книги): строка уйдёт на портал вместе с остальными.',
@@ -657,8 +705,8 @@ const Form3Checkout = (() => {
         if (portal.source) sendQueue(true); else render();
     }
 
-    async function pickLink(id) {
-        const sel = document.querySelector(`[data-co-pick="${CSS.escape(id)}"]`);
+    async function pickLink(id, btn) {
+        const sel = btn?.previousElementSibling?.matches?.('select') ? btn.previousElementSibling : document.querySelector(`[data-co-pick="${CSS.escape(id)}"]`);
         const it = items[+sel?.value];
         const r = portal.rows.find(x => x.id === id);
         if (!it || !r || sel.value === '') { Layout.showNotification('Выберите человека', 'warning'); return; }
@@ -667,6 +715,7 @@ const Form3Checkout = (() => {
         askDetails([l]);
         await loadKnown();
         await load();
+        claims.delete(id);
         log.push({ ok: true, text: `Связано вручную: ${labelOf(it.v)} → ${id}` });
         if (portal.source) sendQueue(true); else render();
     }
@@ -782,8 +831,10 @@ const Form3Checkout = (() => {
         if (reverted.length) await load();
         analyze();
         render();
-        // Связки с анкетами портала — только после «Да, это он(а)» (ВГ 12.12), сами не записываем
-        const sure = [];
+        // Связки с анкетами портала — только после «Да, это он(а)» (ВГ 12.12); исключение — номер паспорта
+        // в карточке совпал с анкетой точно (ВГ 15.12): это он, связываем сами и дочитываем карточку
+        const sure = links.filter(l => l.passOk && l.it.v.id);
+        if (sure.length) { await linkList(sure, true); askDetails(sure); }
         // Номер анкеты есть, а карточки нет или она неполная (нет гражданства/паспорта) — дочитать с портала (ВГ 30.11)
         const pendingIds = new Set(portal.rows.map(r => r.id));
         const thin = items.filter(it => !marked(it) && it.entry?.form3_id && pendingIds.has(it.entry.form3_id)
@@ -1336,12 +1387,12 @@ const Form3Checkout = (() => {
     // Код на портале ставит одна закладка «ШРСК ↔ FRRO»: она слушает «checkout-start» и запускает выписку.
     // sync — кнопка «Синхронизировать с порталом» (ВГ 15.12): вписали номер анкеты вручную → паспорт, виза и фото
     // подтягиваются с портала сразу. Это та же сверка; выписывает на портале только «Выписать этих N чел.»
-    function startFromPortal(win, sync) {
+    function startFromPortal(win, sync, noAsk) {
         if (!win || win.closed) {
             Layout.showNotification('Портал не на связи: откройте портал FRRO, войдите и нажмите закладку «ШРСК ↔ FRRO», затем — эту кнопку ещё раз', 'warning');
             return;
         }
-        if (!confirm('Портал перейдёт на список невыписанных (Pending for checkout).\nАнкету, которую сейчас заполняете, сначала отправьте (Submit) или сохраните (Next).\n\nПродолжить?')) return;
+        if (!noAsk && !confirm('Портал перейдёт на список невыписанных (Pending for checkout).\nАнкету, которую сейчас заполняете, сначала отправьте (Submit) или сохраните (Next).\n\nПродолжить?')) return;
         coAck = false;
         log = [{ ok: true, text: sync ? 'Синхронизация: портал читает список невыписанных, ШРСК дочитает паспорт, визу и фото по вписанным номерам…'
             : 'Запускаю выписку на портале: портал читает список невыписанных…' }];
@@ -1461,7 +1512,7 @@ const Form3Checkout = (() => {
                     break;
                 case 'skip': skipCheckout(items[i]); break;
                 case 'link': linkChosen(); break;
-                case 'pick': pickLink(b.dataset.id); break;
+                case 'pick': pickLink(b.dataset.id, b); break;
                 case 'yes': confirmLink(b.dataset.id); break;
                 case 'no': {
                     const l = links.find(x => x.row.id === b.dataset.id);
@@ -1497,5 +1548,5 @@ const Form3Checkout = (() => {
         setInterval(render, 5 * 60 * 1000); // сроки и «уже уехал» обновляются сами
     }
 
-    return { init, reload: load, render, readyCount: () => items.filter(ready).length + pastReady().length };
+    return { init, reload: load, render, claim, readyCount: () => items.filter(ready).length + pastReady().length };
 })();

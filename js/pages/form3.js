@@ -768,6 +768,13 @@ const Form3 = (() => {
     // Номер анкеты пришёл с портала закладкой «ШРСК ← номер анкеты»: #submitted=ID&v=<id контакта>
     async function takeSubmittedFromHash() {
         const h = new URLSearchParams(location.hash.slice(1));
+        const claimId = (h.get('claim') || '').toUpperCase();
+        if (claimId) {
+            history.replaceState(null, '', location.pathname + location.search);
+            if (!/^[0-9A-Z]{8,20}$/.test(claimId)) { Layout.showNotification('С портала пришёл странный номер анкеты: ' + claimId, 'error'); return; }
+            if (typeof Form3Checkout !== 'undefined') Form3Checkout.claim(claimId);
+            return;
+        }
         const form3Id = (h.get('submitted') || '').toUpperCase();
         const vid = h.get('v');
         if (!form3Id) return;
@@ -1141,8 +1148,13 @@ const Form3 = (() => {
             id = (prompt('На странице несколько номеров анкет:\n' + ids.join('\n') + '\n\nКакой отметить?', ids[0]) || '').trim().toUpperCase();
             if (!id) return;
         }
+        const feat = 'popup,width=560,height=760,left=' + Math.max(0, screen.availWidth - 580) + ',top=40';
         if (!last || !last.vid || Date.now() - last.at > 6 * 3600 * 1000) {
-            alert('Номер ' + id + ' найден, но непонятно, чей он: закладкой «ШРСК → Form III» сегодня никого не заполняли. Впишите номер в ШРСК вручную («Анкета подана…»).');
+            // Анкету заполняли на портале руками (ВГ 15.12): чья — спросит ШРСК, прочитав анкету с портала
+            if (!confirm('Номер анкеты: ' + id + '.\n\nАнкету заполняли не из ШРСК — в окне ШРСК выберите, чья она. Паспорт, виза и фото подтянутся с портала.\n\nТолько после Submit (после Next номер уже есть, но это ещё черновик).')) return;
+            const wc = window.open('__SRSK_ORIGIN__/reception/form3.html#claim=' + encodeURIComponent(id), 'srsk_frro', feat);
+            if (!wc) { alert('Браузер не дал открыть окно ШРСК — разрешите всплывающие окна для портала. Номер анкеты: ' + id); return; }
+            try { wc.focus(); } catch (err) { /* */ }
             return;
         }
         if (!confirm('Отметить в ШРСК: ' + last.who + ' — анкета ' + id + '?\n\nТолько после Submit (после Next номер уже есть, но это ещё черновик).')) return;
@@ -1153,7 +1165,6 @@ const Form3 = (() => {
             localStorage.setItem('srsk_form3_current', 'null');
         } catch (err) { /* без очереди */ }
         // То же маленькое окно ШРСК, что у «ШРСК → Form III» и выписки (ВГ 09.12: вкладки плодились). Меняется только #… — без перезагрузки
-        const feat = 'popup,width=560,height=760,left=' + Math.max(0, screen.availWidth - 580) + ',top=40';
         const w = window.open('__SRSK_ORIGIN__/reception/form3.html#submitted=' + encodeURIComponent(id) + '&v=' + encodeURIComponent(last.vid) + '&ok=1', 'srsk_frro', feat);
         if (!w) { alert('Браузер не дал открыть окно ШРСК — разрешите всплывающие окна для портала. Номер анкеты: ' + id); return; }
         try { w.focus(); } catch (err) { /* */ }
