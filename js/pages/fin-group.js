@@ -32,6 +32,7 @@ let rooms = [];           // цены номеров по услугам CRM (з
 let bookings = [];        // брони события: мест в брони / в шахматке
 let advances = [];        // аванс группы: «Предоплата/Аванс» на событие без человека (ВГ, 02.10)
 let payerKey = null;      // организатор выбран из строки списка — карточка заведётся при сохранении
+let безПозднего = false;  // группе поздний выезд до 19:00 не начисляем — общая договорённость (ВГ 16.12)
 let focusResident = null; // место, с карточки которого пришли из шахматки — подсвечено (ВГ 12.12)
 const ПРИЧИНА = 'за счёт ашрама';
 
@@ -88,7 +89,9 @@ function расчёт(l) {
     const обедов = l.meals.reduce((a, m) => a + приёмов(l, m, 'l'), 0);
     // поздний выезд (731): доля суток по времени выезда × цена ночи; договорённость — своя сумма.
     // Входит в проживание — так же считает сервер (fin_group_save: ночи × цена ночи + late_fee)
-    const поздний = l.place?.room_id && l.place.check_out && l.nights > 0 ? FinAgreement.lateFactor(l.depTime) : 0;
+    const фактор = l.place?.room_id && l.place.check_out && l.nights > 0 ? FinAgreement.lateFactor(l.depTime) : 0;
+    // галочка группы «поздний выезд не начислять»: ½ суток (14:00–19:00) прощаем, после 19:00 — сутки, как обычно
+    const поздний = безПозднего && фактор < 1 ? 0 : фактор;
     const доплатаРасчёт = Math.round(поздний * заНочь);
     const доплата = l.ag?.late_fee ? round2(Number(l.ag.late_fee.value)) : доплатаРасчёт;
     const проживание = round2(l.nights * заНочь + доплата);
@@ -273,6 +276,7 @@ async function open(focus = null) {
     advances = data.advances || [];
     payerKey = null;
     marked = new Set(); expanded = null; dirty = false; draft = !!data.sheet?.draft;
+    безПозднего = !!data.sheet?.prices?.no_late;
     await buildLines(data);
     await загрузитьНазвания();
     названиеОкна();
@@ -736,10 +740,12 @@ function fillPrices(saved) {
         b: частая(lines.map(x => x.bPrice)), l: частая(lines.map(x => x.lPrice))
     };
     for (const [k, id] of Object.entries(ЦЕНЫ)) document.getElementById(id).value = p[k] ?? '';
+    document.getElementById('grNoLate').checked = безПозднего;
 }
 function prices() {
     const out = {};
     for (const [k, id] of Object.entries(ЦЕНЫ)) { const v = document.getElementById(id).value; out[k] = v === '' ? null : Number(v); }
+    out.no_late = безПозднего;
     return out;
 }
 
@@ -1038,6 +1044,9 @@ const ОКНО = {
     'номер 2-мест.': ['double room', '2 बिस्तर का कमरा'], '4-мест.': ['quad room', '4 बिस्तर का कमरा'],
     'завтрак': ['breakfast', 'नाश्ता'], 'обед': ['lunch', 'दोपहर का भोजन'], 'З': ['B', 'ना'], 'О': ['L', 'भो'],
     'Применить цены': ['Apply rates', 'दरें लागू करें'],
+    'Поздний выезд по договорённости': ['Late check-out by agreement', 'समझौते के अनुसार देर से चेक-आउट'],
+    'с группой договорились — выезд до 19:00 не тарифицируем; после 19:00 — сутки, как обычно':
+        ['agreed with the group — check-out before 19:00 is not charged; after 19:00 — a full day as usual', 'समूह से समझौता — 19:00 से पहले चेक-आउट का शुल्क नहीं; 19:00 के बाद — सामान्य रूप से पूरा दिन'],
     'Вернуть по шахматке': ['Reset to room chart', 'चार्ट के अनुसार लौटाएँ'],
     'вернуть по шахматке': ['reset to room chart', 'चार्ट के अनुसार लौटाएँ'],
     'Ночи, жильцы и питание — заново из шахматки; цены остаются': ['Nights, occupants and meals — again from the room chart; rates stay', 'रातें, रहने वाले और भोजन — चार्ट से दोबारा; दरें वही रहेंगी'],
@@ -1526,6 +1535,7 @@ function init() {
         }
     });
     document.getElementById('grBulkApply').addEventListener('click', applyBulkPrices);
+    document.getElementById('grNoLate').addEventListener('change', ev => { безПозднего = ev.target.checked; dirty = true; render(); });
     document.getElementById('grBulkTimes').addEventListener('click', applyBulkTimes);
     // язык сводки: Русский / English / हिन्दी
     document.getElementById('groupSummaryModal')?.addEventListener('click', ev => {

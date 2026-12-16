@@ -488,6 +488,11 @@
                 <button type="button" id="grBulkTimes" class="btn btn-xs">Применить время</button>
             </div>
             <div id="grTimeHint" class="text-xs opacity-70 mb-2 -mt-1"></div>
+            <label class="flex flex-wrap items-center gap-1 mb-2 cursor-pointer">
+                <input type="checkbox" id="grNoLate" class="checkbox checkbox-xs">
+                <span class="font-medium">Поздний выезд по договорённости</span>
+                <span class="text-xs opacity-60">(с группой договорились — выезд до 19:00 не тарифицируем; после 19:00 — сутки, как обычно)</span>
+            </label>
             <div class="text-xs opacity-60 mb-1">Питание по дням — снимите день, если группа не ела:</div>
             <div id="grBulkDays" class="flex flex-wrap gap-1"></div>
         </div>
@@ -583,7 +588,7 @@
 <script src="../js/arrival-time.js?v=2"></script>
 <script src="../js/fin-agreement.js?v=2"></script>
 <script src="../js/pages/fin-guests.js?v=27"></script>
-<script src="../js/pages/fin-group.js?v=37"></script>
+<script src="../js/pages/fin-group.js?v=38"></script>
 
 </body>
 </html>
