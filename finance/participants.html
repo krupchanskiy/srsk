@@ -171,6 +171,7 @@
         <!-- Расхождения долга в новой системе: что не засчитано и как исправить (фаза 2) -->
         <div id="cardProblems"></div>
         <div id="cardBlocks" class="grid grid-cols-2 md:grid-cols-5 gap-2 mb-4"></div>
+        <div id="cardBail" class="mb-4 empty:hidden"></div>
 
         <div class="flex items-center justify-between mb-1">
             <div class="font-semibold" data-i18n="fin_charges">Начисления</div>
@@ -473,6 +474,7 @@
         <div id="grPayer" class="text-sm mb-2"></div>
         <div id="grRates" class="text-sm mb-2 flex flex-wrap items-center gap-2"></div>
         <div id="grUnplaced" class="mb-2"></div>
+        <div id="grBail" class="mb-2 empty:hidden"></div>
         <div class="border border-base-300 rounded-lg p-2 mb-2 text-sm">
             <div class="font-semibold text-xs uppercase opacity-60 mb-1">Сразу <span id="grBulkWho"></span></div>
             <div class="text-xs opacity-60 mb-1">Договорные цены группы — остаются здесь и попадают в сводку организатору:</div>
@@ -586,11 +588,12 @@
 <script src="../js/retreat-select.js?v=2"></script>
 <script src="../js/fin-utils.js?v=25"></script>
 <script src="../js/cash-calc.js?v=4"></script>
-<script src="../js/pages/fin-participants.js?v=99"></script>
+<script src="../js/pages/fin-participants.js?v=100"></script>
 <script src="../js/arrival-time.js?v=2"></script>
 <script src="../js/fin-agreement.js?v=2"></script>
+<script src="../js/fin-bail.js?v=1"></script>
 <script src="../js/pages/fin-guests.js?v=27"></script>
-<script src="../js/pages/fin-group.js?v=38"></script>
+<script src="../js/pages/fin-group.js?v=39"></script>
 
 </body>
 </html>

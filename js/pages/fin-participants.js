@@ -377,6 +377,16 @@ function fmtNetWord(n, cur = 'INR', balance) {
 }
 
 // ==================== КАРТОЧКА ====================
+// Залог мероприятия — в карточке организатора (887, js/fin-bail.js)
+function renderCardBail() {
+    const el = document.getElementById('cardBail');
+    if (!el) return;
+    if (noEventMode || card.id !== организатор?.id) { el.innerHTML = ''; return; }
+    const id = card.id;
+    FinBail.render(el, { retreatId: currentRetreat, payerId: id, payerName: card.name,
+        onChange: async () => { await loadParticipants(); if (card.id === id) openCard(id); } });
+}
+
 async function openCard(pid) {
     const p = participants.find(x => x.participant_id === pid);
     if (!p) return;
@@ -396,6 +406,7 @@ async function openCard(pid) {
     renderCardRates();
     renderCardCurrencyBtns();
     loadCardDeposit();
+    renderCardBail();
     // Баланс тянем с сервера: список мог устареть после платежей, и карточка
     // показывала нули при живых начислениях (ВГ, 28.08)
     const { data: свежий } = await Layout.db.rpc('fin_get_participant_balance',

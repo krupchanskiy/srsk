@@ -330,8 +330,9 @@ function retreatParts(rep, retreat) {
     let exp = sub(sub(r.expense_by_category, r.cafe?.expense_by_category), r.prasad?.expense_by_category);
     const shop = inc.filter(x => SHOP_CATS.includes(x.name));
     // «Принято под сдачу» / «Сдача участнику» — пара сдачи, не деньги ретрита
-    inc = inc.filter(x => !SHOP_CATS.includes(x.name) && x.name !== 'Принято под сдачу');
-    exp = exp.filter(x => x.name !== 'Сдача участнику');
+    // «Залог» / «Возврат залога» — деньги группы, которые держим, не доход и не расход (887)
+    inc = inc.filter(x => !SHOP_CATS.includes(x.name) && x.name !== 'Принято под сдачу' && x.name !== 'Залог');
+    exp = exp.filter(x => x.name !== 'Сдача участнику' && x.name !== 'Возврат залога');
     const cost = r.prasad_cost?.data;
     const included = cost && cost.included != null ? Number(cost.included) : null;
     const comps = cost?.components ? (cost.settings?.components || Object.keys(cost.components))

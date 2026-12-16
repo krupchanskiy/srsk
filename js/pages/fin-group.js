@@ -284,6 +284,7 @@ async function open(focus = null) {
     if (!payer) payerKey = (data.sheet?.lines || []).find(l => l.org && lines.some(x => x.key === l.key))?.key || null;
     fillPrices(data.sheet?.prices);
     renderPayer();
+    renderBail();
     renderRates();
     render();
     if (focusResident) document.querySelector('#grBody tr[data-gr-focus]')?.scrollIntoView({ block: 'center' });
@@ -459,6 +460,18 @@ function renderPayer() {
         document.getElementById('grPayerId').value = contactDefault.id;
     }
     перевести(el);
+}
+
+// Залог мероприятия (887): зачесть — организатору (начисленный плательщик или контактное лицо)
+function renderBail() {
+    const кто = payer || contactDefault;
+    FinBail.render(document.getElementById('grBail'), { retreatId: ret.id, payerId: кто?.id || null, payerName: кто?.name || '',
+        onChange: async () => {
+            await FinParticipants.reload();
+            const { data } = await Layout.db.rpc('fin_group_get', { p_retreat: ret.id });
+            if (data) advances = data.advances || advances;
+            renderBail(); renderTotal();
+        } });
 }
 
 // ==================== КУРС СОБЫТИЯ ====================
@@ -886,6 +899,7 @@ const СЛОВА = {
           selfMark: 'платит сам', ashram: 'за счёт ашрама', roomType: n => `${n}-местный номер`, inCur: 'В валюте расчёта',
           detail: 'Подробно по каждому гостю', byGuest: 'По каждому гостю', viewFull: 'Подробный', viewShort: 'Краткий', mealsByDay: 'Питание по дням', mealsDaily: 'Приёмы пищи по дням', date: 'Дата', guest: 'Гость', perNightShort: 'ноч.', B: 'З', L: 'О',
           legend: 'З — завтрак, О — обед; пусто — гостя в этот день нет, «–» — был, но не ел',
+          bail: 'Залог', bailHeld: 'держим', bailApplied: 'зачтено в оплату', bailRetained: 'удержано', bailReturned: 'возвращено',
           unsaved: 'Внимание: в окне есть не начисленные правки — «начислено» и «осталось» по последнему начислению' },
     en: { org: 'Organizer', rates: 'Agreed rates', perNight: 'night', breakfast: 'Breakfast', lunch: 'Lunch', extraBed: 'Extra bed',
           stay: 'Accommodation', rooms: 'Rooms', guests: 'Guests', nights: 'Nights', amount: 'Amount', meals: 'Meals', count: 'Count', price: 'Price',
@@ -898,6 +912,7 @@ const СЛОВА = {
           detail: 'Details by guest', byGuest: 'By guest', viewFull: 'Detailed', viewShort: 'Short', mealsByDay: 'Meals by day', mealsDaily: 'Meals per day', date: 'Date', guest: 'Guest', perNightShort: 'nights', B: 'B', L: 'L',
           legend: 'B — breakfast, L — lunch; blank — guest not here that day, “–” — here but no meals',
           roomType: n => ({ 1: 'Single room', 2: 'Double room', 3: 'Triple room', 4: 'Quad room' })[n] || `${n}-bed room`, inCur: 'In settlement currency',
+          bail: 'Security deposit', bailHeld: 'held', bailApplied: 'applied to payment', bailRetained: 'retained', bailReturned: 'returned',
           unsaved: 'Note: there are changes not yet charged — “charged” and “balance” reflect the last charge' },
     hi: { org: 'आयोजक', rates: 'तय दरें', perNight: 'रात', breakfast: 'नाश्ता', lunch: 'दोपहर का भोजन', extraBed: 'अतिरिक्त बिस्तर',
           stay: 'आवास', rooms: 'कमरे', guests: 'मेहमान', nights: 'रातें', amount: 'राशि', meals: 'भोजन', count: 'संख्या', price: 'दर',
@@ -909,6 +924,7 @@ const СЛОВА = {
           selfMark: 'स्वयं भुगतान', ashram: 'आश्रम के खर्च पर', roomType: n => `${n} बिस्तर वाला कमरा`, inCur: 'भुगतान मुद्रा में',
           detail: 'हर अतिथि का विवरण', byGuest: 'प्रति अतिथि', viewFull: 'विस्तृत', viewShort: 'संक्षिप्त', mealsByDay: 'दिनवार भोजन', mealsDaily: 'प्रतिदिन भोजन', date: 'तिथि', guest: 'अतिथि', perNightShort: 'रातें', B: 'ना', L: 'भो',
           legend: 'ना — नाश्ता, भो — दोपहर का भोजन; खाली — उस दिन अतिथि नहीं, «–» — थे पर भोजन नहीं',
+          bail: 'जमानत राशि', bailHeld: 'रखी है', bailApplied: 'भुगतान में समायोजित', bailRetained: 'रोकी गई', bailReturned: 'लौटाई गई',
           unsaved: 'ध्यान दें: कुछ बदलाव अभी प्रभारित नहीं हुए — «प्रभारित» और «शेष» पिछले शुल्क के अनुसार' }
 };
 const ЛОКАЛЬ = { ru: 'ru-RU', en: 'en-GB', hi: 'hi-IN' };
@@ -954,6 +970,7 @@ async function загрузитьНазвания() {
 
 async function summaryData() {
     await загрузитьНазвания();
+    const залог = FinBail.summary(await FinBail.load(ret.id));
     const группа = lines.filter(вСчётГруппы);
     // проживание по типам номеров: тип — по прайсу (3-местный = 2-местный + доп. кровать)
     const типы = new Map();
@@ -991,12 +1008,23 @@ async function summaryData() {
              ценаЗ: цена('b'), ценаО: цена('l'), пропуски: пропуски(группа), поДням: приёмыПоДням(группа), комнаты,
              исключены: lines.filter(l => !l.included), сам: сами(),
              bal, cur, rate, начислено: сум('charged'), оплачено: Math.max(round2(сум('charged') - (Number(bal?.net) || 0) - перенесеноВал), 0),
-             остаток: Number(bal?.net) || 0, аванс: авансИтого(), авансНаСобытии: авансНаСобытии(), цены: prices() };
+             остаток: Number(bal?.net) || 0, аванс: авансИтого(), авансНаСобытии: авансНаСобытии(), цены: prices(), залог };
 }
 
 // Аванс события — в ₹. Перенесённый уже в остатке карточки; вычитаем только тот, что ещё на событии
 const вВалюте = (d, inrSum) => d.cur === 'INR' ? inrSum : d.rate ? round2(inrSum / d.rate) : 0;
 const остаток = d => round2(d.остаток - вВалюте(d, d.авансНаСобытии));
+
+// Залог одной строкой: «Залог 20 000 ₹: зачтено в оплату 15 000 ₹, …, держим 3 000 ₹» (887)
+function строкиЗалога(d) {
+    const T = СЛОВА[язык];
+    return Object.entries(d.залог || {}).map(([c, s]) => {
+        const всего = round2(s.held + s.applied + s.retained + s.returned);
+        const части = [[T.bailApplied, s.applied], [T.bailRetained, s.retained], [T.bailReturned, s.returned], [T.bailHeld, s.held]]
+            .filter(([, v]) => v > 0.004).map(([k, v]) => `${k} ${деньги(v, c)}`);
+        return [`${T.bail} ${деньги(всего, c)}`, части.join(', ')];
+    });
+}
 
 // Деньги и даты на языке сводки: по-русски как везде, en/hi — индийская запись (₹2,15,000)
 const деньги = (v, cur = 'INR') => язык === 'ru' || cur !== 'INR' ? FinUtils.fmtMoney(v, cur)
@@ -1204,6 +1232,7 @@ function summaryHtml(d) {
                 <tr class="sub"><td>${T.total}</td><td ${R}>${d.s.завтраков}</td><td ${R}>${d.s.обедов}</td></tr></table>` : ''}` : ''}
         ${d.s.доп ? `<table class="t narrow"><tr><td>${T.extra}</td><td ${R}>${деньги(d.s.доп)}</td></tr></table>` : ''}
         <table class="t narrow total">${строкиИтога.map(([a, b]) => `<tr><td>${a}</td><td ${R}>${b}</td></tr>`).join('')}</table>
+        ${строкиЗалога(d).map(([a, b]) => `<div class="small">${a}: ${b}</div>`).join('')}
         ${d.исключены.length ? `<div class="small"><b>${T.notCharged}:</b> ${d.исключены.map(l => `${e(имяГостя(l))} — ${e(причина(l.excludeReason))}`).join('; ')}</div>` : ''}
         ${подробно(d)}
         ${записиПоДням()}
@@ -1387,6 +1416,7 @@ function summaryText(d) {
         const o = round2(d.всего - d.аванс);
         out.push(`${T.advance}: − ${деньги(d.аванс)}`, o > 0 ? `${T.due}: ${деньги(o)}` : o < 0 ? `${T.overpaid}: ${деньги(-o)}` : T.paidFull);
     }
+    строкиЗалога(d).forEach(([a, b]) => out.push(`${a}: ${b}`));
     if (d.исключены.length) out.push('', `${T.notCharged}: ${d.исключены.map(l => `${имяГостя(l)} — ${причина(l.excludeReason)}`).join('; ')}`);
     out.push('', `${вид === 'short' ? T.byGuest : T.detail}:`);
     d.комнаты.forEach(g => {
