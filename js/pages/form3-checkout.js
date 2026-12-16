@@ -762,9 +762,13 @@ const Form3Checkout = (() => {
         const job = cardJobs.get(m.form3_id);
         if (!job) return;
         cardJobs.delete(m.form3_id);
-        if (!m.ok) { log.push({ ok: false, text: `${job.who}: анкету на портале не прочитал — ${m.error}` }); render(); return; }
+        // Пока портал читает анкеты, список «к выписке» он пропускает — после каждого чтения отправляем заново,
+        // иначе последний «только фото» или неудачный ответ оставлял панель без списка (16.12: Тарасова не ушла)
+        if (!m.ok) { log.push({ ok: false, text: `${job.who}: анкету на портале не прочитал — ${m.error}` }); render(); if (portal) sendQueue(true); return; }
         if (job.photoOnly) {
-            if (await portalPhoto(job.vid, m.data, job.who)) { await load(); render(); }
+            if (await portalPhoto(job.vid, m.data, job.who)) await load();
+            render();
+            if (portal) sendQueue(true);
             return;
         }
         await callCard(job, m.data, {});
