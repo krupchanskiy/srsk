@@ -554,7 +554,10 @@ async function cancelBooking() {
 
 async function deleteBookingPermanently() {
     if (!selectedBookingId) return;
-    if (!confirm(t('bookings_confirm_delete'))) return;
+    // Окно удаления (ВГ 16.12): регистрации людей брони на событие — оставить или снять
+    const { data: места } = await Layout.db.from('residents').select('id').eq('booking_id', selectedBookingId);
+    const выбор = await ResidentDeleteGuard.ask({ residentIds: (места || []).map(r => r.id), question: t('bookings_confirm_delete') });
+    if (!выбор.ok) return;
 
     try {
         // Сначала удаляем связанных резидентов
@@ -572,6 +575,7 @@ async function deleteBookingPermanently() {
             .eq('id', selectedBookingId);
 
         if (bookingError) throw bookingError;
+        await ResidentDeleteGuard.applyRegs(выбор.regs);
 
         closeBookingModal();
         await loadBookings();

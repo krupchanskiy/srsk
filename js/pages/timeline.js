@@ -3530,7 +3530,16 @@ async function undoCheckout() {
 async function deleteResident() {
     if (!currentResident) return;
     if (!canEditTimeline()) return;
-    if (!confirm(Layout.t('confirm_delete_entry'))) return;
+    // Окно удаления (ВГ 16.12): «Не приехал» — если эта кнопка есть у места; регистрация на событие —
+    // оставить или снять (удаление места само её не снимает)
+    const есть = sel => !!document.querySelector(`#residentModal [data-action="${sel}"]`);
+    const выбор = await ResidentDeleteGuard.ask({
+        residentIds: [currentResident.id],
+        question: `${Layout.t('confirm_delete_entry')}${currentResident.name ? ` — ${currentResident.name}` : ''}`,
+        noShow: есть('no-show')
+    });
+    if (выбор.noShow) { showNoShowScreen(); return; }
+    if (!выбор.ok) return;
 
     // Начисления к записи (ВГ 02.12): после удаления они теряют проживание, и на новой записи
     // того же человека загорается серый $ «не начислено», хотя оплата есть. Спросить ещё раз.
@@ -3551,6 +3560,7 @@ async function deleteResident() {
         alert(Layout.t('error') + ': ' + error.message);
         return;
     }
+    await ResidentDeleteGuard.applyRegs(выбор.regs);
 
     document.getElementById('residentModal').close();
     await loadTimelineData();
