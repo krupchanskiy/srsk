@@ -55,6 +55,15 @@ const Form3Checkout = (() => {
         if (kErr) { Layout.handleError(kErr, 'Выписка'); return; }
         const resIds = new Set((res || []).map(r => r.id));
         const kids = (kidRows || []).filter(k => resIds.has(k.resident_id));
+        // Анкета ребёнка привязана к проживанию родителя, а «+1» ещё не поставлен (нет даты рождения — кухня
+        // посчитала бы взрослым): живёт с родителем и выписывается с ним (ВГ 16.12, Варвара Орехова)
+        const { data: onParent, error: opErr } = await Layout.db.from('form3_entries').select('resident_id, vaishnava_id')
+            .not('vaishnava_id', 'is', null).not('resident_id', 'is', null).is('checkout_marked_at', null);
+        if (opErr) { Layout.handleError(opErr, 'Выписка'); return; }
+        for (const en of onParent || []) {
+            const pr = (res || []).find(r => r.id === en.resident_id);
+            if (pr && pr.vaishnava_id !== en.vaishnava_id && !kids.some(k => k.vaishnava_id === en.vaishnava_id)) kids.push(en);
+        }
         const ids = [...new Set([...(res || []).map(r => r.vaishnava_id), ...kids.map(k => k.vaishnava_id)])];
 
         // Брони «на имя» (без карточки): гражданства нет, ищем на портале по имени из брони
