@@ -488,9 +488,19 @@ const Form3Checkout = (() => {
                 <div class="text-xs opacity-70">${e(x.r.nationality || '')} · выезд из учётной книги, в шахматке этого проживания нет</div>
                 <div class="text-xs font-mono opacity-70">${e(x.k.form3_id)}</div></td>
             <td class="whitespace-nowrap">${fmtDate(x.r.arrival)} → ${fmtDate(x.k.checkout_at.slice(0, 10))}</td>
-            <td colspan="2">${pastFields(x)}</td>
+            <td>${pastFields(x, true)}</td>
+            <td>${pastDeadline(x.k)}</td>
             <td><span class="badge badge-success badge-sm">готов</span></td>
         </tr>`;
+    }
+    // Срок выписки — сутки от выезда, как у строк из шахматки (ВГ 16.12: очередь выглядит одинаково)
+    function pastDeadline(k) {
+        const deadline = new Date(new Date(k.checkout_at.slice(0, 16)).getTime() + DAY);
+        const left = deadline.getTime() - Date.now();
+        const h = Math.max(0, Math.round(Math.abs(left) / HOUR));
+        const title = `Выписать до ${fmtAt(deadline)}`;
+        if (left < 0) return `<span class="badge badge-error whitespace-nowrap" title="${e(title)}">просрочено на ${h} ч</span>`;
+        return `<span class="badge ${left < 4 * HOUR ? 'badge-error' : 'badge-ghost'} whitespace-nowrap" title="${e(title)}">до ${fmtAt(deadline)}</span>`;
     }
     // Расхождения сверки сейчас (список с портала в памяти), иначе — записанные при последней сверке
     const mismatchNow = () => portal?.known ? badOf(recon()) : (lastCheck?.mismatch || 0);
@@ -841,7 +851,7 @@ const Form3Checkout = (() => {
             hint: `в шахматке ${fmtDate(s.check_in)}→${fmtDate(s.check_out)}${s.check_in === DATA_START ? ' (с 01.01.2026 — начало данных ШРСК)' : ''}` };
     }
     const pastDone = k => !!(k?.checkout_at && k.checkout_at.length >= 16 && k.next_destination && !k.checkout_marked_at);
-    function pastFields(x) {
+    function pastFields(x, queueRow) {
         const k = portal.known?.get(x.r.id);
         const sg = k?.checkout_at ? null : suggestPast(x.r, x.it);
         const date = k?.checkout_at ? k.checkout_at.slice(0, 10) : sg?.date || '';
@@ -854,7 +864,7 @@ const Form3Checkout = (() => {
             <input type="time" step="300" class="input input-bordered input-xs w-24 ${time ? '' : 'input-warning'}" data-past-time="${id}" value="${e(time)}">
             <input type="text" class="input input-bordered input-xs w-36 ${dest ? '' : 'input-warning'}" data-past-dest="${id}" value="${e(dest)}" placeholder="куда едет">
             <button class="btn btn-xs" data-co="past" data-id="${id}">Сохранить</button>
-            ${pastDone(k) ? '<span class="badge badge-success badge-sm">готов — уйдёт на портал</span>' : sg ? `<span class="text-xs opacity-70">дата из шахматки: ${e(sg.hint)}</span>` : ''}
+            ${pastDone(k) ? (queueRow ? '' : '<span class="badge badge-success badge-sm">готов — уйдёт на портал</span>') : sg ? `<span class="text-xs opacity-70">дата из шахматки: ${e(sg.hint)}</span>` : ''}
         </div>`;
     }
     // Готовые к выписке анкеты прошлых приездов: всё вписано, анкета висит на портале, к нынешнему заезду не привязана
