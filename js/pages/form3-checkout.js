@@ -46,11 +46,16 @@ const Form3Checkout = (() => {
         const from = DateUtils.toISO(new Date(Date.now() - LOOKBACK_DAYS * DAY));
         const cols = 'id, vaishnava_id, check_in, check_out, arrival_time, departure_time, next_destination, arrived_at, arrived_auto, has_housing, status, form3_skip_arrival, form3_skip_checkout, rooms(number, buildings(name_ru, name_en, name_hi))';
 
-        const { data: res, error } = await Layout.db.from('residents').select('vaishnava_id')
+        const { data: res, error } = await Layout.db.from('residents').select('id, vaishnava_id')
             .not('vaishnava_id', 'is', null).neq('status', 'cancelled')
             .lte('check_in', today).gte('check_out', from);
         if (error) { Layout.handleError(error, 'Выписка'); return; }
-        const ids = [...new Set((res || []).map(r => r.vaishnava_id))];
+        // Дети «+1» у родителя (resident_children, без своего места) — анкета у них своя, выезд — с родителем (ВГ 16.12, Варвара Орехова)
+        const { data: kidRows, error: kErr } = await Layout.db.from('resident_children').select('resident_id, vaishnava_id').not('vaishnava_id', 'is', null);
+        if (kErr) { Layout.handleError(kErr, 'Выписка'); return; }
+        const resIds = new Set((res || []).map(r => r.id));
+        const kids = (kidRows || []).filter(k => resIds.has(k.resident_id));
+        const ids = [...new Set([...(res || []).map(r => r.vaishnava_id), ...kids.map(k => k.vaishnava_id)])];
 
         // Брони «на имя» (без карточки): гражданства нет, ищем на портале по имени из брони
         const nameFrom = from > BY_NAME_FROM ? from : BY_NAME_FROM;
@@ -89,6 +94,11 @@ const Form3Checkout = (() => {
         for (const r of [vs, allRes, docs, entries]) if (r.error) { Layout.handleError(r.error, 'Выписка'); return; }
 
         const docByV = new Map(docs.data.map(d => [d.vaishnava_id, d]));
+        // строки проживания родителя — как проживание ребёнка
+        for (const k of kids) {
+            const pr = allRes.data.find(r => r.id === k.resident_id);
+            if (pr && pr.vaishnava_id !== k.vaishnava_id) allRes.data.push({ ...pr, vaishnava_id: k.vaishnava_id });
+        }
         const resByV = new Map();
         // «Самостоятельное проживание» — только если анкету этого приезда подавали мы (ВГ 02.12: Зябловы живут
         // за территорией за наш счёт), иначе в очередь попадут все, кого регистрирует чужой отель
@@ -485,7 +495,7 @@ const Form3Checkout = (() => {
         portal.known = new Map();
         for (let i = 0; i < ids.length; i += 200) {
             const { data, error } = await Layout.db.from('form3_entries')
-                .select('id, form3_id, vaishnava_id, checkout_marked_at, checkout_at, next_destination, notes').in('form3_id', ids.slice(i, i + 200));
+                .select('id, form3_id, vaishnava_id, checkout_marked_at, checkout_at, next_destination, notes, lives_outside').in('form3_id', ids.slice(i, i + 200));
             if (error) { Layout.handleError(error, 'Сверка с порталом'); return; }
             (data || []).forEach(x => portal.known.set(x.form3_id, x));
         }
@@ -527,7 +537,7 @@ const Form3Checkout = (() => {
     }
 
     function recon() {
-        const out = { live: [], queue: [], confirm: [], hanging: [], old: [], prev: [], unknown: [] };
+        const out = { live: [], queue: [], confirm: [], hanging: [], old: [], prev: [], unknown: [], outside: [] };
         const listAt = new Date(portal.at).getTime();
         for (const r of portal.rows) {
             const it = items.find(x => x.entry?.form3_id === r.id);
@@ -539,7 +549,8 @@ const Form3Checkout = (() => {
             else if (links.some(l => l.row.id === r.id)) out.confirm.push({ r, l: links.find(l => l.row.id === r.id) });
             else {
                 const it = prevVisitOf(r);
-                if (it) out.prev.push({ r, it }); else if (kn) out.old.push({ r }); else out.unknown.push({ r });
+                // живёт не у нас, Form III подаём мы (891) — не расхождение, пока не вписан выезд
+                if (it) out.prev.push({ r, it }); else if (kn?.lives_outside) out.outside.push({ r }); else if (kn) out.old.push({ r }); else out.unknown.push({ r });
             }
         }
         return out;
@@ -632,7 +643,10 @@ const Form3Checkout = (() => {
             <div class="text-sm space-y-1 mt-1">${list.map(x => `<div>${fn(x)}</div>`).join('')}</div></div>` : '';
         return `<div class="rounded-lg p-3 border ${bad ? 'border-error bg-error/5' : 'border-success bg-success/5'}">
             <div class="font-semibold">Сверка с порталом: невыписанных там ${portal.rows.length} — ${bad ? `<span class="text-error">не сходится ${bad}</span>` : '<span class="text-success">всё сходится ✓</span>'}</div>
-            <div class="text-sm">Живут у нас: <b>${c.live.length}</b> · уехали, в очереди на выписку: <b>${c.queue.length}</b></div>
+            <div class="text-sm">Живут у нас: <b>${c.live.length}</b> · уехали, в очереди на выписку: <b>${c.queue.length}</b>${c.outside.length ? ` · живут не у нас: <b>${c.outside.length}</b>` : ''}</div>
+            ${c.outside.length ? `<details class="mt-2"><summary class="cursor-pointer text-sm">Живут не у нас, Form III подаём мы (${c.outside.length}) — не расхождение</summary>
+                <div class="text-xs opacity-70 mt-1">В шахматке их нет, на кухню не идут. Уедет — впишите «выезд был» и «Сохранить»: анкета уйдёт на портал вместе с остальными.</div>
+                <div class="text-sm space-y-1 mt-1">${c.outside.map(x => `<div>${pr(x)}${pastFields(x)}</div>`).join('')}</div></details>` : ''}
             ${sec('Ждут «Да, это он(а)»', c.confirm, 'Нашлись по имени, но не уверенно (дата заезда далеко или похожих несколько). Проверьте и ответьте прямо здесь.', confirmRow)}
             ${sec('В ШРСК отмечены выписанными, а на портале висят', c.hanging, 'Отметку поставили, а на портале выписка не прошла (например, «Выписан вручную» без выписки на портале). Выпишите на портале.',
                 x => `${pr(x)}${x.it ? ' — ' + e(labelOf(x.it.v)) : ''}`)}
@@ -696,9 +710,9 @@ const Form3Checkout = (() => {
         const note = `Выезд прошлого приезда вписан в «Выписке» ${new Date().toLocaleString('ru-RU')}`;
         const row = { checkout_at: `${date}T${time}`, next_destination: dest, updated_at: new Date().toISOString() };
         const { data, error } = k
-            ? await Layout.db.from('form3_entries').update({ ...row, notes: [k.notes, note].filter(Boolean).join('\n') }).eq('id', k.id).select('id, form3_id, vaishnava_id, checkout_marked_at, checkout_at, next_destination, notes')
+            ? await Layout.db.from('form3_entries').update({ ...row, notes: [k.notes, note].filter(Boolean).join('\n') }).eq('id', k.id).select('id, form3_id, vaishnava_id, checkout_marked_at, checkout_at, next_destination, notes, lives_outside')
             : await Layout.db.from('form3_entries').insert({ ...row, notes: note, form3_id: id, vaishnava_id: it?.v.id || null, arrival_date: r.arrival || null })
-                .select('id, form3_id, vaishnava_id, checkout_marked_at, checkout_at, next_destination, notes');
+                .select('id, form3_id, vaishnava_id, checkout_marked_at, checkout_at, next_destination, notes, lives_outside');
         if (error) { Layout.handleError(error, 'Выезд ' + id); return; }
         if (data?.[0]) portal.known.set(id, data[0]);
         Layout.showNotification(`${r.name}: сохранено`, 'success');
