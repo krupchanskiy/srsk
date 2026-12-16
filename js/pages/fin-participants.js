@@ -387,6 +387,36 @@ function renderCardBail() {
         onChange: async () => { await loadParticipants(); if (card.id === id) openCard(id); } });
 }
 
+// Под именем: ссылка на карточку человека; «Снять с мероприятия» — только если по событию
+// у него нет денег, места в шахматке и живой сделки: тогда в списке его держит одна
+// регистрация, и её отмена убирает его из события (ВГ 16.12)
+async function renderCardPerson(p) {
+    const el = document.getElementById('cardPerson');
+    el.innerHTML = `<a class="link link-primary" href="../vaishnavas/person.html?id=${e(p.participant_id)}" target="_blank" rel="noopener">Карточка человека →</a>`;
+    if (noEventMode || !window.hasPermission?.('fin_admin')) return;
+    const b = p.balance || {};
+    const начислено = BLOCKS.reduce((a, k) => a + Math.abs(Number(b.blocks?.[k]?.charged) || 0), 0);
+    if (начислено > 0.005 || Math.abs(Number(b.net) || 0) > 0.005 || Math.abs(Number(b.general_advance) || 0) > 0.005) return;
+    const pid = p.participant_id, rid = currentRetreat;
+    const [{ data: regs }, { data: места }, { data: сделки }] = await Promise.all([
+        Layout.db.from('retreat_registrations').select('id').eq('retreat_id', rid).eq('vaishnava_id', pid)
+            .neq('status', 'cancelled').not('is_deleted', 'is', true),
+        Layout.db.from('residents').select('id').eq('retreat_id', rid).eq('vaishnava_id', pid).neq('status', 'cancelled').limit(1),
+        Layout.db.from('crm_deals').select('id').eq('retreat_id', rid).eq('vaishnava_id', pid).not('status', 'in', '(lead,cancelled)').limit(1)
+    ]);
+    if (card.id !== pid || !regs?.length || места?.length || сделки?.length) return;
+    el.insertAdjacentHTML('beforeend', `<button type="button" class="btn btn-ghost btn-xs text-error" id="cardUnregister">Снять с мероприятия</button>
+        <span class="text-xs opacity-60">денег и места по событию нет</span>`);
+    document.getElementById('cardUnregister').addEventListener('click', async () => {
+        if (!confirm(`Снять ${p.name} с «${card.retreatName}»? Регистрация станет «Отменён», из списка участников человек уйдёт.`)) return;
+        const { error } = await Layout.db.from('retreat_registrations').update({ status: 'cancelled' }).in('id', regs.map(x => x.id));
+        if (error) { Layout.handleError(error, 'Снять с мероприятия'); return; }
+        Layout.showNotification(`${p.name} снят(а) с мероприятия`, 'success');
+        document.getElementById('cardModal').close();
+        await loadParticipants();
+    });
+}
+
 async function openCard(pid) {
     const p = participants.find(x => x.participant_id === pid);
     if (!p) return;
@@ -396,6 +426,7 @@ async function openCard(pid) {
     const r = retreats.find(x => x.id === currentRetreat);
     card.retreatName = r ? Layout.getName(r) : '';
     document.getElementById('cardRetreat').textContent = card.retreatName;
+    renderCardPerson(p);
     renderCardBlocks(p.balance);
     document.getElementById('cardCharges').innerHTML =
         `<tr><td colspan="6" class="text-center py-4"><span class="loading loading-spinner loading-sm"></span></td></tr>`;
