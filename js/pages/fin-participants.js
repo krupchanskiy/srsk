@@ -20,6 +20,10 @@ let noEventMode = false;
 let noEventId = null;
 const видимыеБлоки = () => noEventMode ? BLOCKS.filter(k => k !== 'org_fee') : BLOCKS;
 let participants = [];           // [{participant_id, name, balance}]
+// Организатор стороннего мероприятия (ВГ 16.12): первым в списке, с пометкой.
+// Кому начислено «Начислить группе» (payer листа), иначе — контактное лицо мероприятия
+// (retreats.contact_vaishnava_id; его же окно группы подставляет плательщиком, 853)
+let организатор = null;          // { id, name, начислено }
 let card = { id: null, name: '', payments: [] };
 // request_id живёт от открытия формы до успешного сохранения
 const requestIds = { payment: null, refund: null };
@@ -55,7 +59,7 @@ const round2 = v => Math.round(v * 100) / 100;
 // ==================== СПИСОК ====================
 async function loadRetreats() {
     const { data, error } = await Layout.db.from('retreats')
-        .select('id, name_ru, name_en, name_hi, start_date, end_date, is_external')
+        .select('id, name_ru, name_en, name_hi, start_date, end_date, is_external, contact_vaishnava_id')
         .order('start_date', { ascending: false });
     if (error) { Layout.handleError(error, 'Ретриты'); return; }
     retreats = data || [];
@@ -129,6 +133,7 @@ async function loadParticipants() {
         return;
     }
     participants = data.result || [];
+    await loadOrganizer();
     const toolbar = document.getElementById('participantsToolbar');
     if (toolbar) toolbar.style.display = participants.length ? '' : 'none';
     renderParticipants();
@@ -136,6 +141,57 @@ async function loadParticipants() {
     loadAdvanceDecisions();
     // визиты показывают итог по гостю — после оплаты он тоже меняется
     if (noEventMode) window.FinGuests?.loadVisitList();
+}
+
+async function loadOrganizer() {
+    организатор = null;
+    const r = retreats.find(x => x.id === currentRetreat);
+    if (noEventMode || !r?.is_external) { renderOrganizer(); return; }
+    const { data: g } = await Layout.db.rpc('fin_group_get', { p_retreat: currentRetreat });
+    if (g?.payer?.id) организатор = { id: g.payer.id, name: g.payer.name, начислено: true };
+    else if (r.contact_vaishnava_id) {
+        const { data: v } = await Layout.db.from('vaishnavas')
+            .select('id, spiritual_name, first_name, last_name').eq('id', r.contact_vaishnava_id).maybeSingle();
+        if (v) организатор = { id: v.id, name: v.spiritual_name || `${v.first_name || ''} ${v.last_name || ''}`.trim() };
+    }
+    renderOrganizer();
+}
+
+// Строка над списком: кто организатор + выбор из участников
+function renderOrganizer() {
+    const el = document.getElementById('orgLine');
+    if (!el) return;
+    const r = retreats.find(x => x.id === currentRetreat);
+    if (noEventMode || !r?.is_external) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+    el.classList.remove('hidden');
+    const варианты = [...participants].sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+        .map(p => `<option value="${p.participant_id}" ${p.participant_id === организатор?.id ? 'selected' : ''}>${e(p.name || '')}</option>`).join('');
+    const выбор = `<select id="orgSelect" class="select select-bordered select-xs max-w-xs">
+        <option value="">${организатор ? '— снять —' : 'Выбрать из участников…'}</option>${варианты}</select>`;
+    if (организатор?.начислено) {
+        el.innerHTML = `<span class="opacity-60">Организатор:</span> <button type="button" class="link font-semibold" data-org-open="${организатор.id}">${e(организатор.name)}</button>
+            <span class="text-xs opacity-60">— на него начислено за группу; сменить — в «Начислить группе»</span>`;
+    } else if (организатор) {
+        el.innerHTML = `<span class="opacity-60">Организатор:</span> <button type="button" class="link font-semibold" data-org-open="${организатор.id}">${e(организатор.name)}</button>
+            <span class="text-xs opacity-60 ml-2">сменить:</span> ${выбор}`;
+    } else {
+        el.innerHTML = `<span class="text-warning font-medium">Организатор не назначен</span>
+            <span class="text-xs opacity-60 ml-1">— кто собирает с группы и платит одной суммой:</span> ${выбор}`;
+    }
+}
+
+// Назначить организатора из списка — пишется контактным лицом мероприятия
+async function setOrganizer(pid) {
+    const r = retreats.find(x => x.id === currentRetreat);
+    if (!r) return;
+    const { error } = await Layout.db.from('retreats').update({ contact_vaishnava_id: pid || null }).eq('id', r.id);
+    if (error) { Layout.handleError(error, 'Организатор'); renderOrganizer(); return; }
+    r.contact_vaishnava_id = pid || null;
+    const p = participants.find(x => x.participant_id === pid);
+    организатор = pid ? { id: pid, name: p?.name || '' } : null;
+    Layout.showNotification(pid ? `Организатор: ${организатор.name}` : 'Организатор снят', 'success');
+    renderOrganizer();
+    renderParticipants();
 }
 
 // Рендер с учётом поиска по имени, фильтр-чипов (все/должники/авансы) и сортировки
@@ -162,6 +218,9 @@ function renderParticipants() {
         return true;
     });
     list.sort((a, b) => {
+        // организатор — всегда первым (ВГ 16.12)
+        if (организатор && (a.participant_id === организатор.id) !== (b.participant_id === организатор.id))
+            return a.participant_id === организатор.id ? -1 : 1;
         if (pSort.key === 'name') return (a.name || '').localeCompare(b.name || '') * (pSort.dir === 'asc' ? 1 : -1);
         return (Number(a.balance.net) - Number(b.balance.net)) * (pSort.dir === 'asc' ? 1 : -1);
     });
@@ -182,8 +241,9 @@ function renderParticipants() {
         const проблемы = (b.problems || []).filter(x => !ждётКурса(x));
         const пробл = проблемы.length
             ? ` <span class="badge badge-warning badge-sm" title="${e(проблемы.map(x => x.message).join('\n'))}">⚠ ${проблемы.length}</span>` : '';
-        return `<tr class="cursor-pointer hover:bg-base-200" data-pid="${p.participant_id}" tabindex="0">
-            <td class="font-medium">${e(p.name || '')}${пробл}${строкаДоговорённости(p)}${строкаАванса(p)}</td>
+        const орг = p.participant_id === организатор?.id;
+        return `<tr class="cursor-pointer hover:bg-base-200${орг ? ' bg-base-200/60 border-b-2 border-base-300' : ''}" data-pid="${p.participant_id}" tabindex="0">
+            <td class="font-medium">${e(p.name || '')}${орг ? ' <span class="badge badge-sm badge-primary badge-outline ml-1">организатор</span>' : ''}${пробл}${строкаДоговорённости(p)}${строкаАванса(p)}</td>
             ${видимыеБлоки().map(k => `<td class="text-right">${ячейка(k)}</td>`).join('')}
             <td class="text-right">${fmtNet(Number(b.general_debt) - Number(b.general_advance), cur)}</td>
             <td class="text-right font-semibold">${fmtNetWord(b.net, cur, b)}${crmCancelledBadge(p)}</td>
@@ -3751,6 +3811,13 @@ async function init() {
         if (занято && !confirm(t('fin_confirm_discard'))) ev.preventDefault();
     });
 
+    document.getElementById('orgLine')?.addEventListener('change', ev => {
+        if (ev.target.id === 'orgSelect') setOrganizer(ev.target.value || null);
+    });
+    document.getElementById('orgLine')?.addEventListener('click', ev => {
+        const b = ev.target.closest('[data-org-open]');
+        if (b) openCardById(b.dataset.orgOpen);
+    });
     const pBody = document.getElementById('participantsBody');
     pBody.addEventListener('click', ev => {
         const row = ev.target.closest('tr[data-pid]');
