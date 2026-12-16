@@ -25,6 +25,11 @@ const ShopReceive = (() => {
     let строки = [пустаяСтрока()];
 
     const $ = s => document.querySelector(s);
+    // «Без цены закупки» (ВГ 16.12): свой товар ШРСК любой категории, закупочная цена неизвестна;
+    // новая карточка заводится как товар ШРСК (source = 'purchase') — выручка в магазин
+    const источник = () => вид === 'nocost' ? 'purchase' : вид;
+    // какие карточки предлагать: Мастерская — только свои мурти, «без цены» — все, остальное — не мурти
+    const подходит = т => вид === 'own' ? т.source === 'own' : вид === 'nocost' ? true : т.source !== 'own';
     function пустаяСтрока() { return { название: '', item_id: null, qty: '', cost: '', категория: '', цена: '', закупка: '', скидка: '', снимок: null, снимокАдрес: null }; }
     /** Себестоимость закупки ШРСК: прайс поставщика минус его скидка. */
     function себестоимость(с) {
@@ -55,7 +60,7 @@ const ShopReceive = (() => {
     }
 
     function рисоватьШапку() {
-        [['#kindConsign', 'consignment'], ['#kindOwn', 'own'], ['#kindPurchase', 'purchase']].forEach(([sel, к]) => {
+        [['#kindConsign', 'consignment'], ['#kindOwn', 'own'], ['#kindPurchase', 'purchase'], ['#kindNocost', 'nocost']].forEach(([sel, к]) => {
             $(sel).classList.toggle('btn-outline', вид !== к);
             $(sel).style.cssText = вид === к ? 'background: var(--current-color); color:#fff; border-color: var(--current-color);' : '';
         });
@@ -63,8 +68,9 @@ const ShopReceive = (() => {
         const безВладельца = вид !== 'consignment';
         $('#ownerLabel').textContent = вид === 'purchase' ? по('Поставщик', 'Supplier', 'आपूर्तिकर्ता')
             : безВладельца ? t('shop_source') : t('shop_owner');
-        $('#ownerSel').disabled = вид === 'own';
+        $('#ownerSel').disabled = вид === 'own' || вид === 'nocost';
         $('#ownerSel').innerHTML = вид === 'own' ? `<option>${t('shop_workshop_own')}</option>`
+            : вид === 'nocost' ? `<option>${по('ШРСК — без цены закупки', 'SRSK — no purchase price', 'SRSK — खरीद मूल्य नहीं')}</option>`
             : вид === 'purchase' ? `<option value="">${по('Поставщик не указан', 'No supplier', 'आपूर्तिकर्ता नहीं')}</option>`
                 + поставщики.map(п => `<option value="${п.id}">${e(п.name)}${п.goods_note ? ' · ' + e(п.goods_note) : ''}</option>`).join('')
             : владельцы.map(в => `<option value="${в.id}">${e(в.имя)} · ${t('shop_losses_word')} ${
@@ -75,6 +81,12 @@ const ShopReceive = (() => {
         document.querySelectorAll('thead .buy-col').forEach(el => { el.hidden = вид !== 'purchase'; });
         $('#ownerWarn').hidden = безВладельца;
         $('#purchaseHint').hidden = вид !== 'purchase';
+        $('#nocostHint').hidden = вид !== 'nocost';
+        $('#kindNocost').textContent = по('Без цены закупки', 'No purchase price', 'खरीद मूल्य नहीं');
+        $('#nocostHintText').textContent = по(
+            'Товар ШРСК любой категории (книги, стикеры, маски…), у которого нет закупочной цены: владельца нет, выручка идёт в магазин, себестоимость остаётся пустой.',
+            'SRSK goods of any category (books, stickers, masks…) with no purchase price: no owner, revenue goes to the shop, cost stays empty.',
+            'किसी भी श्रेणी का SRSK सामान (किताबें, स्टिकर, मास्क…) जिसका खरीद मूल्य नहीं है: मालिक नहीं, आय दुकान में, लागत खाली।');
         // заводить владельцев может заведующий (то же право проверяет shop_upsert_owner)
         $('#newOwnerBtn').hidden = безВладельца || !window.hasPermission?.('shop_manage');
         $('#newSupplierBtn').hidden = вид !== 'purchase' || !window.hasPermission?.('shop_receive');
@@ -122,7 +134,7 @@ const ShopReceive = (() => {
     }
 
     function рисоватьСтроки() {
-        const список = товары.filter(t => вид === 'own' ? t.source === 'own' : t.source !== 'own');
+        const список = товары.filter(подходит);
         const чужой = вид === 'consignment', закупка = вид === 'purchase';
         $('#itemsList').innerHTML = список.map(t => `<option value="${e(t.name_ru)}"></option>`).join('');
 
@@ -227,6 +239,7 @@ const ShopReceive = (() => {
             const сумма = п.kind !== 'consignment' ? 0
                 : позиции.reduce((s, x) => s + Number(x.qty) * Number(x.cost_price || 0), 0);
             const откуда = п.kind === 'own' ? t('shop_workshop_own_short')
+                : п.kind === 'nocost' ? по('Без цены закупки', 'No purchase price', 'खरीद मूल्य नहीं')
                 : п.kind === 'purchase' ? тр('shop_purchase_kind', 'Закупка ШРСК')
                     + (именаПост[п.supplier_id] ? ' · ' + именаПост[п.supplier_id] : '')
                 : (имена[п.owner_id] || t('shop_owner_unknown'));
@@ -293,7 +306,7 @@ const ShopReceive = (() => {
                 name_ru: с.название.trim(),
                 category_id: с.категория,
                 price: parseFloat(с.цена),
-                source: вид,
+                source: источник(),
                 translit: window.Translit ? Translit.ru(с.название.trim()).toLowerCase() : null,
             }).select('id').single();
             if (error) { Layout.handleError(error, t('shop_err_create_item')); return; }
@@ -321,6 +334,7 @@ const ShopReceive = (() => {
         await загрузитьСнимки(годные);
 
         Layout.showNotification(вид === 'own' ? t('shop_own_received')
+            : вид === 'nocost' ? по('Приход без цены закупки принят', 'Received without purchase price', 'बिना खरीद मूल्य के प्राप्त')
             : вид === 'purchase' ? тр('shop_purchase_received', 'Закупка принята')
             : t('shop_consign_received'), 'success');
         строки.forEach(с => с.снимокАдрес && URL.revokeObjectURL(с.снимокАдрес));
@@ -428,6 +442,7 @@ const ShopReceive = (() => {
         const закуплено = строки.reduce((s, с) => s + (parseFloat(с.qty) || 0) * себестоимость(с), 0);
         $('#recTotal').textContent = !штук ? ''
             : вид === 'own' ? t('shop_own_total_hint').replace('%s', штук)
+            : вид === 'nocost' ? по('%s шт · без цены закупки', '%s pcs · no purchase price', '%s पीस · खरीद मूल्य नहीं').replace('%s', штук)
             : вид === 'purchase' ? тр('shop_purchase_total_hint', '%s шт · себестоимость %s').replace('%s', штук).replace('%s', деньги(закуплено))
             : t('shop_consign_total_hint').replace('%s', штук).replace('%s', деньги(сумма));
     }
@@ -442,7 +457,7 @@ const ShopReceive = (() => {
     // категория → поиск по названию → нажали карточку — она встаёт строкой прихода.
     // Принт открывает сетку «цвет × размер».
     let каталогКат = '', каталогПоиск = '', принтыКаталога = [];
-    const подВид = т => вид === 'own' ? т.source === 'own' : т.source !== 'own';
+    const подВид = подходит;
 
     async function открытьКаталог() {
         const { data, error } = await Layout.db.from('shop_prints').select('id, name_ru, photo_front_url, category_id').eq('is_active', true);
@@ -552,7 +567,7 @@ const ShopReceive = (() => {
             const { data, error } = await Layout.db.from('shop_items').insert(нет.map(x => {
                 const [ц, р] = x.к.split('|');
                 return { print_id: id, color_id: ц, size_id: р, name_ru: п.name_ru, price: Number(п.price) || 0,
-                    source: вид === 'own' ? 'own' : вид, min_qty: образец?.min_qty ?? 0, is_active: true };
+                    source: источник(), min_qty: образец?.min_qty ?? 0, is_active: true };
             })).select('id, name_ru, source, price, category_id, photo_url, sample_photo_url, needs_rework, print_id, color_id, size_id');
             if (error) return Layout.handleError(error, я({ ru: 'Новые размеры принта', en: 'New print sizes', hi: 'नए साइज़' }));
             товары.push(...data);

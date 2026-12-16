@@ -223,6 +223,7 @@ const ShopItems = (() => {
         $('#fActive').checked = правка ? правка.is_active : true;
         рисоватьПродажу();
         рисоватьОстаток();
+        рисоватьЭкономику();
         $('#fRework').checked = !!правка?.needs_rework;
         $('#fSampleBox').hidden = !правка?.needs_rework;
         $('#fReworkLabel').textContent = поЯзыку({ ru: 'Товар с доработкой (нужно второе фото)',
@@ -359,13 +360,133 @@ const ShopItems = (() => {
     function рисоватьОстаток() {
         $('#fStockRow')?.remove();
         if (!правка) return;
-        $('#fActiveBox').insertAdjacentHTML('beforebegin', `
+        ($('#fEcon') || $('#fActiveBox')).insertAdjacentHTML('beforebegin', `
             <div class="flex items-center justify-between gap-3 flex-wrap" id="fStockRow">
                 <span>${поЯзыку({ ru: 'На полке', en: 'On the shelf', hi: 'शेल्फ पर' })}:
                     <b class="nums ${Number(правка.остаток) < 0 ? 'text-error' : ''}">${штук(правка.остаток || 0)}</b>
                     ${поЯзыку({ ru: 'шт.', en: 'pcs', hi: 'नग' })}</span>
                 ${заведующий() ? `<button type="button" class="btn btn-sm btn-outline" id="fStockChange">${поЯзыку({ ru: 'Изменить остаток', en: 'Change stock', hi: 'स्टॉक बदलें' })}</button>` : ''}
             </div>`);
+    }
+
+    // Закупка, прибыль и история (ВГ 16.12): последняя цена закупки, прибыль со штуки по текущей
+    // цене продажи; ниже раскрывающиеся «Закупки» (видно, как менялась цена) и «Продажи».
+    // Только тем, кто принимает товар или смотрит аналитику: продавцу закупочные цены не нужны.
+    const видитЗакупку = () => ['shop_receive', 'shop_manage', 'shop_analytics'].some(к => window.hasPermission?.(к));
+    let экономикаДля = null, последняяЗакупка = null, имена = null;
+    const ВИД_ПРИХОДА = {
+        purchase:    { ru: 'Закупка ШРСК',       en: 'SRSK purchase',     hi: 'SRSK खरीद' },
+        consignment: { ru: 'От владельца',        en: 'From owner',        hi: 'मालिक से' },
+        own:         { ru: 'Выпуск Мастерской',   en: 'Workshop output',   hi: 'वर्कशॉप' },
+        nocost:      { ru: 'Без цены закупки',    en: 'No purchase price', hi: 'खरीद मूल्य नहीं' },
+    };
+    const датаКор = д => DateUtils.formatShort(д);
+
+    function рисоватьПрибыль() {
+        const место = $('#fProfit');
+        if (!место) return;
+        const цена = Number($('#fPrice').value) || 0;
+        if (!последняяЗакупка) {
+            место.innerHTML = `<span class="opacity-70">${поЯзыку({ ru: 'Цена закупки неизвестна — прибыль не посчитать',
+                en: 'Purchase price unknown — profit cannot be calculated', hi: 'खरीद मूल्य अज्ञात — लाभ नहीं निकाल सकते' })}</span>`;
+            return;
+        }
+        const закупка = Number(последняяЗакупка.cost_price);
+        const прибыль = цена - закупка;
+        const процент = цена > 0 ? Math.round(прибыль / цена * 100) : 0;
+        место.innerHTML = `
+            <div class="grid grid-cols-2 gap-2">
+                <div class="rounded-lg bg-base-200 px-3 py-2">
+                    <div class="text-xs">${поЯзыку({ ru: 'Цена закупки', en: 'Purchase price', hi: 'खरीद मूल्य' })}</div>
+                    <div class="font-semibold nums">${деньги(закупка)}</div>
+                    <div class="text-xs">${e(поЯзыку(ВИД_ПРИХОДА[последняяЗакупка.kind] || {}))} · ${датаКор(DateUtils.parseDate(последняяЗакупка.received_on))}</div>
+                </div>
+                <div class="rounded-lg px-3 py-2 ${прибыль < 0 ? 'bg-error/10 text-error' : 'bg-success/10'}">
+                    <div class="text-xs">${поЯзыку({ ru: 'Прибыль со штуки', en: 'Profit per piece', hi: 'प्रति नग लाभ' })}</div>
+                    <div class="font-semibold nums">${деньги(прибыль)}</div>
+                    <div class="text-xs">${поЯзыку({ ru: `${процент}% от цены продажи ${деньги(цена)}`,
+                        en: `${процент}% of sale price ${деньги(цена)}`, hi: `बिक्री मूल्य ${деньги(цена)} का ${процент}%` })}</div>
+                </div>
+            </div>`;
+    }
+
+    async function рисоватьЭкономику() {
+        $('#fEcon')?.remove();
+        последняяЗакупка = null;
+        экономикаДля = правка?.id || null;
+        if (!правка || !видитЗакупку()) return;
+        const id = правка.id;
+        $('#fActiveBox').insertAdjacentHTML('beforebegin', `
+            <div class="flex flex-col gap-2" id="fEcon">
+                <div id="fProfit" class="text-sm opacity-70">${t('loading') === 'loading' ? 'Загрузка…' : t('loading')}</div>
+            </div>`);
+        const ответы = await Promise.all([
+            Layout.db.from('shop_receipt_items')
+                .select('qty, cost_price, list_price, discount_pct, shop_receipts!inner(number, received_on, kind, owner_id, supplier_id, created_at)')
+                .eq('item_id', id),
+            Layout.db.from('shop_sale_items')
+                .select('qty, price, shop_sales!inner(number, sold_at, status)')
+                .eq('item_id', id).eq('shop_sales.status', 'posted'),
+            имена ? { data: null } : Layout.db.from('shop_v_owners').select('id, name'),
+            имена ? { data: null } : Layout.db.from('shop_suppliers').select('id, name'),
+        ]);
+        if (экономикаДля !== id) return;            // пока грузили, открыли другой товар
+        if (ShopUtils.ошибка(ответы, поЯзыку({ ru: 'История товара', en: 'Item history', hi: 'सामान का इतिहास' }))) return;
+        const [{ data: зак }, { data: прод }, { data: вл }, { data: пост }] = ответы;
+        if (!имена) имена = Object.fromEntries([...(вл || []), ...(пост || [])].map(x => [x.id, x.name]));
+
+        // закупки: новые сверху; изменение цены — против предыдущей закупки с ценой
+        const закупки = (зак || []).map(з => ({ ...з, ...з.shop_receipts }))
+            .sort((а, б) => (б.received_on || '').localeCompare(а.received_on || '') || б.number - а.number);
+        последняяЗакупка = закупки.find(з => з.cost_price !== null) || null;
+        const строкиЗак = закупки.map((з, i) => {
+            const пред = закупки.slice(i + 1).find(x => x.cost_price !== null);
+            const сдвиг = з.cost_price !== null && пред ? Number(з.cost_price) - Number(пред.cost_price) : 0;
+            const откуда = имена[з.supplier_id] || имена[з.owner_id] || '';
+            return `<tr>
+                <td class="nums whitespace-nowrap">${датаКор(DateUtils.parseDate(з.received_on))}</td>
+                <td>${e(поЯзыку(ВИД_ПРИХОДА[з.kind] || {}))}${откуда ? `<div class="text-xs">${e(откуда)}</div>` : ''}</td>
+                <td class="text-right nums">${штук(з.qty)}</td>
+                <td class="text-right nums whitespace-nowrap">${з.cost_price === null ? '—' : деньги(з.cost_price)}
+                    ${сдвиг ? `<div class="text-xs ${сдвиг > 0 ? 'text-error' : 'text-success'}">${сдвиг > 0 ? '↑ +' : '↓ '}${деньги(сдвиг)}</div>` : ''}</td>
+            </tr>`;
+        }).join('');
+
+        const продажи = (прод || []).map(п => ({ ...п, ...п.shop_sales }))
+            .sort((а, б) => (б.sold_at || '').localeCompare(а.sold_at || ''));
+        const продано = продажи.reduce((с, п) => с + Number(п.qty), 0);
+        const выручка = продажи.reduce((с, п) => с + Number(п.qty) * Number(п.price), 0);
+        const строкиПрод = продажи.map(п => `<tr>
+                <td class="nums whitespace-nowrap">${датаКор(new Date(п.sold_at))}</td>
+                <td class="nums">№ ${п.number}</td>
+                <td class="text-right nums">${штук(п.qty)}</td>
+                <td class="text-right nums">${деньги(п.price)}</td>
+                <td class="text-right nums">${деньги(Number(п.qty) * Number(п.price))}</td>
+            </tr>`).join('');
+
+        const раскрыть = (заголовок, итог, шапка, тело) => `
+            <details class="rounded-lg border border-base-300">
+                <summary class="cursor-pointer px-3 py-2 flex items-center justify-between gap-2 text-sm">
+                    <span class="font-semibold">${заголовок}</span><span class="nums">${итог}</span></summary>
+                <div class="max-h-60 overflow-y-auto border-t border-base-300">
+                    <table class="table table-xs"><thead><tr>${шапка}</tr></thead><tbody>${тело}</tbody></table>
+                </div>
+            </details>`;
+        const П = (ru, en, hi) => поЯзыку({ ru, en, hi });
+        $('#fEcon').innerHTML = `
+            <div id="fProfit"></div>
+            ${закупки.length ? раскрыть(П('История закупок', 'Purchase history', 'खरीद इतिहास'),
+                П(`${закупки.length} приход.`, `${закупки.length} receipts`, `${закупки.length} प्राप्ति`),
+                `<th>${П('Дата', 'Date', 'तारीख')}</th><th>${П('Откуда', 'From', 'कहाँ से')}</th>
+                 <th class="text-right">${П('Шт.', 'Pcs', 'नग')}</th><th class="text-right">${П('Закупка', 'Cost', 'खरीद')}</th>`, строкиЗак)
+              : `<div class="text-xs opacity-70">${П('Приходов этого товара ещё не было', 'No receipts of this item yet', 'अभी तक कोई प्राप्ति नहीं')}</div>`}
+            ${продажи.length ? раскрыть(П('История продаж', 'Sales history', 'बिक्री इतिहास'),
+                П(`${штук(продано)} шт. · ${деньги(выручка)}`, `${штук(продано)} pcs · ${деньги(выручка)}`, `${штук(продано)} नग · ${деньги(выручка)}`),
+                `<th>${П('Дата', 'Date', 'तारीख')}</th><th>${П('Чек', 'Sale', 'बिक्री')}</th>
+                 <th class="text-right">${П('Шт.', 'Pcs', 'नग')}</th><th class="text-right">${П('Цена', 'Price', 'मूल्य')}</th>
+                 <th class="text-right">${П('Сумма', 'Total', 'कुल')}</th>`, строкиПрод)
+              : `<div class="text-xs opacity-70">${П('Продаж пока не было', 'No sales yet', 'अभी तक कोई बिक्री नहीं')}</div>`}`;
+        рисоватьПрибыль();
     }
 
     // Окно «Что случилось с товаром?»: шаг 1 — вариант, шаг 2 — сколько и комментарий
@@ -582,6 +703,7 @@ const ShopItems = (() => {
             рисоватьФото();
         });
         $('#fActive').addEventListener('change', сменаПродажи);
+        $('#fPrice').addEventListener('input', рисоватьПрибыль);
         $('#fRework').addEventListener('change', ev => {
             $('#fSampleBox').hidden = !ev.target.checked;
             рисоватьФото();

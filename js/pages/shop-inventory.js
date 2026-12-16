@@ -261,7 +261,7 @@ const ShopInventory = (() => {
         const вУчёте = клетки.reduce((s, x) => s + Number(x.current_qty || 0), 0);
         return `<tr data-print-head="${с.print_id}"><td colspan="7">
             <div class="flex flex-wrap items-center gap-3">
-                ${с.print_photo_url ? `<img class="w-16 h-11 object-cover rounded" src="${e(ShopUtils.миниатюра(с.print_photo_url, 128, 88))}" alt="" loading="lazy">` : ''}
+                ${с.print_photo_url ? `<img class="w-32 h-[5.5rem] object-cover rounded-lg" src="${e(ShopUtils.миниатюра(с.print_photo_url, 256, 176))}" alt="" loading="lazy">` : ''}
                 <div class="flex-1 min-w-40">
                     <div class="font-semibold">${e(имяПринта(с))}</div>
                     <div class="text-xs opacity-70">${поЯзыку({ ru: `принт · в учёте ${штук(вУчёте)} шт. · посчитано клеток ${посчитано} из ${клетки.length}`,
@@ -388,8 +388,8 @@ const ShopInventory = (() => {
                 <div class="flex items-center gap-3">
                     ${с.photo_url
                         ? `<a href="${e(с.photo_url)}" target="_blank" rel="noopener" class="shrink-0">
-                               <img src="${e(ShopUtils.миниатюра(с.photo_url))}" alt="" loading="lazy" class="w-12 h-12 rounded object-cover bg-base-200"></a>`
-                        : `<span class="shrink-0 w-12 h-12 rounded bg-base-200"></span>`}
+                               <img src="${e(ShopUtils.миниатюра(с.photo_url, 240))}" alt="" loading="lazy" class="w-24 h-24 rounded-lg object-cover bg-base-200"></a>`
+                        : `<span class="shrink-0 w-24 h-24 rounded-lg bg-base-200"></span>`}
                     <div>
                         <div>${e(Layout.getName(с))}
                             ${с.has_owner ? `<span class="badge badge-sm badge-ghost">${t('shop_foreign')}</span>` : ''}</div>

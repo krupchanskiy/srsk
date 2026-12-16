@@ -49,6 +49,7 @@
                         <button class="btn btn-sm join-item" data-kind="consignment" id="kindConsign" data-i18n="shop_from_owner">От владельца</button>
                         <button class="btn btn-sm join-item btn-outline" data-kind="own" id="kindOwn" data-i18n="shop_own_production">Выпуск Мастерской</button>
                         <button class="btn btn-sm join-item btn-outline" data-kind="purchase" id="kindPurchase" data-i18n="shop_purchase_kind">Закупка ШРСК</button>
+                        <button class="btn btn-sm join-item btn-outline" data-kind="nocost" id="kindNocost">Без цены закупки</button>
                     </div>
                 </div>
 
@@ -64,6 +65,10 @@
                 <!-- Закупка ШРСК (ВГ 19.11): купленное на деньги ШРСК, в т.ч. доработанное — выручка в магазин, не в мурти -->
                 <div role="alert" class="alert alert-info text-sm items-start" id="purchaseHint" hidden>
                     <span data-i18n="shop_purchase_hint">Товар куплен на деньги ШРСК (в том числе доработанный): владельца нет, выручка идёт в магазин. Если после доработки цена другая — поправьте её в строке.</span>
+                </div>
+                <!-- Без цены закупки (ВГ 16.12): свой товар ШРСК, исходная закупочная цена неизвестна -->
+                <div role="alert" class="alert alert-info text-sm items-start" id="nocostHint" hidden>
+                    <span id="nocostHintText">Товар ШРСК любой категории (книги, стикеры, маски…), у которого нет закупочной цены: владельца нет, выручка идёт в магазин, себестоимость остаётся пустой.</span>
                 </div>
                 <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
                     <label class="form-control">
@@ -209,7 +214,7 @@
     <script src="../js/shop-utils.js?v=3"></script>
     <script src="../js/photo-editor.js?v=1"></script>
     <script src="../js/shop-suppliers-card.js?v=1"></script>
-    <script src="../js/pages/shop-receive.js?v=12"></script>
+    <script src="../js/pages/shop-receive.js?v=13"></script>
     <script>
         async function init() {
             await Layout.init({ module: 'shop', menuId: 'shop_goods', itemId: 'shop_receive' });
