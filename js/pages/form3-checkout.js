@@ -372,7 +372,9 @@ const Form3Checkout = (() => {
         const box = document.getElementById('checkout-tab');
         if (!box) return;
         const queue = items.filter(inQueue);
-        const urg = queue.filter(urgent);
+        // + строки «выезд из учётной книги» (ВГ 16.12: считать и их)
+        const urg = queue.filter(urgent).map(it => ({ name: nameOf(it.v), deadline: it.deadline }))
+            .concat(pastReady().map(x => ({ name: x.r.name, deadline: pastDue(x.k) })).filter(x => x.deadline.getTime() - Date.now() < 4 * HOUR));
         const nReady = queue.filter(ready).length + pastReady().length;
         const coBadge = document.getElementById('f3CoReady');
         if (coBadge) coBadge.textContent = nReady;
@@ -400,7 +402,7 @@ const Form3Checkout = (() => {
         askBox.innerHTML = askPanel();
         alertBox.innerHTML = checkAlert() + (urg.length ? `<div class="alert alert-error mb-3"><div>
             <b>⚠ Выписка FRRO: ${urg.length} чел. — срок меньше 4 часов или просрочен.</b>
-            <div class="text-sm">${urg.map(it => `${e(nameOf(it.v))} — ${it.deadline < new Date() ? 'просрочено' : 'до ' + fmtAt(it.deadline)}`).join('; ')}</div>
+            <div class="text-sm">${urg.map(x => `${e(x.name)} — ${x.deadline < new Date() ? 'просрочено' : 'до ' + fmtAt(x.deadline)}`).join('; ')}</div>
             <a class="link text-sm" data-co="goto">Открыть «Выписку»</a></div></div>` : '');
 
         const shown = items.filter(it => inQueue(it) && matches(it));
@@ -494,8 +496,9 @@ const Form3Checkout = (() => {
         </tr>`;
     }
     // Срок выписки — сутки от выезда, как у строк из шахматки (ВГ 16.12: очередь выглядит одинаково)
+    const pastDue = k => new Date(new Date(k.checkout_at.slice(0, 16)).getTime() + DAY);
     function pastDeadline(k) {
-        const deadline = new Date(new Date(k.checkout_at.slice(0, 16)).getTime() + DAY);
+        const deadline = pastDue(k);
         const left = deadline.getTime() - Date.now();
         const h = Math.max(0, Math.round(Math.abs(left) / HOUR));
         const title = `Выписать до ${fmtAt(deadline)}`;
