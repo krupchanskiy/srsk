@@ -109,7 +109,8 @@ const Form3 = (() => {
                 if (!entry?.submitted_at && stay.rows.some(r => r.form3_skip_arrival)) continue;
                 const p = { v, doc: docByV.get(vid) || null, entry, stay };
                 if (v.citizenship === 'IND') continue;
-                if (!v.citizenship) { if (!stay.self) unknown.push(p); continue; }
+                // Без гражданства — только кто уже приехал: заезд сегодня без «Заселить» ещё не в списке (ВГ 16.12)
+                if (!v.citizenship) { if (!stay.self && (stay.check_in < today || stay.rows.some(r => r.arrived_at))) unknown.push(p); continue; }
                 p.arrival = arrivalOf(p);
                 p.issues = issuesOf(p);
                 if (entry?.submitted_at) submitted.push(p);
