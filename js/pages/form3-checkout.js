@@ -26,6 +26,7 @@ const Form3Checkout = (() => {
 
     let items = [];     // все заезды иностранцев, пересекающие [сегодня − 30 дней, сегодня]
     let staysByV = new Map();   // vaishnava_id → все заезды из шахматки (для подсказки даты прошлого приезда)
+    let outside = [];   // анкеты людей, которые живут не у нас, а регистрацию держим мы (ВГ 16.12)
     const DATA_START = '2026-01-01';   // с этой даты в ШРСК шахматка; заезд «с 01.01.2026» = приехал раньше
     let query = '';
     let portal = null;  // { source, rows, total, at } — список PENDING FOR CHECKOUT с портала
@@ -167,8 +168,140 @@ const Form3Checkout = (() => {
                 portal = { source: null, offline: true, rows: lastCheck.rows, total: lastCheck.rows.length, at, saved: at };
             await loadKnown();
         }
+        await loadOutside();
         if (portal) analyze();
         render();
+    }
+
+    // ==================== ЖИВУТ НЕ У НАС: СРОК 180 ДНЕЙ (ВГ 16.12) ====================
+    // Анкета висит на портале невыписанной, пока человек живёт на стороне («живёт не у нас», 891) или проживание
+    // помечено «Не выписывать в Form III» (849). Срок — 180 дней от регистрации (submitted_at, иначе arrival_date;
+    // после «Продлить» — от outside_since). За 7 дней до конца — вопрос «что делаем?» во вкладке «Выписка».
+    const OUTSIDE_DAYS = 180, OUTSIDE_WARN = 7;
+    const EN_COLS = 'id, form3_id, vaishnava_id, resident_id, arrival_date, submitted_at, checkout_at, next_destination, notes, lives_outside, outside_since, outside_remind_on';
+    async function loadOutside() {
+        const { data: skip, error: sErr } = await Layout.db.from('residents').select('id, vaishnava_id, check_in, check_out')
+            .eq('form3_skip_checkout', true).neq('status', 'cancelled');
+        if (sErr) { Layout.handleError(sErr, 'Живут не у нас'); return; }
+        const sIds = (skip || []).map(r => r.id), sV = [...new Set((skip || []).map(r => r.vaishnava_id).filter(Boolean))];
+        const or = ['lives_outside.eq.true'];
+        if (sIds.length) or.push(`resident_id.in.(${sIds.join(',')})`);
+        if (sV.length) or.push(`vaishnava_id.in.(${sV.join(',')})`);
+        const { data: ens, error } = await Layout.db.from('form3_entries').select(EN_COLS)
+            .is('checkout_marked_at', null).not('form3_id', 'is', null).or(or.join(','));
+        if (error) { Layout.handleError(error, 'Живут не у нас'); return; }
+        // привязана к проживанию — смотрим только его (после «Живёт у нас» старое проживание с «не выписывать» не в счёт)
+        const list = (ens || []).filter(en => en.lives_outside || (skip || []).some(r => en.resident_id ? r.id === en.resident_id :
+            (r.vaishnava_id === en.vaishnava_id && en.arrival_date && en.arrival_date >= r.check_in && en.arrival_date <= r.check_out)));
+        const vIds = [...new Set(list.map(en => en.vaishnava_id).filter(Boolean))];
+        const today = DateUtils.toISO(new Date());
+        const [vs, rs] = !vIds.length ? [{ data: [] }, { data: [] }] : await Promise.all([
+            Layout.db.from('vaishnavas').select('id, spiritual_name, first_name, last_name').in('id', vIds),
+            // для «Живёт у нас»: его проживания в шахматке, которые ещё не кончились
+            Layout.db.from('residents').select('id, vaishnava_id, check_in, check_out, form3_skip_checkout, rooms(number, buildings(name_ru, name_en, name_hi))')
+                .in('vaishnava_id', vIds).neq('status', 'cancelled').gte('check_out', today).order('check_in')
+        ]);
+        for (const r of [vs, rs]) if (r.error) { Layout.handleError(r.error, 'Живут не у нас'); return; }
+        outside = list.map(en => {
+            const base = en.outside_since || (en.submitted_at ? DateUtils.toISO(new Date(en.submitted_at)) : en.arrival_date);
+            const end = base ? DateUtils.toISO(new Date(DateUtils.parseDate(base).getTime() + OUTSIDE_DAYS * DAY + 2 * HOUR)) : null;
+            const passed = base ? Math.round((DateUtils.parseDate(today) - DateUtils.parseDate(base)) / DAY) : null;
+            const left = base ? OUTSIDE_DAYS - passed : null;
+            const out = !!(en.checkout_at && en.checkout_at.length >= 16 && en.next_destination);   // выезд вписан — ждёт портала
+            const snoozed = en.outside_remind_on && en.outside_remind_on > today;
+            return {
+                en, base, end, passed, left, out, snoozed,
+                v: vs.data.find(v => v.id === en.vaishnava_id) || { spiritual_name: '(человек не привязан)' },
+                stays: rs.data.filter(r => r.vaishnava_id === en.vaishnava_id && !r.form3_skip_checkout && r.id !== en.resident_id),
+                due: !out && !snoozed && (left == null || left <= OUTSIDE_WARN)
+            };
+        }).sort((a, b) => (a.left ?? -1e9) - (b.left ?? -1e9));
+    }
+
+    const plusDays = n => DateUtils.toISO(new Date(Date.now() + n * DAY));
+    function outsideActions(x) {
+        const id = e(x.en.id);
+        const today = DateUtils.toISO(new Date());
+        const stayOpt = r => `<option value="${e(r.id)}">${e([r.rooms?.buildings ? Layout.getName(r.rooms.buildings) : '', r.rooms?.number ? '№' + r.rooms.number : ''].filter(Boolean).join(', '))} · ${fmtDate(r.check_in)}→${fmtDate(r.check_out)}</option>`;
+        return `<div class="ml-4 mt-1 space-y-1 text-sm">
+            <div class="flex flex-wrap items-center gap-1"><span class="w-40">Выписать — выезд был:</span>
+                <input type="date" class="input input-bordered input-xs" data-out-date="${id}" min="${e(x.en.arrival_date || '')}" max="${today}">
+                <input type="time" step="300" class="input input-bordered input-xs w-24" data-out-time="${id}">
+                <input type="text" class="input input-bordered input-xs w-36" data-out-dest="${id}" placeholder="куда едет">
+                <button class="btn btn-xs btn-primary" data-co="out-checkout" data-id="${id}">Выписать</button></div>
+            <div class="flex flex-wrap items-center gap-1"><span class="w-40">Оставить ещё — напомнить:</span>
+                <input type="date" class="input input-bordered input-xs" data-out-remind="${id}" value="${plusDays(7)}" min="${plusDays(1)}">
+                <button class="btn btn-xs" data-co="out-remind" data-id="${id}">Оставить</button></div>
+            <div class="flex flex-wrap items-center gap-1"><span class="w-40">Продлить — новая регистрация:</span>
+                <input type="date" class="input input-bordered input-xs" data-out-since="${id}" value="${today}" max="${today}">
+                <button class="btn btn-xs" data-co="out-extend" data-id="${id}">Продлить</button>
+                <span class="text-xs opacity-70">180 дней считаются от этой даты</span></div>
+            <div class="flex flex-wrap items-center gap-1"><span class="w-40">Живёт у нас:</span>
+                ${x.v.id && x.stays.length ? `<select class="select select-bordered select-xs" data-out-stay="${id}">${x.stays.map(stayOpt).join('')}</select>
+                <button class="btn btn-xs" data-co="out-here" data-id="${id}">Привязать к проживанию</button>
+                <span class="text-xs opacity-70">выпишется при выезде, как все</span>`
+                : '<span class="text-xs opacity-70">сначала поставьте его в шахматку — здесь появится выбор проживания</span>'}</div>
+        </div>`;
+    }
+    function outsideLine(x) {
+        const term = x.base ? `зарегистрирован ${fmtDate(x.base)}${x.en.outside_since ? ' (продлено)' : ''} на ${OUTSIDE_DAYS} дн. — прошло <b>${x.passed}</b>, ${x.left >= 0 ? `осталось <b>${x.left}</b> (до ${fmtDate(x.end)})` : `<span class="text-error">срок вышел ${fmtDate(x.end)}</span>`}`
+            : '<span class="text-warning">дата регистрации неизвестна</span>';
+        const state = x.out ? ` <span class="badge badge-success badge-sm">выезд вписан ${fmtDate(x.en.checkout_at.slice(0, 10))} — уйдёт на портал при сверке</span>`
+            : x.snoozed ? ` <span class="badge badge-ghost badge-sm">оставили, напомнить ${fmtDate(x.en.outside_remind_on)}</span>` : '';
+        return `<b>${e(labelOf(x.v))}</b> <span class="font-mono text-xs opacity-70">${e(x.en.form3_id)}</span>${x.en.lives_outside ? '' : ' <span class="text-xs opacity-70">«не выписывать» в шахматке</span>'} — ${term}${state}`;
+    }
+    function outsidePanel() {
+        if (!outside.length) return '';
+        const due = outside.filter(x => x.due), rest = outside.filter(x => !x.due);
+        return `${due.length ? `<div class="rounded-lg p-3 mb-3 border-2 border-warning bg-warning/10">
+            <div class="font-semibold">⚠ Срок Form III подходит к концу — что делаем? (${due.length})</div>
+            <div class="text-xs opacity-70">Регистрация на портале действует ${OUTSIDE_DAYS} дней. Выберите одно: выписать, оставить ещё, продлить или привязать к проживанию у нас.</div>
+            ${due.map(x => `<div class="mt-2 text-sm"><b>${e(labelOf(x.v))}</b> живёт не у нас — срок его анкеты Form III
+                ${x.left == null ? 'неизвестен (нет даты регистрации)' : x.left >= 0 ? `подходит к концу: осталось <b>${x.left}</b> дн. (до ${fmtDate(x.end)})` : `<span class="text-error">закончился ${fmtDate(x.end)}</span>`}
+                <div class="text-xs opacity-70">${outsideLine(x)}</div>${outsideActions(x)}</div>`).join('')}
+        </div>` : ''}
+        ${rest.length ? `<details class="mb-3 text-sm"><summary class="cursor-pointer opacity-80">Живут не у нас, Form III держим мы: ${rest.length} — сколько прошло из ${OUTSIDE_DAYS} дней</summary>
+            <div class="space-y-1 mt-1 ml-2">${rest.map(x => `<div>${outsideLine(x)}
+                ${x.out ? '' : `<details class="inline"><summary class="cursor-pointer link text-xs inline">что делаем?</summary>${outsideActions(x)}</details>`}</div>`).join('')}</div>
+        </details>` : ''}`;
+    }
+    async function outsideSave(id, patch, msg) {
+        const x = outside.find(o => o.en.id === id);
+        if (!x) return;
+        const note = `${msg} — ${new Date().toLocaleString('ru-RU')}`;
+        const { error } = await Layout.db.from('form3_entries')
+            .update({ ...patch, notes: [x.en.notes, note].filter(Boolean).join('\n'), updated_at: new Date().toISOString() }).eq('id', id);
+        if (error) { Layout.handleError(error, 'Анкета ' + x.en.form3_id); return; }
+        Layout.showNotification(`${nameOf(x.v)}: ${msg.toLowerCase()}`, 'success');
+        if (portal) await loadKnown();   // «выезд вписан» — анкета уйдёт на портал вместе с остальными
+        await load();
+        if (portal?.source && !portal.offline) sendQueue(true);
+    }
+    function outsideAct(kind, id) {
+        const q = a => document.querySelector(`[data-${a}="${id}"]`)?.value || '';
+        const today = DateUtils.toISO(new Date());
+        const x = outside.find(o => o.en.id === id);
+        if (!x) return;
+        if (kind === 'out-checkout') {
+            const date = q('out-date'), time = q('out-time'), dest = q('out-dest').trim();
+            if (!date || !time || !dest) { Layout.showNotification('Нужны дата, время и «куда едет»', 'error'); return; }
+            if (x.en.arrival_date && date < x.en.arrival_date) { Layout.showNotification(`Выезд раньше заезда по анкете (${fmtDate(x.en.arrival_date)})`, 'error'); return; }
+            if (date > today) { Layout.showNotification('Выезд в будущем — портал такой не примет', 'error'); return; }
+            outsideSave(id, { checkout_at: `${date}T${time}`, next_destination: dest }, `Выезд вписан (живёт не у нас): ${fmtDate(date)} ${time}, ${dest}`);
+        } else if (kind === 'out-remind') {
+            const d = q('out-remind');
+            if (!d || d <= today) { Layout.showNotification('Выберите дату позже сегодняшней', 'error'); return; }
+            outsideSave(id, { outside_remind_on: d }, `Оставили, напомнить ${fmtDate(d)}`);
+        } else if (kind === 'out-extend') {
+            const d = q('out-since');
+            if (!d || d > today) { Layout.showNotification('Дата новой регистрации — сегодня или раньше', 'error'); return; }
+            outsideSave(id, { outside_since: d, outside_remind_on: null }, `Продлено: новая регистрация ${fmtDate(d)}, ${OUTSIDE_DAYS} дней от неё`);
+        } else if (kind === 'out-here') {
+            const rid = q('out-stay');
+            if (!rid) return;
+            if (!confirm(`${nameOf(x.v)}: теперь живёт у нас — анкета ${x.en.form3_id} привяжется к выбранному проживанию и выпишется при выезде, как у всех. Привязать?`)) return;
+            outsideSave(id, { resident_id: rid, lives_outside: false, outside_remind_on: null }, 'Живёт у нас — анкета привязана к проживанию');
+        }
     }
 
     // ==================== ПРАВИЛА ====================
@@ -248,7 +381,8 @@ const Form3Checkout = (() => {
         const tab = document.querySelector('[data-tab="checkout"]');
         let cnt = document.getElementById('cntCheckout');
         if (tab && !cnt) { cnt = document.createElement('span'); cnt.id = 'cntCheckout'; cnt.className = 'ml-1'; tab.appendChild(cnt); }
-        if (cnt) cnt.textContent = queue.length ? `(${queue.length})` : '';
+        const nTab = queue.length + pastReady().length;
+        if (cnt) cnt.textContent = nTab ? `(${nTab})` : '';
 
         // красная плашка над вкладками — видна на любой вкладке
         let alertBox = document.getElementById('f3CheckoutAlert');
@@ -270,24 +404,32 @@ const Form3Checkout = (() => {
             <a class="link text-sm" data-co="goto">Открыть «Выписку»</a></div></div>` : '');
 
         const shown = items.filter(it => inQueue(it) && matches(it));
+        // Разобранные в сверке (выезд вписан из учётной книги) — тоже в очереди, в свой день выезда (ВГ 16.12)
+        const past = pastReady();
+        const pastShown = past.filter(x => !query || query.split(/\s+/).every(w => `${x.r.name} ${x.r.id} ${x.k.next_destination || ''}`.toLowerCase().includes(w)));
+        const nQueue = queue.length + past.length;
         // Выписанные — по порядку выписки на портале, последние сверху (ВГ 06.12)
         const done = items.filter(it => marked(it) && matches(it))
             .sort((a, b) => b.entry.checkout_marked_at.localeCompare(a.entry.checkout_marked_at));
 
         // по дням выезда
         const days = new Map();
-        shown.forEach(it => { if (!days.has(it.date)) days.set(it.date, []); days.get(it.date).push(it); });
-        const body = [...days.entries()].map(([d, list]) => `
+        const put = (d, html) => { if (!days.has(d)) days.set(d, []); days.get(d).push(html); };
+        shown.forEach(it => put(it.date, row(it)));
+        pastShown.forEach(x => put(x.k.checkout_at.slice(0, 10), pastRow(x)));
+        const body = [...days.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([d, list]) => `
             <tr class="bg-base-200"><td colspan="5" class="font-semibold">${e(fmtDay(d))} <span class="opacity-60 font-normal">· ${list.length} чел.</span></td></tr>
-            ${list.map(row).join('')}`).join('');
+            ${list.join('')}`).join('');
 
+        // ВГ 16.12: напоминание о 180 днях — плашкой во вкладке «Выписка», без Телеграма и других мест
         box.innerHTML = `
+            ${outsidePanel()}
             ${portalPanel(nReady)}
             <div class="flex flex-wrap items-center gap-2 mb-3">
-                <span class="text-sm opacity-80">В очереди: <b>${queue.length}</b>, готовы к выписке: <b>${nReady}</b>.
-                    ${lastCheck ? `Последняя сверка с порталом: ${fmtAt(new Date(lastCheck.checked_at))} — ${lastCheck.mismatch ? `<span class="text-warning">не сошлось ${lastCheck.mismatch}</span>` : '<span class="text-success">всё сошлось</span>'}.` : lastCheck === null ? 'Сверки с порталом ещё не было.' : ''}</span>
+                <span class="text-sm opacity-80">В очереди: <b>${nQueue}</b>, готовы к выписке: <b>${nReady}</b>.
+                    ${lastCheck ? `Последняя сверка с порталом: ${fmtAt(new Date(lastCheck.checked_at))} — ${mismatchNow() ? `<span class="text-warning">не сходится ${mismatchNow()}</span>` : '<span class="text-success">всё сходится</span>'}.` : lastCheck === null ? 'Сверки с порталом ещё не было.' : ''}</span>
             </div>
-            ${queue.length ? (shown.length ? `<div class="overflow-x-auto bg-base-100 rounded-lg"><table class="table table-sm">
+            ${nQueue ? (shown.length || pastShown.length ? `<div class="overflow-x-auto bg-base-100 rounded-lg"><table class="table table-sm">
                 <thead><tr><th>Человек</th><th>Заезд → выезд</th><th>Время и куда едет</th><th>Срок</th><th>Что не хватает</th></tr></thead>
                 <tbody>${body}</tbody></table></div>` : '<div class="opacity-60 p-4">По поиску никого не нашлось.</div>')
                 : '<div class="opacity-60 p-4">Выписывать некого: все уехавшие иностранцы выписаны.</div>'}
@@ -312,8 +454,8 @@ const Form3Checkout = (() => {
         if (old && leftSince) return `<div class="alert alert-error mb-3"><div>
             <b>⚠ Сверки с порталом FRRO ${at ? 'не было с ' + fmtAt(at) : 'ещё не было'}</b>, а уехали ${leftSince} чел.
             <div class="text-sm">Без сверки не видно, кто на портале остался невыписанным: ${how}.</div></div></div>`;
-        if (lastCheck?.mismatch) return `<div class="alert alert-warning mb-3"><div>
-            <b>При последней сверке (${fmtAt(at)}) не сошлось ${lastCheck.mismatch}</b> из ${lastCheck.pending} невыписанных на портале.
+        if (lastCheck && mismatchNow()) return `<div class="alert alert-warning mb-3"><div>
+            <b>Сверка с порталом (${fmtAt(at)}): не сходится ${mismatchNow()}</b> из ${lastCheck.pending} невыписанных на портале.
             <div class="text-sm">Разберите список в «Выписке» и сверьтесь ещё раз: ${how}.</div>
             <a class="link text-sm" data-co="goto">Открыть «Выписку»</a></div></div>`;
         return '';
@@ -338,6 +480,20 @@ const Form3Checkout = (() => {
                 <div><button class="btn btn-ghost btn-xs mt-1" data-co="manual" data-i="${i}" title="Выписан на портале вручную — убрать из очереди">Выписан вручную</button>${Form3.q('Выезд отметили на портале сами. Если на портале он не выписан — сверка вернёт его в очередь. Человек ещё живёт — не эта кнопка: продлите его в шахматке.')}</div></td>
         </tr>`;
     }
+
+    // Анкета, разобранная в сверке: выезд вписан из учётной книги (прошлый приезд, уехал давно, живёт не у нас)
+    function pastRow(x) {
+        return `<tr>
+            <td><span class="font-medium">${e(x.r.name)}</span>
+                <div class="text-xs opacity-70">${e(x.r.nationality || '')} · выезд из учётной книги, в шахматке этого проживания нет</div>
+                <div class="text-xs font-mono opacity-70">${e(x.k.form3_id)}</div></td>
+            <td class="whitespace-nowrap">${fmtDate(x.r.arrival)} → ${fmtDate(x.k.checkout_at.slice(0, 10))}</td>
+            <td colspan="2">${pastFields(x)}</td>
+            <td><span class="badge badge-success badge-sm">готов</span></td>
+        </tr>`;
+    }
+    // Расхождения сверки сейчас (список с портала в памяти), иначе — записанные при последней сверке
+    const mismatchNow = () => portal?.known ? badOf(recon()) : (lastCheck?.mismatch || 0);
 
     // ==================== СВЯЗЬ С ПОРТАЛОМ ====================
     function portalPanel(nReady) {
@@ -546,7 +702,7 @@ const Form3Checkout = (() => {
     }
 
     function recon() {
-        const out = { live: [], queue: [], confirm: [], hanging: [], old: [], prev: [], unknown: [], outside: [] };
+        const out = { live: [], queue: [], confirm: [], hanging: [], old: [], prev: [], unknown: [], outside: [], done: [] };
         const listAt = new Date(portal.at).getTime();
         for (const r of portal.rows) {
             const it = items.find(x => x.entry?.form3_id === r.id);
@@ -559,7 +715,9 @@ const Form3Checkout = (() => {
             else {
                 const it = prevVisitOf(r);
                 // живёт не у нас, Form III подаём мы (891) — не расхождение, пока не вписан выезд
-                if (it) out.prev.push({ r, it }); else if (kn?.lives_outside) out.outside.push({ r }); else if (kn) out.old.push({ r }); else out.unknown.push({ r });
+                // выезд уже вписан (дата, время, «куда») — разобран, стоит в очереди на выписку, не расхождение (ВГ 16.12)
+                if (pastDone(kn)) out.done.push({ r });
+                else if (it) out.prev.push({ r, it }); else if (kn?.lives_outside) out.outside.push({ r }); else if (kn) out.old.push({ r }); else out.unknown.push({ r });
             }
         }
         return out;
@@ -652,7 +810,7 @@ const Form3Checkout = (() => {
             <div class="text-sm space-y-1 mt-1">${list.map(x => `<div>${fn(x)}</div>`).join('')}</div></div>` : '';
         return `<div class="rounded-lg p-3 border ${bad ? 'border-error bg-error/5' : 'border-success bg-success/5'}">
             <div class="font-semibold">Сверка с порталом: невыписанных там ${portal.rows.length} — ${bad ? `<span class="text-error">не сходится ${bad}</span>` : '<span class="text-success">всё сходится ✓</span>'}</div>
-            <div class="text-sm">Живут у нас: <b>${c.live.length}</b> · уехали, в очереди на выписку: <b>${c.queue.length}</b>${c.outside.length ? ` · живут не у нас: <b>${c.outside.length}</b>` : ''}</div>
+            <div class="text-sm">Живут у нас: <b>${c.live.length}</b> · уехали, в очереди на выписку: <b>${c.queue.length}</b>${c.outside.length ? ` · живут не у нас: <b>${c.outside.length}</b>` : ''}${c.done.length ? ` · выезд вписан, в очереди на выписку: <b>${c.done.length}</b>` : ''}</div>
             ${c.outside.length ? `<details class="mt-2"><summary class="cursor-pointer text-sm">Живут не у нас, Form III подаём мы (${c.outside.length}) — не расхождение</summary>
                 <div class="text-xs opacity-70 mt-1">В шахматке их нет, на кухню не идут. Уедет — впишите «выезд был» и «Сохранить»: анкета уйдёт на портал вместе с остальными.</div>
                 <div class="text-sm space-y-1 mt-1">${c.outside.map(x => `<div>${pr(x)}${pastFields(x)}</div>`).join('')}</div></details>` : ''}
@@ -1533,6 +1691,7 @@ const Form3Checkout = (() => {
                 case 'bookmarks': document.querySelector('[data-tab="bookmarks"]')?.click(); break;
                 case 'save': saveRow(i); break;
                 case 'past': savePast(b.dataset.id); break;
+                case 'out-checkout': case 'out-remind': case 'out-extend': case 'out-here': outsideAct(b.dataset.co, b.dataset.id); break;
                 case 'portal-co': startFromPortal(Form3.portalWin()); break;
                 case 'sync': startFromPortal(Form3.portalWin(), true); break;
                 case 'open-portal': Form3.openPortal(); break;
