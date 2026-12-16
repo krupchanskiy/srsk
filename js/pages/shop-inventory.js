@@ -234,6 +234,12 @@ const ShopInventory = (() => {
         фильтровать();
     }
 
+    // «Карточка» (ВГ 16.12): инвентаризация — сверка; добавить найденный или пришедший товар,
+    // посмотреть закупки и продажи — в карточке товара. Закрыли карточку — вернулись сюда.
+    const карточка = запрос => `<a class="btn btn-xs btn-outline mt-1 gap-1 font-normal" href="items.html?${запрос}&from=inventory">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 12.75V12A2.25 2.25 0 0 1 4.5 9.75h15A2.25 2.25 0 0 1 21.75 12v.75m-8.69-6.44-2.12-2.12a1.5 1.5 0 0 0-1.061-.44H4.5A2.25 2.25 0 0 0 2.25 6v12a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9a2.25 2.25 0 0 0-2.25-2.25h-5.379a1.5 1.5 0 0 1-1.06-.44Z"/></svg>
+        ${поЯзыку({ ru: 'Карточка', en: 'Item card', hi: 'कार्ड' })}</a>`;
+
     // Свежесть пересчёта (ВГ 06.12): до 2 дней — зелёный, до недели — жёлтый,
     // дольше или ни разу — красный «пора пересчитать»
     function свежесть(с) {
@@ -272,6 +278,7 @@ const ShopInventory = (() => {
                         hi: `प्रिंट · रिकॉर्ड में ${штук(вУчёте)} · ${посчитано}/${клетки.length}` })}</div>
                     <div class="mt-1">${свежесть({ counted_at: давняя })}</div>
                 </div>
+                ${карточка(`print=${encodeURIComponent(с.print_id)}`)}
                 ${можно() ? `<button class="btn btn-sm" data-print-count="${с.print_id}" style="background: var(--current-color); color:#fff;">
                     ${поЯзыку({ ru: 'Посчитать сеткой', en: 'Count in grid', hi: 'ग्रिड में गिनें' })}</button>` : ''}
             </div></td></tr>`;
@@ -398,6 +405,7 @@ const ShopInventory = (() => {
                         <div>${e(Layout.getName(с))}
                             ${с.has_owner ? `<span class="badge badge-sm badge-ghost">${t('shop_foreign')}</span>` : ''}</div>
                         <div class="font-normal mt-1">${свежесть(с)}</div>
+                        ${карточка(`item=${encodeURIComponent(с.item_id)}`)}
                     </div>
                 </div></td>
             <td data-label="${t('shop_in_records')}" class="text-right nums opacity-70">${штук(с.current_qty)}</td>
@@ -844,6 +852,8 @@ const ShopInventory = (() => {
         await перерисовать();
         await показатьВкладку();
         кТовару(new URLSearchParams(location.search).get('item'));
+        // вернулись из карточки кнопкой «назад» — страница из кэша браузера со старыми остатками
+        window.addEventListener('pageshow', ev => { if (ev.persisted) перерисовать(); });
     }
 
     return { init };

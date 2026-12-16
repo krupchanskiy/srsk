@@ -499,6 +499,15 @@ const ShopItems = (() => {
         { код: 'return',  ru: 'Вернули владельцу',     en: 'Returned to the owner', hi: 'मालिक को लौटाया',   под: { ru: 'чужой товар', en: 'consigned item', hi: 'दूसरे का सामान' } },
         { код: 'recount', ru: 'На полке другое число', en: 'Shelf count differs',  hi: 'शेल्फ पर अलग संख्या', под: { ru: 'пересчитать в инвентаризации', en: 'recount in stocktaking', hi: 'स्टॉक गिनती में गिनें' } },
     ];
+    // «Добавить товар» (ВГ 16.12): инвентаризация — сверка, а добавляют к карточке товара.
+    // Нашли на полке — излишек сверки (как в инвентаризации, с причиной в журнале);
+    // пришёл новый — приход «Без цены закупки» к этой карточке.
+    const ДОБАВИТЬ = [
+        { код: 'found',   ru: 'Нашли на полке — не было в учёте', en: 'Found on the shelf — not in records', hi: 'शेल्फ पर मिला — रिकॉर्ड में नहीं था',
+          под: { ru: 'излишек сверки: к остатку прибавится, причина — в журнал', en: 'stocktaking surplus: added to stock, reason logged', hi: 'स्टॉक गिनती अधिशेष' } },
+        { код: 'arrived', ru: 'Пришёл новый товар', en: 'New stock arrived', hi: 'नया सामान आया',
+          под: { ru: 'приход без цены закупки', en: 'receipt without purchase price', hi: 'बिना खरीद मूल्य के प्राप्ति' } },
+    ];
     let владельцы = [];   // [{ owner_id, name, qty }] — чужой товар этого товара на полке
 
     function окноОстатка() {
@@ -536,6 +545,17 @@ const ShopItems = (() => {
         $('#stockBox').innerHTML = `
             <h3 class="font-bold text-lg mb-1">${поЯзыку({ ru: 'Что случилось с товаром?', en: 'What happened to the item?', hi: 'सामान के साथ क्या हुआ?' })}</h3>
             <p class="text-sm mb-3">${e(Layout.getName(правка))} · ${поЯзыку({ ru: 'на полке', en: 'on the shelf', hi: 'शेल्फ पर' })} ${штук(ост)}</p>
+            <div class="text-xs font-semibold uppercase tracking-wide mb-1">${поЯзыку({ ru: 'Добавить товар', en: 'Add stock', hi: 'सामान जोड़ें' })}</div>
+            <div class="flex flex-col gap-2 mb-4">
+                ${ДОБАВИТЬ.filter(В => В.код !== 'arrived' || window.hasPermission?.('shop_receive')).map(В => `
+                    <button type="button" class="btn btn-outline btn-success h-auto min-h-12 py-2 justify-start text-left normal-case" data-stock-opt="${В.код}">
+                        <span class="flex flex-col items-start">
+                            <span class="font-semibold">+ ${поЯзыку(В)}</span>
+                            <span class="text-xs font-normal">${поЯзыку(В.под)}</span>
+                        </span>
+                    </button>`).join('')}
+            </div>
+            <div class="text-xs font-semibold uppercase tracking-wide mb-1">${поЯзыку({ ru: 'Убрать или исправить', en: 'Remove or correct', hi: 'हटाएँ या सुधारें' })}</div>
             <div class="flex flex-col gap-2">
                 ${ВАРИАНТЫ.filter(видно).map(В => `
                     <button type="button" class="btn btn-outline h-auto min-h-12 py-2 justify-start text-left normal-case" data-stock-opt="${В.код}">
@@ -548,7 +568,83 @@ const ShopItems = (() => {
             <div class="modal-action"><button type="button" class="btn btn-ghost" data-stock-close>${t('cancel')}</button></div>`;
     }
 
+    function шагДобавить(код) {
+        const В = ДОБАВИТЬ.find(в => в.код === код);
+        const нашли = код === 'found';
+        const ост = Number(правка.остаток || 0);
+        $('#stockBox').innerHTML = `
+            <h3 class="font-bold text-lg mb-1">+ ${поЯзыку(В)}</h3>
+            <p class="text-sm mb-3">${поЯзыку(В.под)}</p>
+            <div class="flex flex-col gap-3">
+                <label class="form-control">
+                    <div class="label py-1"><span class="label-text text-sm">${поЯзыку({ ru: 'Сколько добавить, шт.', en: 'How many to add', hi: 'कितने जोड़ें' })}</span></div>
+                    <input type="number" class="input input-bordered nums" id="stQty" min="0" step="0.001" inputmode="decimal">
+                </label>
+                <div class="text-sm" id="stWill">${поЯзыку({ ru: 'На полке сейчас', en: 'On the shelf now', hi: 'अभी शेल्फ पर' })}: <b class="nums">${штук(ост)}</b></div>
+                <label class="form-control">
+                    <div class="label py-1"><span class="label-text text-sm">${нашли
+                        ? поЯзыку({ ru: 'Почему не было в учёте (обязательно)', en: 'Why it was not in records (required)', hi: 'रिकॉर्ड में क्यों नहीं था (ज़रूरी)' })
+                        : t('comment')}</span></div>
+                    <input type="text" class="input input-bordered" id="stNote"
+                           placeholder="${поЯзыку(нашли ? { ru: 'не заметили, лежало в коробке', en: 'missed, was in a box', hi: 'नहीं देखा, डिब्बे में था' }
+                                                         : { ru: 'откуда пришёл', en: 'where it came from', hi: 'कहाँ से आया' })}">
+                </label>
+            </div>
+            <div class="modal-action justify-between">
+                <button type="button" class="btn btn-ghost" data-stock-back>${поЯзыку({ ru: 'Назад', en: 'Back', hi: 'वापस' })}</button>
+                <button type="button" class="btn" data-stock-add="${код}" style="background: var(--current-color); color: #fff;">
+                    ${поЯзыку({ ru: 'Добавить', en: 'Add', hi: 'जोड़ें' })}</button>
+            </div>`;
+        $('#stQty').addEventListener('input', ev => {
+            const н = Number(ev.target.value) || 0;
+            $('#stWill').innerHTML = н > 0
+                ? `${поЯзыку({ ru: 'Станет на полке', en: 'Will be on the shelf', hi: 'शेल्फ पर होगा' })}: ${штук(ост)} + ${штук(н)} = <b class="nums">${штук(ост + н)}</b>`
+                : `${поЯзыку({ ru: 'На полке сейчас', en: 'On the shelf now', hi: 'अभी शेल्फ पर' })}: <b class="nums">${штук(ост)}</b>`;
+        });
+        $('#stQty').focus();
+    }
+
+    async function добавить(код) {
+        const кол = Number($('#stQty').value);
+        if (!(кол > 0)) { $('#stQty').focus(); return Layout.showNotification(t('shop_enter_qty'), 'warning'); }
+        const примечание = $('#stNote').value.trim();
+        if (код === 'found' && !примечание) {
+            $('#stNote').focus();
+            return Layout.showNotification(поЯзыку({ ru: 'Напишите, почему товара не было в учёте', en: 'Write why it was not in records', hi: 'लिखें कि यह रिकॉर्ड में क्यों नहीं था' }), 'warning');
+        }
+        if (занятоОст) return;
+        занятоОст = true;
+        const id = правка.id;
+        try {
+            let error;
+            if (код === 'found') {
+                // излишек сверки: факт = учёт из базы + найденное, как «Пересчитать» в инвентаризации
+                const { data: ст, error: ош } = await Layout.db.from('shop_v_stock').select('qty').eq('item_id', id);
+                if (ош) return Layout.handleError(ош, поЯзыку({ ru: 'Остаток', en: 'Stock', hi: 'स्टॉक' }));
+                const учёт = Number(ст?.[0]?.qty || 0);
+                ({ error } = await Layout.db.rpc('shop_count_item', { payload: {
+                    item_id: id, actual_qty: учёт + кол, recount: true,
+                    reason: поЯзыку({ ru: 'Нашли на полке', en: 'Found on the shelf', hi: 'शेल्फ पर मिला' }) + ` +${штук(кол)}: ${примечание}` } }));
+            } else {
+                ({ error } = await Layout.db.rpc('shop_receive_goods', { payload: {
+                    kind: 'nocost', note: примечание || null, items: [{ item_id: id, qty: кол }] } }));
+            }
+            if (error) return Layout.handleError(error, поЯзыку({ ru: 'Добавить товар', en: 'Add stock', hi: 'सामान जोड़ें' }));
+            $('#stockModal').close();
+            Layout.showNotification(поЯзыку({ ru: `Добавлено ${штук(кол)} шт.`, en: `Added ${штук(кол)}`, hi: `${штук(кол)} जोड़े गए` }), 'success');
+            if (await загрузить()) {
+                рисовать();
+                правка = товары.find(и => и.id === id) || правка;
+                рисоватьОстаток();
+                рисоватьЭкономику();
+            }
+        } finally {
+            занятоОст = false;
+        }
+    }
+
     function шаг(код) {
+        if (код === 'found' || код === 'arrived') return шагДобавить(код);
         if (код === 'recount') { location.href = `inventory.html?item=${encodeURIComponent(правка.id)}`; return; }
         const В = ВАРИАНТЫ.find(в => в.код === код);
         const возврат = код === 'return';
@@ -668,6 +764,7 @@ const ShopItems = (() => {
         if (b.dataset.stockBack !== undefined) return меню();
         if (b.dataset.stockOpt) return шаг(b.dataset.stockOpt);
         if (b.dataset.stockGo) return провести(b.dataset.stockGo);
+        if (b.dataset.stockAdd) return добавить(b.dataset.stockAdd);
     });
 
     function слушать() {
@@ -717,7 +814,20 @@ const ShopItems = (() => {
     async function init() {
         слушать();
         ShopPrintCard.слушать();
-        if (await загрузить()) рисовать();
+        if (!await загрузить()) return;
+        рисовать();
+        // переход из инвентаризации (ВГ 16.12): сразу открыть карточку товара или принта,
+        // а закрыли все окна — вернуться обратно к сверке
+        const п = new URLSearchParams(location.search);
+        const товар = п.get('item'), принт = п.get('print');
+        if (товар && товары.some(и => и.id === товар)) открыть(товар);
+        else if (принт && принты.some(x => x.id === принт)) открытьПринт(принт);
+        else return;
+        if (п.get('from') !== 'inventory') return;
+        const назад = () => setTimeout(() => {
+            if (!document.querySelector('dialog[open]')) history.length > 1 ? history.back() : (location.href = 'inventory.html');
+        }, 0);
+        ['#itemModal', '#printModal'].forEach(с => $(с).addEventListener('close', назад));
     }
 
     return { init };
