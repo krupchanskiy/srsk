@@ -21,6 +21,10 @@ const ShopPrintCard = (() => {
     let цвета = [], размеры = [], категории = [];
     let строки = [];           // color_id строк сетки по порядку
     let новые = new Set();     // 'цвет|размер' — клетки, которые создать при сохранении
+    // «Убрать размер» (продавец 12.12): клетку с нулём на полке можно убрать из сетки.
+    // Без истории она удаляется, с историей — снимается с продажи и в сетке не показывается;
+    // «+» на её месте возвращает ту же клетку в продажу.
+    let убрать = new Set(), режимУбрать = false;
     let цены = {};             // size_id → { value, правили }
     let фото = { front: null, back: null };   // новые снимки до сохранения
     let адреса = {};
@@ -34,7 +38,9 @@ const ShopPrintCard = (() => {
         const тёмный = (0.299 * r + 0.587 * g + 0.114 * b) < 150;
         return `background:${hex};color:${тёмный ? '#fff' : '#111'};`;
     }
-    const клетка = (ц, р) => клетки.find(к => к.color_id === ц && к.size_id === р);
+    const видна = к => к.is_active || Number(к.остаток) !== 0;
+    const клетка = (ц, р) => клетки.find(к => к.color_id === ц && к.size_id === р && видна(к));
+    const скрытая = (ц, р) => клетки.find(к => к.color_id === ц && к.size_id === р && !видна(к));
     const имяЦвета = ц => Layout.getName(цвета.find(x => x.id === ц) || {});
 
     /** Принты для списков: [{...принт, клетки:[...]}]. Товары — уже с остатком. */
@@ -54,10 +60,12 @@ const ShopPrintCard = (() => {
         ({ категории, после, открытьТовар } = параметры);
         принт = п;
         клетки = п ? [...п.клетки] : [];
-        строки = [...new Set(клетки
+        строки = [...new Set(клетки.filter(видна)
             .sort((a, b) => (цвета.find(x => x.id === a.color_id)?.sort_order ?? 0) - (цвета.find(x => x.id === b.color_id)?.sort_order ?? 0))
             .map(к => к.color_id))];
         новые = new Set();
+        убрать = new Set();
+        режимУбрать = false;
         цены = {};
         фото = { front: null, back: null };
         ruБыло = п?.name_ru || '';
@@ -98,6 +106,13 @@ const ShopPrintCard = (() => {
             const цв = цвета.find(x => x.id === ц) || {};
             const ячейки = размеры.map(р => {
                 const к = клетка(ц, р.id);
+                if (к && режимУбрать) {
+                    if (Number(к.остаток) !== 0) return `<td class="text-center"><button type="button" class="btn btn-xs btn-ghost nums" disabled
+                        title="${я({ ru: 'На полке не ноль — убрать нельзя', en: 'Stock is not zero', hi: 'स्टॉक शून्य नहीं' })}">${штук(к.остаток)}</button></td>`;
+                    const отмечена = убрать.has(к.id);
+                    return `<td class="text-center"><button type="button" class="btn btn-xs ${отмечена ? 'btn-error' : 'btn-outline btn-error'}" data-rm="${к.id}"
+                        title="${я({ ru: 'Убрать этот размер', en: 'Remove this size', hi: 'यह साइज़ हटाएँ' })}">✕</button></td>`;
+                }
                 if (к) {
                     const мало = к.остаток <= Number(к.min_qty || 0);
                     return `<td class="text-center"><button type="button" class="btn btn-xs btn-ghost nums ${мало ? 'text-warning font-semibold' : ''} ${к.is_active ? '' : 'opacity-50'}"
@@ -127,7 +142,14 @@ const ShopPrintCard = (() => {
         $('#pAddColor').innerHTML = `<option value="">${я({ ru: '+ Добавить цвет…', en: '+ Add colour…', hi: '+ रंग जोड़ें…' })}</option>` +
             свободные.map(ц => `<option value="${ц.id}">${e(Layout.getName(ц))}</option>`).join('') +
             `<option value="__new">${я({ ru: 'Новый цвет…', en: 'New colour…', hi: 'नया रंग…' })}</option>`;
-        $('#pGridHint').textContent = я({
+        $('#pRemoveMode').textContent = режимУбрать
+            ? я({ ru: 'Готово', en: 'Done', hi: 'हो गया' })
+            : я({ ru: 'Убрать размер', en: 'Remove a size', hi: 'साइज़ हटाएँ' });
+        $('#pRemoveMode').hidden = !клетки.some(видна);
+        $('#pGridHint').textContent = режимУбрать ? я({
+            ru: `Нажмите ✕ у размера, которого больше не будет (только где на полке 0) — он уберётся при «Сохранить».${убрать.size ? ` Отмечено: ${убрать.size}.` : ''}`,
+            en: `Tap ✕ on a size you no longer carry (zero stock only) — removed on Save.${убрать.size ? ` Marked: ${убрать.size}.` : ''}`,
+            hi: `जो साइज़ अब नहीं रहेगा उस पर ✕ दबाएँ (केवल शून्य स्टॉक) — सहेजने पर हटेगा।` }) : я({
             ru: 'Цифра — сколько на полке; нажмите, чтобы открыть клетку как товар. «+» — добавить размер этого цвета. Пустая цена = цена принта.',
             en: 'Number = on the shelf; click to open the cell as an item. "+" adds this size. Empty price = print price.',
             hi: 'संख्या = शेल्फ पर; खोलने के लिए दबाएँ। "+" साइज़ जोड़ता है। खाली मूल्य = प्रिंट मूल्य।' });
@@ -229,7 +251,12 @@ const ShopPrintCard = (() => {
 
         // новые клетки: источник и сигнал — как у остальных клеток принта
         const образец = клетки[0];
-        const вставить = [...новые].map(к => {
+        const вернуть = [...новые].map(к => { const [ц, р] = к.split('|'); return скрытая(ц, р); }).filter(Boolean);
+        for (const к of вернуть) {
+            const { error } = await Layout.db.from('shop_items').update({ is_active: true, updated_at: new Date().toISOString() }).eq('id', к.id);
+            if (error) return Layout.handleError(error, я({ ru: 'Вернуть размер', en: 'Restore size', hi: 'साइज़ वापस' }));
+        }
+        const вставить = [...новые].filter(к => { const [ц, р] = к.split('|'); return !скрытая(ц, р); }).map(к => {
             const [ц, р] = к.split('|');
             return { print_id: id, color_id: ц, size_id: р, name_ru: имя, price: ценаРазмера(р),
                 source: образец?.source || 'purchase', min_qty: образец?.min_qty ?? 0, is_active: true };
@@ -237,6 +264,14 @@ const ShopPrintCard = (() => {
         if (вставить.length) {
             const { error } = await Layout.db.from('shop_items').insert(вставить);
             if (error) return Layout.handleError(error, я({ ru: 'Новые размеры', en: 'New sizes', hi: 'नए साइज़' }));
+        }
+
+        // убранные размеры: без истории — удалить, с историей — снять с продажи (остаток ноль)
+        for (const кид of убрать) {
+            const { error: нельзя } = await Layout.db.rpc('shop_delete_item', { p_item: кид });
+            if (!нельзя) continue;
+            const { error } = await Layout.db.from('shop_items').update({ is_active: false, updated_at: new Date().toISOString() }).eq('id', кид);
+            if (error) return Layout.handleError(error, я({ ru: 'Убрать размер', en: 'Remove size', hi: 'साइज़ हटाएँ' }));
         }
 
         // цены существующих клеток: правленый размер — всем его клеткам; новая цена
@@ -267,6 +302,11 @@ const ShopPrintCard = (() => {
                 return рисоватьСетку();
             }
             if (b.dataset.cell) { printModal.close(); return открытьТовар?.(b.dataset.cell); }
+            if (b.dataset.rm) {
+                убрать.has(b.dataset.rm) ? убрать.delete(b.dataset.rm) : убрать.add(b.dataset.rm);
+                return рисоватьСетку();
+            }
+            if (b.id === 'pRemoveMode') { режимУбрать = !режимУбрать; return рисоватьСетку(); }
             if (b.id === 'pSave') return сохранить();
             if (b.id === 'pColorAdd') return новыйЦвет();
         });

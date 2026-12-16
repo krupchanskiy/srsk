@@ -1752,7 +1752,10 @@ function showNotification(message, type = 'info') {
             <span>${escapeHtml(message)}</span>
         </div>
     `;
-    document.body.appendChild(toast);
+    // открытое модальное окно (<dialog>) лежит поверх всего — уведомление в body было бы под ним
+    // и не видно (продавец магазина 12.12: «ОК не срабатывает»); кладём его в самое верхнее окно
+    const окна = document.querySelectorAll('dialog[open]');
+    (окна[окна.length - 1] || document.body).appendChild(toast);
     setTimeout(() => toast.remove(), 5000);
 }
 

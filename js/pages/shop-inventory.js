@@ -259,6 +259,9 @@ const ShopInventory = (() => {
         const клетки = строки.filter(x => x.print_id === с.print_id);
         const посчитано = клетки.filter(x => x.applied_at).length;
         const вУчёте = клетки.reduce((s, x) => s + Number(x.current_qty || 0), 0);
+        // свежесть принта (продавец 12.12) — по самой давней клетке: одна не считана — «ни разу»
+        const даты = клетки.map(x => x.counted_at || x.last_counted_at);
+        const давняя = даты.some(д => !д) ? null : даты.sort()[0];
         return `<tr data-print-head="${с.print_id}"><td colspan="7">
             <div class="flex flex-wrap items-center gap-3">
                 ${с.print_photo_url ? `<img class="w-32 h-[5.5rem] object-cover rounded-lg" src="${e(ShopUtils.миниатюра(с.print_photo_url, 256, 176))}" alt="" loading="lazy">` : ''}
@@ -267,6 +270,7 @@ const ShopInventory = (() => {
                     <div class="text-xs opacity-70">${поЯзыку({ ru: `принт · в учёте ${штук(вУчёте)} шт. · посчитано клеток ${посчитано} из ${клетки.length}`,
                         en: `print · ${штук(вУчёте)} in records · counted ${посчитано} of ${клетки.length} cells`,
                         hi: `प्रिंट · रिकॉर्ड में ${штук(вУчёте)} · ${посчитано}/${клетки.length}` })}</div>
+                    <div class="mt-1">${свежесть({ counted_at: давняя })}</div>
                 </div>
                 ${можно() ? `<button class="btn btn-sm" data-print-count="${с.print_id}" style="background: var(--current-color); color:#fff;">
                     ${поЯзыку({ ru: 'Посчитать сеткой', en: 'Count in grid', hi: 'ग्रिड में गिनें' })}</button>` : ''}

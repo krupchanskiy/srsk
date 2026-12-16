@@ -329,7 +329,8 @@ const ShopItems = (() => {
         $('#deleteItem').setAttribute('disabled', 'disabled');
         try {
             const { error } = await Layout.db.rpc('shop_delete_item', { p_item: правка.id });
-            if (error) return Layout.showNotification(error.message, 'error');
+            // окно карточки открыто модально — уведомление оказалось бы под ним и не было видно (продавец 12.12)
+            if (error) return alert(error.message);
             itemModal.close();
             Layout.showNotification(тз('shop_item_deleted', 'Товар удалён'), 'success');
             if (await загрузить()) рисовать();

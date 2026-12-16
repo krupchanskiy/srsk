@@ -218,6 +218,7 @@
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
                     <select aria-label="Добавить цвет" class="select select-bordered select-sm" id="pAddColor"></select>
+                    <button type="button" class="btn btn-sm btn-outline btn-error" id="pRemoveMode">Убрать размер</button>
                 </div>
                 <div class="flex flex-wrap items-end gap-2" id="pNewColor" hidden>
                     <input type="text" class="input input-bordered input-sm w-36" id="pColorRu" placeholder="Белая">
@@ -244,15 +245,15 @@
     <script src="../js/config.js?v=5"></script>
     <script src="../js/cache.js?v=2"></script>
     <script src="../js/utils.js?v=23"></script>
-    <script src="../js/layout.js?v=137"></script>
+    <script src="../js/layout.js?v=138"></script>
     <script src="../js/date-utils.js?v=5"></script>
     <script src="../js/auth-check.js?v=18"></script>
     <script src="../js/translit.js"></script>
     <script src="../js/shop-utils.js?v=3"></script>
     <script src="../js/photo-editor.js?v=1"></script>
     <script src="../js/auto-translate.js"></script>
-    <script src="../js/pages/shop-print-card.js?v=2"></script>
-    <script src="../js/pages/shop-items.js?v=19"></script>
+    <script src="../js/pages/shop-print-card.js?v=3"></script>
+    <script src="../js/pages/shop-items.js?v=20"></script>
     <script>
         async function init() {
             await Layout.init({ module: 'shop', menuId: 'shop_goods', itemId: 'shop_items' });
