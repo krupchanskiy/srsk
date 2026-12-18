@@ -92,6 +92,21 @@ let roomPlaceMap = new Map();      // room_id → «Здание №N» — ст
 // Флаг права на редактирование таймлайна
 const canEditTimeline = () => window.hasPermission?.('edit_timeline') ?? false;
 
+// Статус номера (мигр. 902, ВГ 18.12): Готов · Не убран · Ремонт · Консервация — «на сейчас», без дат.
+// Место после выезда само «не убрано» (residents.needs_cleaning), снимается вручную
+let roomStatusMap = new Map();     // room_id → { status, number, at, by, dirtyResIds: Set }
+const ROOM_STATUS_ICON = {
+    active: 'M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
+    dirty: 'M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z',
+    maintenance: 'M21.75 6.75a4.5 4.5 0 0 1-4.884 4.484c-1.076-.091-2.264.071-2.95.904l-7.152 8.684a2.548 2.548 0 1 1-3.586-3.586l8.684-7.152c.833-.686.995-1.874.904-2.95a4.5 4.5 0 0 1 6.336-4.486l-3.276 3.276a3.004 3.004 0 0 0 2.25 2.25l3.276-3.276c.256.565.398 1.192.398 1.852Z',
+    mothballed: 'M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z'
+};
+const ROOM_STATUSES = ['active', 'dirty', 'maintenance', 'mothballed'];
+// Подпись под номером (ВГ 18.12); у готового — только галочка
+const roomStatusLabel = st => tf('timeline_room_st_label_' + st, { dirty: 'на уборке', maintenance: 'на ремонте', mothballed: 'на консервации' }[st]);
+const roomStatusIcon = (st, size = 13) => `<svg class="room-st-icon" width="${size}" height="${size}" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="${ROOM_STATUS_ICON[st]}"/></svg>`;
+const roomStatusName = st => tf('room_status_' + st, { active: 'Готов', dirty: 'Не убран', maintenance: 'Ремонт', mothballed: 'Консервация' }[st]);
+
 // Базовая дата (сегодня минус 2 дня)
 let baseDate = new Date();
 baseDate.setHours(0, 0, 0, 0);
@@ -198,7 +213,7 @@ async function loadTimelineData() {
             return data;
         }),
         Layout.db.from('rooms')
-            .select('id, number, floor, building_id, capacity, status, plan_x, plan_y, plan_width, plan_height, room_types(slug)')
+            .select('id, number, floor, building_id, capacity, status, status_changed_at, status_changed_by, plan_x, plan_y, plan_width, plan_height, room_types(slug)')
             .eq('is_active', true)
             .order('building_id')
             .order('floor')
@@ -232,6 +247,7 @@ async function loadTimelineData() {
             .gte('d', startDateStr)
             .lte('d', endDateStr)
     ]);
+    await loadRoomStatuses(roomsRes.data || []);
     mealSkipsMap = new Map();
     for (const sk of (skipsRes.data || [])) {
         if (!mealSkipsMap.has(sk.resident_id)) mealSkipsMap.set(sk.resident_id, new Map());
@@ -827,10 +843,27 @@ async function loadTimelineData() {
                     roomCleaningsList.push(cleaningEntry);
                 });
 
+                // Неубранные места (902): место, где лежит полоса выехавшего; не нашли — на номер
+                const rst = roomStatusMap.get(room.id);
+                let dirtyOrphans = 0;
+                // Жил в номере один (никого другого на его даты) — убирать весь номер (ВГ 18.12)
+                const alone = res => !roomResidents.some(o => o.id !== res.id && o.status !== 'cancelled'
+                    && !(res.vaishnava_id && o.vaishnava_id === res.vaishnava_id)
+                    && o.check_in < (res.check_out || '9999-12-31') && (o.check_out || '9999-12-31') > res.check_in);
+                rst?.dirtyResIds.forEach(id => {
+                    const bed = bedOf.get(id);
+                    if (!bed) { dirtyOrphans++; return; }
+                    const res = roomResidents.find(r => r.id === id);
+                    (res && alone(res) ? regularBeds : [bed]).forEach(b => {
+                        b.dirty = true; (b.dirtyIds ||= []).push(id);
+                    });
+                });
+
                 return {
                     id: room.id,
                     name: room.number,
                     beds,
+                    dirtyOrphans,
                     cleanings: roomCleaningsList // Уборки на уровне комнаты
                 };
             })
@@ -2443,6 +2476,8 @@ async function saveCheckin(e) {
     e.preventDefault();
     if (!canEditTimeline()) return;
     const form = e.target;
+    // Превращение брони в заселение уже переспросило в convertToCheckin
+    if (!modalContext.isConversion && !roomCheckinGuard(modalContext.roomId)) return;
 
     if (form.check_out.value && form.check_out.value < form.check_in.value) {
         Layout.showNotification(tf('timeline_checkout_before_checkin', 'Выезд не может быть раньше заезда'), 'error');
@@ -3350,6 +3385,138 @@ function formatDateYMD(date) {
     const month = String(date.getMonth() + 1).padStart(2, '0');
     const day = String(date.getDate()).padStart(2, '0');
     return `${year}-${month}-${day}`;
+}
+
+// ── Статус номера (мигр. 902) ──────────────────────────────────────────────
+
+async function loadRoomStatuses(rooms) {
+    const dirtyRes = await Layout.db.from('residents').select('id, room_id').eq('needs_cleaning', true);
+    if (dirtyRes.error) console.error('Error loading needs_cleaning:', dirtyRes.error);
+    // Кто поменял статус — по карточке пользователя
+    const userIds = [...new Set(rooms.map(r => r.status_changed_by).filter(Boolean))];
+    const names = new Map();
+    if (userIds.length) {
+        const { data } = await Layout.db.from('vaishnavas')
+            .select('user_id, spiritual_name, first_name, last_name').in('user_id', userIds);
+        (data || []).forEach(v => names.set(v.user_id,
+            v.spiritual_name || `${v.first_name || ''} ${v.last_name || ''}`.trim()));
+    }
+    roomStatusMap = new Map(rooms.map(r => [r.id, {
+        status: r.status || 'active', number: r.number, at: r.status_changed_at,
+        by: names.get(r.status_changed_by) || '', dirtyResIds: new Set()
+    }]));
+    (dirtyRes.data || []).forEach(r => roomStatusMap.get(r.room_id)?.dirtyResIds.add(r.id));
+}
+
+// Подсказка у номера: «Ремонт — с 18 дек, 14:20, Радха · не убрано мест: 1»
+function roomStatusTitle(roomId, dirtyPlaces) {
+    const st = roomStatusMap.get(roomId);
+    if (!st) return '';
+    const parts = [];
+    if (st.status !== 'active') {
+        let line = roomStatusName(st.status);
+        if (st.at) line += ' — ' + tf('timeline_room_status_by', 'с %d, %u')
+            .replace('%d', formatTimestampShort(localStamp(st.at)))
+            .replace('%u', st.by || '—');
+        parts.push(line);
+    }
+    if (dirtyPlaces) parts.push(tf('timeline_room_dirty_places', 'не убрано мест: %n').replace('%n', dirtyPlaces));
+    return parts.join(' · ');
+}
+
+// Время смены статуса — настоящий timestamp (now()), показываем в местном времени
+function localStamp(ts) {
+    const d = new Date(ts);
+    const pad = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function openRoomStatusModal(roomId) {
+    if (!canEditTimeline()) return;
+    const st = roomStatusMap.get(roomId);
+    if (!st) return;
+    let dlg = document.getElementById('roomStatusModal');
+    if (!dlg) {
+        dlg = document.createElement('dialog');
+        dlg.id = 'roomStatusModal';
+        dlg.className = 'modal';
+        dlg.innerHTML = `<div class="modal-box max-w-xs">
+            <h3 class="font-bold text-lg mb-1" id="roomStatusTitle"></h3>
+            <div class="text-xs opacity-70 mb-3" id="roomStatusInfo"></div>
+            <div class="flex flex-col gap-2" id="roomStatusButtons"></div>
+            <div class="modal-action mt-3"><form method="dialog"><button class="btn btn-sm btn-ghost">${e(t('cancel'))}</button></form></div>
+        </div><form method="dialog" class="modal-backdrop"><button>close</button></form>`;
+        document.body.appendChild(dlg);
+        dlg.addEventListener('click', ev => {
+            const b = ev.target.closest('[data-room-status]');
+            if (b) setRoomStatus(dlg.dataset.roomId, b.dataset.roomStatus);
+        });
+    }
+    dlg.dataset.roomId = roomId;
+    const dirty = st.dirtyResIds.size;
+    document.getElementById('roomStatusTitle').textContent =
+        `${tf('timeline_room_status_change', 'Изменить статус')}: ${t('timeline_room')} ${st.number}`;
+    document.getElementById('roomStatusInfo').textContent = roomStatusTitle(roomId, dirty);
+    document.getElementById('roomStatusButtons').innerHTML = ROOM_STATUSES.map(s => {
+        const current = s === st.status;
+        return `<button type="button" class="btn btn-sm justify-start room-st-choice room-st-${s}${current ? ' btn-active font-bold' : ''}" data-room-status="${s}">
+            ${roomStatusIcon(s, 16)} ${e(roomStatusName(s))}${current ? ' ✓' : ''}</button>`;
+    }).join('');
+    dlg.showModal();
+}
+
+async function setRoomStatus(roomId, status) {
+    const st = roomStatusMap.get(roomId);
+    if (!st || !canEditTimeline()) return;
+    // «Готов» при неубранных местах — тоже действие: снимает отметки с мест
+    if (status === st.status && !(status === 'active' && st.dirtyResIds.size)) {
+        document.getElementById('roomStatusModal').close();
+        return;
+    }
+    const q = tf('timeline_room_status_confirm', 'Номер %s: поставить «%t»?')
+        .replace('%s', st.number).replace('%t', roomStatusName(status));
+    if (!confirm(q)) return;
+    if (status !== st.status) {
+        const { error } = await Layout.db.from('rooms').update({ status }).eq('id', roomId);
+        if (error) { Layout.handleError(error, tf('timeline_room_status_change', 'Изменить статус')); return; }
+    }
+    // Номер готов — значит убраны и все места
+    if (status === 'active' && st.dirtyResIds.size) {
+        const { error } = await Layout.db.from('residents').update({ needs_cleaning: false })
+            .in('id', [...st.dirtyResIds]);
+        if (error) { Layout.handleError(error, tf('timeline_room_status_change', 'Изменить статус')); return; }
+    }
+    document.getElementById('roomStatusModal').close();
+    await loadTimelineData();
+    renderTable();
+}
+
+async function markPlaceCleaned(roomId, resIds, bedLabel) {
+    const st = roomStatusMap.get(roomId);
+    const ids = String(resIds || '').split(',').filter(Boolean);
+    if (!st || !ids.length || !canEditTimeline()) return;
+    const q = tf('timeline_place_cleaned_confirm', 'Номер %s, место %b: убрано?')
+        .replace('%s', st.number).replace('%b', bedLabel);
+    if (!confirm(q)) return;
+    const { error } = await Layout.db.from('residents').update({ needs_cleaning: false }).in('id', ids);
+    if (error) { Layout.handleError(error, tf('timeline_place_dirty', 'Место не убрано')); return; }
+    await loadTimelineData();
+    renderTable();
+}
+
+// Заселение в неготовый номер (ВГ 18.12): бронировать можно, заселять — с подсказкой.
+// Ремонт/консервация — переспросить; не убран — только напомнить
+function roomCheckinGuard(roomId) {
+    const st = roomStatusMap.get(roomId);
+    if (!st) return true;
+    if (st.status === 'maintenance' || st.status === 'mothballed') {
+        return confirm(tf('timeline_checkin_room_blocked', 'Номер %s сейчас: %t. Всё равно заселить?')
+            .replace('%s', st.number).replace('%t', roomStatusName(st.status)));
+    }
+    if (st.status === 'dirty' || st.dirtyResIds.size) {
+        Layout.showNotification(tf('timeline_checkin_room_dirty', 'Номер %s ещё не убран').replace('%s', st.number), 'warning');
+    }
+    return true;
 }
 
 // «Жил — выселить»: бронь прошла, а «Заселить» не нажали. Заезд — день заезда 12:00,
@@ -4949,6 +5116,7 @@ async function convertToCheckin() {
     if (!canEditTimeline()) return;
 
     const res = currentResident.rawData;
+    if (!roomCheckinGuard(res.room_id)) return;
 
     // Если это бронирование с уже привязанным человеком (status='booked') —
     // просто меняем статус на confirmed без открытия формы
@@ -5356,9 +5524,18 @@ function renderTable() {
             const hiddenClass = buildingCollapsed ? 'collapsed' : '';
 
             // Заголовок номера — показываем сводку по занятости
+            const rst = roomStatusMap.get(room.id);
+            const rStatus = rst?.status || 'active';
+            const dirtyPlaces = room.beds.filter(b => b.dirty).length + (room.dirtyOrphans || 0);
             html += `<tr class="row-room ${hiddenClass}">`;
-            html += `<td class="sticky-col" data-action="toggle-room" data-id="${room.id}">`;
+            html += `<td class="sticky-col room-st-${rStatus}${dirtyPlaces ? ' has-dirty' : ''}" data-action="toggle-room" data-id="${room.id}" title="${e(roomStatusTitle(room.id, dirtyPlaces))}">`;
             html += `<span class="toggle-arrow ${roomArrowClass}">▼</span> ${t('timeline_room')} ${room.name}`;
+            const stShown = rStatus === 'active' && dirtyPlaces ? 'dirty' : rStatus;
+            // Значок рядом с номером, справа кнопка «Действие», под номером — что с ним (ВГ 18.12)
+            html += ` <span class="room-st-mark room-st-${stShown}">${roomStatusIcon(stShown)}</span>`;
+            if (canEditTimeline())
+                html += `<button type="button" class="room-st-action" data-action="room-status" data-room-id="${room.id}" title="${e(tf('timeline_room_status_change', 'Изменить статус'))}">${e(tf('timeline_room_action', 'Статус'))}</button>`;
+            if (stShown !== 'active') html += `<div class="room-st-sub room-st-${stShown}">(${e(roomStatusLabel(stShown))})</div>`;
             // Мероприятие с «Доп. кроватями» в видимом периоде (854) — кнопка поставить её в номер
             // У номера «2+1» своя доп. кровать — временная не нужна
             if (extraBedRetreat && !room.beds.some(b => b.isTempExtra || b.isExtra) && canEditTimeline())
@@ -5479,7 +5656,12 @@ function renderTable() {
             room.beds.forEach(bed => {
                 const bedLabel = bed.isExtra ? e(tf('timeline_extra_bed', 'Доп. кровать'))
                     : bed.name ? `${t('timeline_bed')} ${bed.name}` : '';
-                html += `<tr class="row-bed${bed.isExtra ? ' row-extra-bed' : ''} ${bedsHiddenClass}"><td class="sticky-col">${bedLabel}</td>`;
+                // Ремонт/консервация/«не убран» номера — и на местах; место после выезда — только своё
+                const bedSt = rStatus !== 'active' ? rStatus : bed.dirty ? 'dirty' : '';
+                const bedDirtyAct = bed.dirty && rStatus !== 'maintenance' && rStatus !== 'mothballed' && canEditTimeline()
+                    ? ` data-action="place-cleaned" data-room-id="${room.id}" data-res-ids="${(bed.dirtyIds || []).join(',')}" data-bed-label="${e(bed.isExtra ? tf('timeline_extra_bed', 'Доп. кровать') : (bed.name || '1'))}"` : '';
+                const bedTitle = bed.dirty ? ` title="${e(tf('timeline_place_dirty', 'Место не убрано после выезда'))}"` : '';
+                html += `<tr class="row-bed${bed.isExtra ? ' row-extra-bed' : ''} ${bedsHiddenClass}"><td class="sticky-col${bedSt ? ' room-st-' + bedSt : ''}${bedDirtyAct ? ' clickable' : ''}"${bedDirtyAct}${bedTitle}>${bedLabel}${bed.dirty ? ' ' + roomStatusIcon('dirty', 12) : ''}</td>`;
 
                 // Всегда рендерим все ячейки (DAYS_TO_SHOW * 2)
                 for (let col = 0; col < DAYS_TO_SHOW * 2; col++) {
@@ -5716,6 +5898,8 @@ function setupTimelineDelegation() {
                         el.dataset.extraBed === '1'
                     );
                     break;
+                case 'room-status': openRoomStatusModal(el.dataset.roomId); break;
+                case 'place-cleaned': markPlaceCleaned(el.dataset.roomId, el.dataset.resIds, el.dataset.bedLabel); break;
                 case 'add-extra-bed': {
                     // С первого дня мероприятия в видимом периоде, но не раньше сегодня (854)
                     const r = extraBedRetreat;

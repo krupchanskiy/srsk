@@ -144,7 +144,8 @@
                 <div>
                     <label class="label"><span class="label-text font-medium" data-i18n="room_status">Статус комнаты</span></label>
                     <select name="status" class="select select-bordered w-full">
-                        <option value="active" data-i18n="room_status_active">Активна</option>
+                        <option value="active" data-i18n="room_status_active">Готов</option>
+                        <option value="dirty" data-i18n="room_status_dirty">Не убран</option>
                         <option value="maintenance" data-i18n="room_status_maintenance">На ремонте</option>
                         <option value="mothballed" data-i18n="room_status_mothballed">Законсервирована</option>
                     </select>
@@ -336,6 +337,8 @@
                     ? `<span class="badge badge-warning badge-sm">${t('room_status_maintenance')}</span>`
                     : room.status === 'mothballed'
                     ? `<span class="badge badge-error badge-sm">${t('room_status_mothballed')}</span>`
+                    : room.status === 'dirty'
+                    ? `<span class="badge badge-info badge-sm">${t('room_status_dirty')}</span>`
                     : '';
 
                 return `

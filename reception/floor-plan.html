@@ -470,7 +470,7 @@
                 g.onclick = () => openRoomModal(room.id);
 
                 // Проверяем особые статусы (приоритет: уборка > ремонт > консервация)
-                const baseStatus = needsCleaning > 0 ? 'cleaning' :
+                const baseStatus = needsCleaning > 0 || room.status === 'dirty' ? 'cleaning' :
                                    room.status === 'maintenance' ? 'maintenance' :
                                    room.status === 'mothballed' ? 'mothballed' : null;
 

@@ -262,6 +262,36 @@
             color: #374151;
         }
 
+        /* Статус номера (мигр. 902, ВГ 18.12): заливка левого края номера и его мест */
+        .sticky-col.room-st-dirty { background: #dbeafe !important; }
+        .row-room .sticky-col.room-st-dirty:hover { background: #bfdbfe !important; }
+        .sticky-col.room-st-maintenance { background: #ead9c6 !important; }
+        .row-room .sticky-col.room-st-maintenance:hover { background: #dfc8ae !important; }
+        .sticky-col.room-st-mothballed { background: repeating-linear-gradient(45deg, #e5e7eb 0 6px, #f3f4f6 6px 12px) !important; }
+        .row-bed .sticky-col.room-st-dirty.clickable { cursor: pointer; }
+        .row-bed .sticky-col.room-st-dirty.clickable:hover { background: #bfdbfe !important; }
+        .room-st-icon { display: inline; vertical-align: -2px; }
+        .room-st-dirty .room-st-icon, .room-st-choice.room-st-dirty { color: #1d4ed8; }
+        .room-st-maintenance .room-st-icon, .room-st-choice.room-st-maintenance { color: #7c4a1e; }
+        .room-st-mothballed .room-st-icon, .room-st-choice.room-st-mothballed { color: #374151; }
+        .room-st-active .room-st-icon { color: #16a34a; }
+        /* Кнопка «Статус» у номера — справа, серая, одинаковая у всех */
+        .room-st-action { float: right; margin-top: 5px; height: 18px; padding: 0 6px; border-radius: 4px;
+            border: 1px solid #c4c8cf; background: #fff; font-size: 11px; font-weight: 400; line-height: 16px;
+            color: #4b5563; cursor: pointer; }
+        .room-st-action:hover { border-color: #6b7280; color: #111827; }
+        /* Подпись под кнопкой «Статус», по правому краю: «(на уборке)» / «(на ремонте)» / «на консервации» */
+        .room-st-sub { clear: both; text-align: right; font-size: 11px; font-weight: 400; line-height: 13px; margin: 1px 0 0; }
+        .row-room .sticky-col:has(.room-st-sub) { line-height: 20px; padding-top: 3px; padding-bottom: 4px; }
+        .row-room .sticky-col:has(.room-st-sub) .room-st-action { margin-top: 1px; }
+        .room-st-sub.room-st-dirty { color: #1d4ed8; }
+        .room-st-sub.room-st-maintenance { color: #7c4a1e; }
+        .room-st-sub.room-st-mothballed { color: #374151; }
+        .room-st-active.has-dirty .room-st-icon { color: #1d4ed8; }
+        .room-st-choice.room-st-dirty { background: #dbeafe; }
+        .room-st-choice.room-st-maintenance { background: #ead9c6; }
+        .room-st-choice.room-st-mothballed { background: repeating-linear-gradient(45deg, #e5e7eb 0 6px, #f3f4f6 6px 12px); }
+
         /* Плашка с буквами ретрита перед именем — только когда ретриты идут одновременно */
         .retreat-tag {
             flex: 0 0 auto;
@@ -1625,7 +1655,7 @@
     <script src="../js/arrival-time.js?v=2"></script>
     <script src="../js/group-booking.js?v=22"></script>
     <script src="../js/resident-delete-guard.js?v=1"></script>
-    <script src="../js/pages/timeline.js?v=148"></script>
+    <script src="../js/pages/timeline.js?v=154"></script>
 
 </body>
 </html>
