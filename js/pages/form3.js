@@ -13,7 +13,7 @@ const Form3 = (() => {
     let portalWin = null;
     const portalOn = () => !!(portalWin && !portalWin.closed);
     // «?» — подсказка при наведении (ВГ 15.12); показывает общий плавающий блок, чтобы таблица его не обрезала
-    const SKIP_TIP = 'Этого человека в Form III не регистрируем (например, гражданин Индии). Не встанет ни в подачу, ни в выписку. Снять — галочки в проживании в шахматке.';
+    const SKIP_TIP = 'Этого человека в Form III не регистрируем (например, гражданин Индии). Не встанет ни в подачу, ни в выписку. Вернуть — вкладка «Не подавать».';
     const ALREADY_TIP = 'Анкету этого приезда подавали раньше не через ШРСК. Номер впишите, если знаете.';
     const COPY_TIP = 'Запасной путь, если «Заполнить на портале» не работает: скопировать, потом на портале нажать закладку.';
     const q = text => `<span class="f3-q" data-q="${e(text)}">?</span>`;
@@ -48,6 +48,7 @@ const Form3 = (() => {
     let unknown = [];
     let submitted = [];
     let selfStay = [];    // живут сами по шахматке, место у нас не указано (ВГ 26.11)
+    let skipped = [];     // «Не подаём» / галочка «Не подавать прибытие» — вкладка «Не подавать» (ВГ 18.12)
     let buildings = [];   // здания с номерами — для «где живёт у нас»
 
     // ==================== ЗАГРУЗКА ====================
@@ -67,12 +68,12 @@ const Form3 = (() => {
         // «Самостоятельное проживание» (has_housing=false) тоже берём: Form III может подавать ШРСК (ВГ 26.11)
         const rows = res || [];
         const ids = [...new Set(rows.map(r => r.vaishnava_id))];
-        if (!ids.length) { people = []; unknown = []; submitted = []; selfStay = []; render(); return; }
+        if (!ids.length) { people = []; unknown = []; submitted = []; selfStay = []; skipped = []; render(); return; }
 
         // Все строки этих людей — чтобы склеить заезд, начавшийся раньше недели назад или продолжающийся дальше
         const [allRes, vs, docs, entries, blds] = await Promise.all([
             Layout.db.from('residents')
-                .select('id, vaishnava_id, check_in, check_out, arrival_time, departure_time, arrived_at, arrived_auto, has_housing, status, form3_skip_arrival, rooms(number, buildings(name_ru, name_en, name_hi)), retreats(name_ru, name_en, name_hi)')
+                .select('id, vaishnava_id, check_in, check_out, arrival_time, departure_time, arrived_at, arrived_auto, has_housing, status, form3_skip_arrival, form3_skip_checkout, category_id, resident_categories(name_ru, name_en, name_hi), rooms(number, buildings(name_ru, name_en, name_hi)), retreats(name_ru, name_en, name_hi)')
                 .in('vaishnava_id', ids).neq('status', 'cancelled').order('check_in'),
             Layout.db.from('vaishnavas')
                 .select('id, spiritual_name, first_name, last_name, citizenship, birth_date, gender, visa_type, visa_expiry, indian_phone, phone, email, photo_url, form3_photo_path')
@@ -94,7 +95,7 @@ const Form3 = (() => {
             m.get(r.vaishnava_id).push(r);
         });
 
-        people = []; unknown = []; submitted = []; selfStay = [];
+        people = []; unknown = []; submitted = []; selfStay = []; skipped = [];
         for (const vid of ids) {
             const v = byV.get(vid);
             if (!v) continue;
@@ -105,10 +106,10 @@ const Form3 = (() => {
                 const entry = entries.data.find(en => en.vaishnava_id === vid &&
                     (stay.rows.some(r => r.id === en.resident_id) ||
                      (en.arrival_date && en.arrival_date >= stay.check_in && en.arrival_date <= stay.check_out))) || null;
-                // «Не подавать прибытие в Form III» у проживания (849) — не висит в списке, если ещё не подан
-                if (!entry?.submitted_at && stay.rows.some(r => r.form3_skip_arrival)) continue;
                 const p = { v, doc: docByV.get(vid) || null, entry, stay };
                 if (v.citizenship === 'IND') continue;
+                // «Не подавать прибытие в Form III» у проживания (849) — не в «Подать», а во вкладке «Не подавать», пока живёт (ВГ 18.12)
+                if (!entry?.submitted_at && stay.rows.some(r => r.form3_skip_arrival)) { if (stay.check_out >= today) skipped.push(p); continue; }
                 // Без гражданства — только кто уже приехал: заезд сегодня без «Заселить» ещё не в списке (ВГ 16.12)
                 if (!v.citizenship) { if (!stay.self && (stay.check_in < today || stay.rows.some(r => r.arrived_at))) unknown.push(p); continue; }
                 p.arrival = arrivalOf(p);
@@ -122,6 +123,7 @@ const Form3 = (() => {
         submitted.sort((a, b) => (b.entry.submitted_at || '').localeCompare(a.entry.submitted_at || ''));
         unknown.sort((a, b) => nameOf(a.v).localeCompare(nameOf(b.v)));
         selfStay.sort((a, b) => nameOf(a.v).localeCompare(nameOf(b.v)));
+        skipped.sort((a, b) => nameOf(a.v).localeCompare(nameOf(b.v)));
         render();
     }
 
@@ -251,6 +253,7 @@ const Form3 = (() => {
         document.getElementById('cntUnknown').textContent = unknown.length ? `(${unknown.length})` : '';
         document.getElementById('cntSubmitted').textContent = submitted.length ? `(${submitted.length})` : '';
         document.getElementById('cntSelf').textContent = selfStay.length ? `(${selfStay.length})` : '';
+        document.getElementById('cntSkip').textContent = skipped.length ? `(${skipped.length})` : '';
 
         const overdue = people.filter(p => p.arrival.at.getTime() + 24 * HOUR < Date.now()).length;
         const parts = [];
@@ -266,6 +269,7 @@ const Form3 = (() => {
             document.getElementById('cntUnknown').textContent = `(${cntQ(unknown)} из ${unknown.length})`;
             document.getElementById('cntSubmitted').textContent = `(${cntQ(submitted)} из ${submitted.length})`;
             document.getElementById('cntSelf').textContent = `(${cntQ(selfStay)} из ${selfStay.length})`;
+            document.getElementById('cntSkip').textContent = `(${cntQ(skipped)} из ${skipped.length})`;
         }
         const ready = people.filter(p => !p.issues.length).length;
         const queueBar = portalOn()
@@ -287,6 +291,42 @@ const Form3 = (() => {
             : '<div class="opacity-60 p-4">Пока нет поданных анкет.</div>';
         document.getElementById('listSelf').innerHTML = selfStay.length ? (cntQ(selfStay) ? selfTable() : nothingFound)
             : '<div class="opacity-60 p-4">Нет иностранцев, которые по шахматке живут сами.</div>';
+        document.getElementById('listSkip').innerHTML = skipped.length ? (cntQ(skipped) ? skipTable() : nothingFound)
+            : '<div class="opacity-60 p-4">Сейчас нет живущих с отметкой «Не подаём».</div>';
+    }
+
+    // «Не подавать» (ВГ 18.12): кого не регистрируем — видно, и можно вернуть. Команда и волонтёры отдельно от гостей
+    const TEAM_CATS = ['10c4c929', 'cdb7a43e'];   // Команда, Волонтёр
+    function categoryOf(p) { return p.stay.rows[p.stay.rows.length - 1]; }
+    function isTeam(p) { return TEAM_CATS.some(c => (categoryOf(p).category_id || '').startsWith(c)); }
+    function skipTable() {
+        const block = (title, hint, list) => {
+            const rows = list.filter(matches).map(p => `<tr>
+                <td><a class="link" href="../vaishnavas/person.html?id=${e(p.v.id)}" target="_blank">${e(nameOf(p.v))}</a>
+                    <div class="text-xs opacity-70">${e(p.v.citizenship || 'гражданство не указано')} · ${e(placeOf(p))}</div></td>
+                <td class="text-sm">${e(categoryOf(p).resident_categories ? Layout.getName(categoryOf(p).resident_categories) : '—')}</td>
+                <td class="whitespace-nowrap">${fmtDate(p.stay.check_in)} → ${fmtDate(p.stay.check_out)}</td>
+                <td><button class="btn btn-xs btn-outline whitespace-nowrap" data-unskip="${skipped.indexOf(p)}" title="Снять галочки «Не подавать прибытие» и «Не выписывать» — человек уйдёт в «Подать»">Вернуть в подачу</button></td>
+            </tr>`).join('');
+            return `<h3 class="font-semibold mt-4 mb-1">${title} <span class="opacity-60 font-normal">(${list.filter(matches).length})</span></h3>
+                <p class="text-sm opacity-70 mb-2">${hint}</p>
+                ${rows ? `<div class="overflow-x-auto bg-base-100 rounded-lg"><table class="table table-sm">
+                <thead><tr><th>Человек</th><th>Категория</th><th>По шахматке</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
+                    : '<div class="opacity-60 px-4 py-2 text-sm">Никого.</div>'}`;
+        };
+        return `<p class="text-sm opacity-70">У этих людей в шахматке «Не подавать прибытие» (или нажали «Не подаём») — в Form III их не регистрируем и не выписываем. Если всё же нужно подать (например, вернулся из поездки) — «Вернуть в подачу».</p>`
+            + block('Команда и волонтёры', 'Живут подолгу; часто регистрируются в FRRO сами (RC/RP).', skipped.filter(isTeam))
+            + block('Гости', 'Приезжают разово — проверьте, точно ли не подаём.', skipped.filter(p => !isTeam(p)));
+    }
+
+    async function unskipArrival(p) {
+        if (!p || !confirm(`${nameOf(p.v)}: вернуть в подачу Form III?\n\nСнимутся галочки «Не подавать прибытие» и «Не выписывать» в проживании — человек появится в «Подать». Даты в шахматке не меняются.`)) return;
+        const { error } = await Layout.db.from('residents').update({ form3_skip_arrival: false, form3_skip_checkout: false })
+            .in('id', p.stay.rows.map(r => r.id));
+        if (error) { Layout.handleError(error, 'Вернуть в подачу'); return; }
+        Layout.showNotification(`${nameOf(p.v)}: возвращён в «Подать»`, 'success');
+        await load();
+        if (typeof Form3Checkout !== 'undefined') Form3Checkout.reload();
     }
 
     // Иностранцы с «Самостоятельным проживанием» в шахматке. Если на деле живут у нас — указать где, и они перейдут в «Подать»
@@ -729,7 +769,7 @@ const Form3 = (() => {
 
     // «Не подаём» (ВГ 12.12) — то же, что галочки в шахматке (849): не подавать прибытие и не выписывать
     async function skipArrival(p) {
-        if (!p || !confirm(`${nameOf(p.v)}: в Form III не регистрируем?\n\nУйдёт из списка «Подать» и не встанет в «Выписку». Снять — галочки в карточке проживания в шахматке.`)) return;
+        if (!p || !confirm(`${nameOf(p.v)}: в Form III не регистрируем?\n\nУйдёт из списка «Подать» во вкладку «Не подавать» и не встанет в «Выписку». Вернуть — там же, «Вернуть в подачу».`)) return;
         const { error } = await Layout.db.from('residents').update({ form3_skip_arrival: true, form3_skip_checkout: true })
             .in('id', p.stay.rows.map(r => r.id));
         if (error) { Layout.handleError(error, 'Не подаём'); return; }
@@ -1351,6 +1391,8 @@ const Form3 = (() => {
             if (al) { markAlready(people[+al.dataset.already]); return; }
             const sk = ev.target.closest('[data-skip]');
             if (sk) { const [k, i] = sk.dataset.skip.split(':'); skipArrival((k === 'unknown' ? unknown : people)[+i]); return; }
+            const us = ev.target.closest('[data-unskip]');
+            if (us) { unskipArrival(skipped[+us.dataset.unskip]); return; }
             const cp = ev.target.closest('[data-copy]');
             if (cp) { copyForPortal(people[+cp.dataset.copy]); return; }
             const fl = ev.target.closest('[data-fill]');
