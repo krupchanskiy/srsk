@@ -410,6 +410,28 @@ Deno.serve(async (req) => {
     });
   }
 
+  // ---------- /мои — выписка держателя (898, ВГ 18.12.2026) ----------
+  // Одно сообщение, период меняется кнопками (editMessageText): календарный месяц
+  // с «◀ прошлый» или всё время. Переключать может любой — выписка остаётся того,
+  // кто её запросил (его id в callback_data).
+  const МЕСЯЦЫ = ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"];
+  async function myStatement(chatId: number, personId: string, offset: number | null, messageId?: number, replyTo?: number) {
+    const { data: r } = await supa.rpc("tg_my_statement", { p_chat: chatId, p_person: personId, p_month_offset: offset });
+    if (!r?.ok) return;
+    const keyboard: any[] = [];
+    if (offset !== null) {
+      const from = new Date(String(r.month_from).slice(0, 10) + "T00:00:00");
+      const row = [{ text: `◀ ${МЕСЯЦЫ[(from.getMonth() + 11) % 12]}`, callback_data: `my:${offset - 1}:${personId}` }];
+      if (offset < 0) row.push({ text: `${МЕСЯЦЫ[(from.getMonth() + 1) % 12]} ▶`, callback_data: `my:${offset + 1}:${personId}` });
+      keyboard.push(row, [{ text: "Всё время", callback_data: `my:a:${personId}` }]);
+    } else {
+      keyboard.push([{ text: "Этот месяц", callback_data: `my:0:${personId}` }]);
+    }
+    const body = { chat_id: chatId, parse_mode: "HTML", text: r.text, reply_markup: { inline_keyboard: keyboard } };
+    if (messageId) await tg("editMessageText", { ...body, message_id: messageId });
+    else await tg("sendMessage", { ...body, reply_to_message_id: replyTo });
+  }
+
   // Нажать «Изменить / Удалить» может автор заявки и казначей
   async function canAuthorEdit(s: any, cq: any): Promise<boolean> {
     if (s?.tg_user_id === cq.from.id) return true;
@@ -444,6 +466,16 @@ Deno.serve(async (req) => {
     // Чат счетов ИП (800): свои кнопки, свои ответы на нажатие
     if (action === "ip") {
       await ipHandleCallback({ supa, tg, esc, parseMoney, looksLikeList }, cq, parts);
+      return new Response("ok");
+    }
+
+    // /мои: смена периода (898)
+    if (action === "my") {
+      const off = parts[1] === "a" ? null : Number(parts[1]);
+      if (parts[2] && (off === null || Number.isInteger(off))) {
+        await myStatement(msg.chat.id, parts[2], off, msg.message_id);
+      }
+      await tg("answerCallbackQuery", { callback_query_id: cq.id });
       return new Response("ok");
     }
 
@@ -870,6 +902,25 @@ Deno.serve(async (req) => {
       // «: 0» — раскрывать нечего, кнопка не нужна
       ...(txt && !/: 0<\/b>$/.test(txt) ? { reply_markup: detailKeyboard("arr", true, iso, dir) } : {}),
     });
+    return new Response("ok");
+  }
+
+  // ---------- /мои — выписка держателя (898). Пока только в чатах с «На руках» по людям (проба — Кафе) ----------
+  if (/^\/(my|мои)(@\S+)?(\s|$)/i.test(text)) {
+    const { data: pilot } = await supa.rpc("tg_chat_money_by_holder", { p_chat: m.chat.id });
+    if (!pilot) {
+      await tg("sendMessage", { chat_id: m.chat.id, reply_to_message_id: m.message_id,
+        text: "Команда /мои пока работает только в чате Кафе." });
+      return new Response("ok");
+    }
+    const { data: rows } = await supa.rpc("tg_resolve_user", { p_user: m.from.id, p_username: m.from.username ?? null });
+    const who = Array.isArray(rows) ? rows[0] : rows;
+    if (!who?.vaishnava_id) {
+      await tg("sendMessage", { chat_id: m.chat.id, reply_to_message_id: m.message_id,
+        text: "Не знаю, кто вы: Telegram не привязан к профилю. Откройте свой профиль на in.rupaseva.com и нажмите «Привязать Telegram»." });
+      return new Response("ok");
+    }
+    await myStatement(m.chat.id, who.vaishnava_id, 0, undefined, m.message_id);
     return new Response("ok");
   }
 
