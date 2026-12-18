@@ -449,6 +449,18 @@ Deno.serve(async (req) => {
     else await tg("sendMessage", { ...body, reply_to_message_id: replyTo });
   }
 
+  // ---------- /сводка — месяц по департаменту (900, ВГ 18.12.2026), кнопки ◀ месяц ▶ ----------
+  async function deptSummary(chatId: number, offset: number, messageId?: number, replyTo?: number) {
+    const { data: r } = await supa.rpc("tg_dept_summary", { p_chat: chatId, p_month_offset: offset });
+    if (!r?.ok) return;
+    const from = new Date(String(r.month_from).slice(0, 10) + "T00:00:00");
+    const row = [{ text: `◀ ${МЕСЯЦЫ[(from.getMonth() + 11) % 12]}`, callback_data: `sv:${offset - 1}` }];
+    if (offset < 0) row.push({ text: `${МЕСЯЦЫ[(from.getMonth() + 1) % 12]} ▶`, callback_data: `sv:${offset + 1}` });
+    const body = { chat_id: chatId, parse_mode: "HTML", text: r.text, reply_markup: { inline_keyboard: [row] } };
+    if (messageId) await tg("editMessageText", { ...body, message_id: messageId });
+    else await tg("sendMessage", { ...body, reply_to_message_id: replyTo });
+  }
+
   // Нажать «Изменить / Удалить» может автор заявки и казначей
   async function canAuthorEdit(s: any, cq: any): Promise<boolean> {
     if (s?.tg_user_id === cq.from.id) return true;
@@ -492,6 +504,14 @@ Deno.serve(async (req) => {
       if (parts[2] && (v === "a" || v === "s" || Number.isInteger(Number(v)))) {
         await myStatement(msg.chat.id, parts[2], v, msg.message_id);
       }
+      await tg("answerCallbackQuery", { callback_query_id: cq.id });
+      return new Response("ok");
+    }
+
+    // /сводка: смена месяца (900)
+    if (action === "sv") {
+      const off = Number(parts[1]);
+      if (Number.isInteger(off) && off <= 0) await deptSummary(msg.chat.id, off, msg.message_id);
       await tg("answerCallbackQuery", { callback_query_id: cq.id });
       return new Response("ok");
     }
@@ -964,6 +984,18 @@ Deno.serve(async (req) => {
       return new Response("ok");
     }
     await myStatement(m.chat.id, who.vaishnava_id, "s", undefined, m.message_id);
+    return new Response("ok");
+  }
+
+  // ---------- /сводка — месяц по департаменту (900). Пока только в чатах с «На руках» по людям (Кафе) ----------
+  if (/^\/(summary|сводка)(@\S+)?(\s|$)/i.test(text)) {
+    const { data: pilot } = await supa.rpc("tg_chat_money_by_holder", { p_chat: m.chat.id });
+    if (!pilot) {
+      await tg("sendMessage", { chat_id: m.chat.id, reply_to_message_id: m.message_id,
+        text: "Команда /сводка пока работает только в чате Кафе." });
+      return new Response("ok");
+    }
+    await deptSummary(m.chat.id, 0, undefined, m.message_id);
     return new Response("ok");
   }
 
