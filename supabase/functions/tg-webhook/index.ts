@@ -410,22 +410,39 @@ Deno.serve(async (req) => {
     });
   }
 
-  // ---------- /мои — выписка держателя (898, ВГ 18.12.2026) ----------
-  // Одно сообщение, период меняется кнопками (editMessageText): календарный месяц
-  // с «◀ прошлый» или всё время. Переключать может любой — выписка остаётся того,
-  // кто её запросил (его id в callback_data).
+  // ---------- /мои — выписка держателя (898–899, ВГ 18.12.2026) ----------
+  // Одно сообщение, период меняется кнопками (editMessageText): «С последней сверки»
+  // (по умолчанию, если сверка была), календарный месяц с «◀ прошлый», всё время.
+  // Переключать может любой — выписка остаётся того, кто её запросил (id в callback_data);
+  // «🧮 Сверить» — только он сам.
+  // view: "s" — с последней сверки, "a" — всё время, число — месяц (0 текущий, −1 прошлый…)
   const МЕСЯЦЫ = ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"];
-  async function myStatement(chatId: number, personId: string, offset: number | null, messageId?: number, replyTo?: number) {
-    const { data: r } = await supa.rpc("tg_my_statement", { p_chat: chatId, p_person: personId, p_month_offset: offset });
+  const ВАЛЮТА: Record<string, string> = { INR: "₹", RUB: "₽", USD: "$", EUR: "€" };
+  async function myStatement(chatId: number, personId: string, view: string, messageId?: number, replyTo?: number) {
+    const offset = view === "a" || view === "s" ? null : Number(view);
+    const { data: r } = await supa.rpc("tg_my_statement", {
+      p_chat: chatId, p_person: personId, p_month_offset: view === "s" ? 0 : offset, p_since_reconcile: view === "s",
+    });
     if (!r?.ok) return;
+    const btn = (text: string, v: string) => ({ text, callback_data: `my:${v}:${personId}` });
     const keyboard: any[] = [];
-    if (offset !== null) {
+    if (r.mode === "month") {
+      const off = offset ?? 0;
       const from = new Date(String(r.month_from).slice(0, 10) + "T00:00:00");
-      const row = [{ text: `◀ ${МЕСЯЦЫ[(from.getMonth() + 11) % 12]}`, callback_data: `my:${offset - 1}:${personId}` }];
-      if (offset < 0) row.push({ text: `${МЕСЯЦЫ[(from.getMonth() + 1) % 12]} ▶`, callback_data: `my:${offset + 1}:${personId}` });
-      keyboard.push(row, [{ text: "Всё время", callback_data: `my:a:${personId}` }]);
+      const row = [btn(`◀ ${МЕСЯЦЫ[(from.getMonth() + 11) % 12]}`, String(off - 1))];
+      if (off < 0) row.push(btn(`${МЕСЯЦЫ[(from.getMonth() + 1) % 12]} ▶`, String(off + 1)));
+      keyboard.push(row, [...(r.has_recon ? [btn("С последней сверки", "s")] : []), btn("Всё время", "a")]);
+    } else if (r.mode === "all") {
+      keyboard.push([...(r.has_recon ? [btn("С последней сверки", "s")] : []), btn("Этот месяц", "0")]);
     } else {
-      keyboard.push([{ text: "Этот месяц", callback_data: `my:0:${personId}` }]);
+      keyboard.push([btn("Этот месяц", "0"), btn("Всё время", "a")]);
+    }
+    const curs: string[] = r.currencies ?? [];
+    if (curs.length) {
+      keyboard.push(curs.map((c) => ({
+        text: curs.length > 1 ? `🧮 Сверить ${ВАЛЮТА[c] ?? c}` : "🧮 Сверить",
+        callback_data: `rs:${c}:${personId}`,
+      })));
     }
     const body = { chat_id: chatId, parse_mode: "HTML", text: r.text, reply_markup: { inline_keyboard: keyboard } };
     if (messageId) await tg("editMessageText", { ...body, message_id: messageId });
@@ -469,12 +486,38 @@ Deno.serve(async (req) => {
       return new Response("ok");
     }
 
-    // /мои: смена периода (898)
+    // /мои: смена периода (898–899)
     if (action === "my") {
-      const off = parts[1] === "a" ? null : Number(parts[1]);
-      if (parts[2] && (off === null || Number.isInteger(off))) {
-        await myStatement(msg.chat.id, parts[2], off, msg.message_id);
+      const v = parts[1];
+      if (parts[2] && (v === "a" || v === "s" || Number.isInteger(Number(v)))) {
+        await myStatement(msg.chat.id, parts[2], v, msg.message_id);
       }
+      await tg("answerCallbackQuery", { callback_query_id: cq.id });
+      return new Response("ok");
+    }
+
+    // /мои: «🧮 Сверить» (899) — только сам держатель; дальше ждём от него сумму числом
+    if (action === "rs") {
+      const { data: st } = await supa.rpc("tg_reconcile_start", {
+        p_chat: msg.chat.id, p_tg_user: cq.from.id, p_person: parts[2], p_currency: parts[1],
+      });
+      if (!st?.ok) {
+        await tg("answerCallbackQuery", {
+          callback_query_id: cq.id, show_alert: true,
+          text: st?.error === "not_owner"
+            ? "Это не ваша выписка: сверить может только тот, у кого эти деньги на руках."
+            : "Не получилось начать сверку.",
+        });
+        return new Response("ok");
+      }
+      const sent = await tg("sendMessage", {
+        chat_id: msg.chat.id, reply_to_message_id: msg.message_id, parse_mode: "HTML",
+        ...(msg.message_thread_id ? { message_thread_id: msg.message_thread_id } : {}),
+        text: `🧮 ${esc(st.person_name ?? "")}, пересчитайте, пожалуйста, деньги ${esc(st.department ?? "")} на руках `
+            + `и напишите сумму одним числом, например: <b>12 500</b>`,
+      });
+      const pid = sent?.result?.message_id;
+      if (pid) await supa.rpc("tg_reconcile_set_prompt", { p_chat: msg.chat.id, p_tg_user: cq.from.id, p_message_id: pid });
       await tg("answerCallbackQuery", { callback_query_id: cq.id });
       return new Response("ok");
     }
@@ -920,8 +963,29 @@ Deno.serve(async (req) => {
         text: "Не знаю, кто вы: Telegram не привязан к профилю. Откройте свой профиль на in.rupaseva.com и нажмите «Привязать Telegram»." });
       return new Response("ok");
     }
-    await myStatement(m.chat.id, who.vaishnava_id, 0, undefined, m.message_id);
+    await myStatement(m.chat.id, who.vaishnava_id, "s", undefined, m.message_id);
     return new Response("ok");
+  }
+
+  // ---------- сверка: сумма числом после «🧮 Сверить» (899) ----------
+  // Только сообщение из одного числа (можно со знаком валюты) — трату «овощи 500» не перехватываем.
+  // Ожидания нет или оно старше 30 минут — сообщение идёт дальше как обычно.
+  if (/^\s*\d[\d\s\u00A0\u202F.,]*\s*(₹|₽|\$|€|rs\.?|inr|rub|руп\S*|руб\S*)?\s*$/i.test(text)) {
+    const amount = /^\s*0+\s*$/.test(text) ? 0 : parseMoney(text)?.amount;
+    if (amount != null) {
+      const { data: rec } = await supa.rpc("tg_reconcile_submit", { p_chat: m.chat.id, p_tg_user: m.from.id, p_amount: amount });
+      if (rec?.ok) {
+        if (rec.prompt_message_id) await tg("deleteMessage", { chat_id: m.chat.id, message_id: rec.prompt_message_id });
+        await tg("sendMessage", { chat_id: m.chat.id, reply_to_message_id: m.message_id, parse_mode: "HTML", text: rec.text });
+        if (rec.treasurer_tg && rec.treasurer_text) {
+          // в личку — без темы группы (tg() иначе подставит message_thread_id)
+          const thread = replyThread; replyThread = undefined;
+          await tg("sendMessage", { chat_id: rec.treasurer_tg, parse_mode: "HTML", text: rec.treasurer_text });
+          replyThread = thread;
+        }
+        return new Response("ok");
+      }
+    }
   }
 
   // ---------- /balance — остаток департамента (запрос ВГ, 25.07.2026) ----------
