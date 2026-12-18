@@ -729,7 +729,10 @@ const Form3Checkout = (() => {
                 const it = prevVisitOf(r);
                 // живёт не у нас, Form III подаём мы (891) — не расхождение, пока не вписан выезд
                 // выезд уже вписан (дата, время, «куда») — разобран, стоит в очереди на выписку, не расхождение (ВГ 16.12)
+                // проживание с «Не выписывать в Form III» (849) — живёт у нас, анкета висит намеренно (ВГ 18.12, Анантаджит)
+                const keep = outside.some(o => o.en.form3_id === r.id && !o.en.lives_outside);
                 if (pastDone(kn)) out.done.push({ r });
+                else if (keep) out.live.push({ r });
                 else if (it) out.prev.push({ r, it }); else if (kn?.lives_outside) out.outside.push({ r }); else if (kn) out.old.push({ r }); else out.unknown.push({ r });
             }
         }
