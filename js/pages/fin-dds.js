@@ -11,7 +11,7 @@ const OP_TYPES = ['payment', 'refund', 'transfer', 'expense', 'income', 'donatio
 
 // request_id живёт от открытия формы до успешного сохранения:
 // повтор после сетевой ошибки уходит с тем же UUID (идемпотентность)
-const requestIds = { expense: null, income: null, transfer: null, transferExpense: null, reversal: null, realloc: null };
+const requestIds = { expense: null, income: null, transfer: null, reversal: null, realloc: null };
 let expenseRowSeq = 0;
 let opsById = {};   // операции общей ленты (для кнопки сторно в развороте)
 
@@ -2333,7 +2333,7 @@ async function submitTransfer(ev) {
         return;
     }
 
-    const res = await FinUtils.rpc('fin_create_transfer', {
+    const transfer = {
         request_id: requestIds.transfer,
         occurred_on: дата,
         source_account_id: source,
@@ -2345,58 +2345,38 @@ async function submitTransfer(ev) {
             ? (комментарий ? `${комментарий} — ` : '') + trPayMonthText(trPay.rows[0].month) : комментарий,
         ...(держатель ? { target_holder_person_id: держатель } : {}),
         ...(сКого ? { source_holder_person_id: сКого } : {})
+    };
+
+    // Деньги ушли сразу поставщику: выдача и расход получателя — одной операцией (908),
+    // в учёте это «Траты других департаментов», ни у кого из держателей на руках не было
+    const expense = (amount, comment) => ({
+        request_id: FinUtils.newRequestId(),
+        occurred_on: дата,
+        comment,
+        rows: [{
+            id: FinUtils.newRequestId(),
+            account_id: target,
+            amount,
+            category_id: категория,
+            cost_center_id: null,
+            object_id: document.getElementById('trSpentObject').value || null,
+            contractor_id: null,
+            payment_channel: null
+        }]
     });
+    let res;
+    if (spent) {
+        const expenses = oneOff
+            // По расходу на каждый месяц: «<комментарий> — за октябрь 2026» (ВГ 27.11)
+            ? trPay.rows.map(r => expense(r.amount, (комментарий ? `${комментарий} — ` : '') + trPayMonthText(r.month)))
+            : [expense(differ ? document.getElementById('trTargetAmount').value
+                              : document.getElementById('trAmount').value, комментарий)];
+        res = await FinUtils.rpc('fin_create_transfer_spent', { transfer, expenses });
+    } else {
+        res = await FinUtils.rpc('fin_create_transfer', transfer);
+    }
     if (!FinUtils.handleResult(res)) return;
     requestIds.transfer = null;
-
-    // Деньги ушли сразу поставщику: тем же действием списываем их со счёта получателя
-    if (oneOff) {
-        // По расходу на каждый месяц: «<комментарий> — за октябрь 2026» (ВГ 27.11)
-        let failed = false;
-        for (const r of trPay.rows) {
-            const expRes = await FinUtils.rpc('fin_create_expense', {
-                request_id: FinUtils.newRequestId(),
-                occurred_on: дата,
-                comment: (комментарий ? `${комментарий} — ` : '') + trPayMonthText(r.month),
-                rows: [{
-                    id: FinUtils.newRequestId(),
-                    account_id: target,
-                    amount: r.amount,
-                    category_id: категория,
-                    cost_center_id: null,
-                    object_id: document.getElementById('trSpentObject').value || null,
-                    contractor_id: null,
-                    payment_channel: null
-                }]
-            });
-            if (!FinUtils.handleResult(expRes)) { failed = true; break; }
-        }
-        if (failed) Layout.showNotification(t('fin_transfer_spent_failed'), 'warning');
-    } else if (spent) {
-        requestIds.transferExpense = requestIds.transferExpense || FinUtils.newRequestId();
-        const сумма = differ ? document.getElementById('trTargetAmount').value
-                             : document.getElementById('trAmount').value;
-        const expRes = await FinUtils.rpc('fin_create_expense', {
-            request_id: requestIds.transferExpense,
-            occurred_on: дата,
-            comment: комментарий,
-            rows: [{
-                id: FinUtils.newRequestId(),
-                account_id: target,
-                amount: сумма,
-                category_id: категория,
-                cost_center_id: null,
-                object_id: document.getElementById('trSpentObject').value || null,
-                contractor_id: null,
-                payment_channel: null
-            }]
-        });
-        // Перевод уже прошёл — если расход не удался, человек должен об этом знать
-        if (!FinUtils.handleResult(expRes)) {
-            Layout.showNotification(t('fin_transfer_spent_failed'), 'warning');
-        }
-        requestIds.transferExpense = null;
-    }
 
     document.getElementById('transferModal').close();
     highlightNext = true;
