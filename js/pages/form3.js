@@ -324,7 +324,7 @@ const Form3 = (() => {
                     ${kind !== 'submit' || issues.length ? ''
                         : portalOn() ? `<button class="btn btn-sm btn-primary mt-1 whitespace-nowrap" data-fill="${i}" title="Заполнить анкету этого человека на портале">Заполнить на портале</button>${q('Анкета заполнится на портале сама. Проверьте дату и время заезда → Next → закладка ещё раз (фото) → Next → Submit → сразу закладка ещё раз (номер уйдёт в ШРСК).')}`
                         : inSideWindow() ? `<button class="btn btn-sm btn-primary mt-1 whitespace-nowrap" data-copy="${i}" title="Скопировать данные — потом на портале закладка «ШРСК → Form III»">Скопировать</button>` : ''}</td>
-                <td class="whitespace-nowrap">${fmtDate(p.stay.check_in)}${p.arrival.time ? ' ' + e(p.arrival.time) : ''} → ${fmtDate(expectedCheckout(p))}</td>
+                <td class="whitespace-nowrap">${fmtDate(p.arrival.date)}${p.arrival.time ? ' ' + e(p.arrival.time) : ''} → ${fmtDate(expectedCheckout(p))}</td>
                 <td>${kind === 'submit' ? deadlineBadge(p) : ''}</td>
                 ${kind === 'submit' ? `<td><button class="btn btn-xs btn-ghost whitespace-nowrap" data-already="${i}" title="Анкета уже подана на портале раньше — убрать из списка">Уже подана</button>${q(ALREADY_TIP)}
                     <button class="btn btn-xs btn-ghost whitespace-nowrap" data-skip="people:${i}" title="Этого человека в Form III не регистрируем (как галочка «Не подавать прибытие» в шахматке) — не встанет и в выписку">Не подаём</button>${q(SKIP_TIP)}</td>` : '<td></td>'}
