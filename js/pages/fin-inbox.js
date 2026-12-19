@@ -893,7 +893,7 @@ function splitRowHtml(amount, categoryId, objectId, deptId) {
         <div class="flex items-center gap-2 min-w-0">
             <input type="number" class="input input-bordered input-sm w-24 shrink-0 font-mono" step="0.01" min="0.01"
                    value="${amount ?? ''}" data-split-amount>
-            <select class="select select-bordered select-sm flex-1 min-w-0" data-split-cat>${outCategoryOptions(categoryId)}</select>
+            <select class="select select-bordered select-sm flex-1 min-w-0" data-split-cat required><option value="">— выберите статью —</option>${outCategoryOptions(categoryId)}</select>
             <select class="select select-bordered select-sm flex-1 min-w-0" data-split-object>${FinUtils.objectOptions(objectId)}</select>
             <button type="button" class="btn btn-ghost btn-sm shrink-0 text-error" data-split-remove
                     aria-label="${t('delete')}">✕</button>
@@ -1117,9 +1117,10 @@ function openSplit(id) {
     document.querySelectorAll('#splitRows [data-split-row]').forEach(maybeSuggestSplitObject);
     document.querySelectorAll('#splitRows [data-split-row]').forEach(syncSplitPayrollField);
     document.getElementById('splitRows').dataset.currency = splitDraft.currency || 'INR';
+    delete document.getElementById('splitRows').dataset.guessId;
     FinUtils.refreshCategoryHints(document.getElementById('splitRows'));
     document.getElementById('splitModal').showModal();
-    if (!splitDraft.category_id) suggestSplitCategory(splitDraft);
+    suggestSplitCategory(splitDraft);
 }
 
 // Статья не выбрана в чате — подсказываем по словам заявки (925); если человек
@@ -1127,9 +1128,8 @@ function openSplit(id) {
 async function suggestSplitCategory(draft) {
     const g = await FinUtils.guessCategory(draft.raw_text, draft.department_id);
     const sel = document.querySelector('#splitRows [data-split-row] [data-split-cat]');
-    if (!g || !sel || splitDraft !== draft || sel.dataset.touched) return;
-    sel.value = g.category_id;
-    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    if (!g || !sel || splitDraft !== draft) return;
+    FinUtils.offerCategory(document.getElementById('splitRows'), g, sel);
 }
 
 async function submitSplit(ev) {
@@ -1278,9 +1278,8 @@ async function suggestRefineCategory(draft) {
     const code = FinUtils.refs.categories.find(c => c.id === before)?.code;
     if (SPECIAL_GUESS.includes(code)) return;
     const g = await FinUtils.guessCategory(draft.raw_text, refineCostDept());
-    if (!g || refineDraft !== draft || sel.value !== before || sel.dataset.touched) return;
-    sel.value = g.category_id;
-    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    if (!g || refineDraft !== draft || sel.value !== before) return;
+    FinUtils.offerCategory(document.getElementById('refineRows'), g, sel);
 }
 
 // Кафе платит людям за конкретный ретрит, а не оклад: там «зп» — это
@@ -1439,6 +1438,7 @@ function openRefine(id) {
     syncAllRefinePayrollFields();
     refineRows().forEach(guessLaborByPayroll);
     document.getElementById('refineRows').dataset.currency = refineDraft.currency || 'INR';
+    delete document.getElementById('refineRows').dataset.guessId;
     FinUtils.refreshCategoryHints(document.getElementById('refineRows'));
     document.getElementById('refineModal').showModal();
     suggestRefineCategory(refineDraft);

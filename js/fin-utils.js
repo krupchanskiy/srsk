@@ -601,6 +601,12 @@ FinUtils.showCategoryHint = function (sel) {
     if (c && FinUtils.isCapitalCandidate(c.code, amount, currency)) {
         parts.push(`<span class="text-amber-700">⚠ От 20 000 ₹ — если это техника на годы, выберите «Капитальное оборудование».</span>`);
     }
+    // Статья не совпадает со словами заявки — предлагаем заменить (ВГ 19.12.2026)
+    const gh = sel.closest('[data-guess-id]')?.dataset;
+    if (gh && sel.value && sel.value !== gh.guessId && refs.categories.some(x => x.id === gh.guessId)) {
+        parts.push(`<span class="text-amber-700">⚠ По словам заявки похоже на «${e(gh.guessName)}» (слово «${e(gh.guessWord)}»).</span>
+            <button type="button" class="btn btn-xs btn-warning ml-1" data-cat-swap="${e(gh.guessId)}">Заменить</button>`);
+    }
     box.innerHTML = parts.join('<br>');
     box.classList.toggle('hidden', !parts.length);
 };
@@ -616,6 +622,27 @@ document.addEventListener('change', ev => {
 });
 document.addEventListener('input', ev => {
     if (ev.target.matches?.(CAT_AMOUNT)) FinUtils.showCategoryHint(ev.target.closest(CAT_ROW)?.querySelector(CAT_SELECT));
+});
+
+// Подсказка по словам: пустой выбор — подставляем сами; уже выбрано другое —
+// под выбором «похоже на … — Заменить», решает человек
+FinUtils.offerCategory = function (container, g, sel) {
+    Object.assign(container.dataset, { guessId: g.category_id, guessName: g.name, guessWord: g.word });
+    if (!sel.value && !sel.dataset.touched) {
+        sel.value = g.category_id;
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+    } else {
+        FinUtils.showCategoryHint(sel);
+    }
+};
+document.addEventListener('click', ev => {
+    const btn = ev.target.closest('[data-cat-swap]');
+    if (!btn) return;
+    const sel = btn.closest('.cat-hint')?.parentElement?.querySelector(CAT_SELECT);
+    if (!sel) return;
+    sel.value = btn.dataset.catSwap;
+    sel.dataset.touched = '1';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
 });
 
 // Угадать статью по тексту (925): [{ category_id, code, name, hint, word, allowed }]
