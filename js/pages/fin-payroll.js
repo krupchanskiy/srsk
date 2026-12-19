@@ -188,7 +188,6 @@ function rowHtml(g) {
             <div class="payroll-actions">
                 <button type="button" class="btn btn-primary btn-xs" data-pay="${g.payPositionId}">${t(tracks ? 'fin_payroll_pay' : 'fin_payroll_adhoc_pay')}</button>
                 ${g.housing_amount != null || hasHousingDue(g) ? `<button type="button" class="btn btn-outline btn-xs" data-pay-housing="${g.payPositionId}">${e(tr('fin_payroll_pay_housing', 'Оплатить жильё отдельно'))}</button>` : '<span></span>'}
-                ${g.is_current ? `<button type="button" class="btn btn-outline btn-xs" data-accrue="${g.current.id}">${t('fin_payroll_accrue')}</button>` : '<span></span>'}
             </div>
         </td>
     </tr>
@@ -467,6 +466,87 @@ function groupByPosition(positionId) {
     return groups.find(x => x.positions.some(p => p.id === positionId));
 }
 
+// ---------- Без оклада: «Всего за месяц» + «Выдать сейчас» (ВГ 19.12) ----------
+// Действующая позиция без оклада — сумму за месяц называют каждый раз
+function isNoSalaryNow(g) {
+    return !!g.current && g.current.salary_amount == null;
+}
+
+// Начислено за месяц (по всем позициям человека в департаменте)
+function monthAccrued(g, k) {
+    return round2(g.accruals.filter(a => monthKey(a.period) === k).reduce((s, a) => s + Number(a.amount), 0));
+}
+
+// Уже выдано за месяц: [{ on, amount }] по проведённым выплатам
+function monthPaidList(g, k, exceptId) {
+    const out = [];
+    for (const p of g.payments) {
+        if (p.is_reversed || p.id === exceptId) continue;
+        for (const x of p.periods || []) if (monthKey(x.period) === k) out.push({ on: p.occurred_on, amount: Number(x.amount) });
+    }
+    return out.sort((a, b) => a.on.localeCompare(b.on));
+}
+
+// Строка месяца: «Всего» = уже начисленное, «Выдать» = остаток к выдаче
+function noSalaryRow(g, k) {
+    const total = monthAccrued(g, k);
+    const paid = round2(monthPaidList(g, k, null).reduce((s, x) => s + x.amount, 0));
+    const left = round2(total - paid);
+    return { month: k, total: total > 0 ? total : null, amount: left > 0.005 ? left : null, touched: false };
+}
+
+// Кнопки внизу окна и пояснения к ним — что каждая делает
+function setupPayButtons(g, withTotal) {
+    document.getElementById('payAccrueOnly').classList.toggle('hidden', !g.is_current);
+    const hint = document.getElementById('payPeriodsHint');
+    hint.classList.toggle('hidden', !withTotal);
+    hint.innerHTML = withTotal
+        ? `<div><b>${e(tr('fin_payroll_total_month', 'Всего за месяц'))}</b> — ${e(tr('fin_payroll_total_month_hint', 'сколько человеку положено за этот месяц. Это и есть начисление.'))}</div>
+           <div><b>${e(tr('fin_payroll_give_now', 'Выдать сейчас'))}</b> — ${e(tr('fin_payroll_give_now_hint', 'сколько отдаёте сегодня. Считается само: всего минус уже выданное.'))}</div>
+           <div>${e(tr('fin_payroll_total_empty_hint', '«Всего» пусто — деньги выдаются в долг (аванс); начислите позже, и аванс зачтётся.'))}</div>`
+        : '';
+    const b = s => `<b>${e(s)}</b>`;
+    document.getElementById('payButtonsHint').innerHTML = `
+        <div>${b(tr('fin_payroll_pay_btn', 'Выплатить'))} — ${e(withTotal
+            ? tr('fin_payroll_pay_btn_hint_total', 'отдаёте деньги сейчас. Начисление за месяц запишется само из «Всего за месяц».')
+            : tr('fin_payroll_pay_btn_hint', 'отдаёте деньги сейчас. Сначала гасится начисленное; что сверх — аванс, его закроет следующее начисление оклада.'))}</div>
+        ${g.is_current ? `<div>${b(tr('fin_payroll_accrue_only', 'Только начислить'))} — ${e(withTotal
+            ? tr('fin_payroll_accrue_only_hint_total', 'должны, но ещё не отдали: записывается «Всего за месяц», денег не выдаём. Потом — той же кнопкой «Выплатить».')
+            : tr('fin_payroll_accrue_only_hint', 'записать начисление без выдачи денег — премия или ручной месяц. Оклад начисляется сам 1-го числа.'))}</div>` : ''}`;
+}
+
+// «Всего за месяц» → начисление: только там, где оно меняется
+async function saveMonthTotals(g, rows) {
+    for (const r of rows) {
+        if (!(r.total > 0) || Math.abs(r.total - monthAccrued(g, r.month)) < 0.005) continue;
+        const res = await FinUtils.rpc('fin_set_payroll_accrual', {
+            position_id: g.current.id, period: `${r.month}-01`, amount: r.total
+        });
+        if (!FinUtils.handleResult(res)) return false;
+    }
+    return true;
+}
+
+async function accrueOnly() {
+    const g = payState.g;
+    if (!g?.is_current) return;
+    const ed = periodEditors.payPeriods;
+    if (!ed?.withTotal) {
+        // С окладом — прежнее окно ручного начисления
+        document.getElementById('payModal').close();
+        openAccrueModal(g.current.id);
+        return;
+    }
+    readPeriodRows('payPeriods');
+    const rows = ed.rows.filter(r => r.month && r.total > 0);
+    if (!rows.length) { Layout.showNotification(tr('fin_payroll_need_total', 'Укажите «Всего за месяц»'), 'error'); return; }
+    if (new Set(rows.map(r => r.month)).size !== rows.length) { Layout.showNotification(tr('fin_payroll_month_twice', 'Один и тот же месяц указан дважды'), 'error'); return; }
+    if (!(await saveMonthTotals(g, rows))) { await load(); return; }
+    Layout.showNotification(t('fin_payroll_accrual_done'), 'success');
+    document.getElementById('payModal').close();
+    await load();
+}
+
 function openPayModal(positionId) {
     const g = groupByPosition(positionId);
     if (!g) return;
@@ -494,16 +574,31 @@ function openPayModal(positionId) {
     document.getElementById('payAmount').required = debt > 0;
     document.getElementById('payPeriodsLabel').textContent = debt > 0
         ? tr('fin_payroll_salary_by_months', 'Оклад по месяцам') : tr('fin_payroll_salary', 'Оклад');
-    document.getElementById('payAmount').value = due != null ? round2(due - withhold) : '';
     document.getElementById('payDate').value = FinUtils.todayISO();
-    // Сумма сама раскладывается по неоплаченным месяцам, от старого (ВГ 04.12);
-    // правка строк руками выключает раскладку
+    // Без оклада (ВГ 19.12): в строке «Всего за месяц» + «Выдать сейчас»;
+    // начисление пишется само из «Всего», пусто — выдача в долг (аванс)
+    const withTotal = isNoSalaryNow(g);
+    let rows;
+    if (withTotal) {
+        const rem = monthRemaining(g, null);
+        const k = [...rem.keys()].sort().find(x => rem.get(x) > 0.005) || monthKey(FinUtils.todayISO());
+        rows = [noSalaryRow(g, k)];
+        document.getElementById('payAmount').value = debt > 0
+            ? (due != null ? round2(due - withhold) : '')
+            : (rows[0].amount ?? '');
+    } else {
+        document.getElementById('payAmount').value = due != null ? round2(due - withhold) : '';
+        // Сумма сама раскладывается по неоплаченным месяцам, от старого (ВГ 04.12);
+        // правка строк руками выключает раскладку
+        rows = splitByMonths(g, due != null ? round2(due) : null, FinUtils.todayISO());
+    }
     setupPeriodEditor('payPeriods', {
-        g, exceptId: null, auto: true,
-        rows: splitByMonths(g, due != null ? round2(due) : null, FinUtils.todayISO()),
+        g, exceptId: null, auto: !withTotal, withTotal, rows,
         getTotal: payTotal,
         getDate: () => document.getElementById('payDate').value || FinUtils.todayISO()
     });
+    if (withTotal) document.getElementById('payPeriodsLabel').textContent = tr('fin_payroll_for_months', 'За какой месяц');
+    setupPayButtons(g, withTotal);
     updatePaySummary();
     document.getElementById('payComment').value = '';
     setupPayHousing(g);
@@ -807,9 +902,17 @@ function setupPeriodEditor(containerId, opts) {
 function renderPeriodEditor(id) {
     const ed = periodEditors[id];
     const box = document.getElementById(id);
-    box.innerHTML = ed.rows.map((r, i) => `
+    // Без оклада: подписи колонок над строками
+    const head = ed.withTotal ? `<div class="flex gap-2 mb-1 text-xs opacity-70">
+            <span class="flex-1">${e(tr('fin_payroll_month_col', 'Месяц'))}</span>
+            <span class="w-28">${e(tr('fin_payroll_total_month', 'Всего за месяц'))}</span>
+            <span class="w-28">${e(tr('fin_payroll_give_now', 'Выдать сейчас'))}</span>
+            ${ed.rows.length > 1 ? '<span class="w-8"></span>' : ''}
+        </div>` : '';
+    box.innerHTML = head + ed.rows.map((r, i) => `
         <div class="flex gap-2 mb-1" data-pf-row="${i}">
             <select class="select select-bordered select-sm flex-1 min-w-0" data-pf="month">${periodMonthOptions(ed.g, r.month)}</select>
+            ${ed.withTotal ? `<input type="number" class="input input-bordered input-sm w-28" min="0" step="0.01" data-pf="total" placeholder="${e(tr('fin_payroll_total_ph', 'пусто = аванс'))}" value="${r.total ?? ''}">` : ''}
             <input type="number" class="input input-bordered input-sm w-28" min="0" step="0.01" data-pf="amount" value="${r.amount ?? ''}">
             ${ed.rows.length > 1 ? `<button type="button" class="btn btn-ghost btn-sm px-2" data-pf="del" title="${e(t('delete'))}">✕</button>` : ''}
         </div>`).join('')
@@ -825,7 +928,32 @@ function readPeriodRows(id) {
         r.month = row.querySelector('[data-pf="month"]').value;
         const v = row.querySelector('[data-pf="amount"]').value;
         r.amount = v === '' ? null : round2(v);
+        const tot = row.querySelector('[data-pf="total"]');
+        if (tot) r.total = tot.value === '' ? null : round2(tot.value);
     });
+}
+
+// Без оклада: правка «Всего» пересчитывает «Выдать» (пока его не трогали руками),
+// смена месяца подставляет начисленное и остаток этого месяца
+function onTotalRowInput(id, target) {
+    const ed = periodEditors[id];
+    const rowEl = target.closest('[data-pf-row]');
+    if (!ed?.withTotal || !rowEl) return;
+    const r = ed.rows[Number(rowEl.dataset.pfRow)];
+    const kind = target.dataset.pf;
+    if (kind === 'amount') { r.touched = true; return; }
+    if (kind === 'month') {
+        Object.assign(r, noSalaryRow(ed.g, r.month));
+        rowEl.querySelector('[data-pf="total"]').value = r.total ?? '';
+        rowEl.querySelector('[data-pf="amount"]').value = r.amount ?? '';
+        return;
+    }
+    if (kind === 'total' && !r.touched) {
+        const paid = round2(monthPaidList(ed.g, r.month, ed.exceptId).reduce((s, x) => s + x.amount, 0));
+        const left = r.total != null ? round2(r.total - paid) : null;
+        r.amount = left > 0.005 ? left : null;
+        rowEl.querySelector('[data-pf="amount"]').value = r.amount ?? '';
+    }
 }
 
 function periodEditorError(id) {
@@ -833,6 +961,9 @@ function periodEditorError(id) {
     const total = round2(ed.getTotal());
     if (ed.rows.some(r => !r.month || !(r.amount > 0))) return tr('fin_payroll_month_need_amount', 'У каждого месяца нужна сумма');
     if (new Set(ed.rows.map(r => r.month)).size !== ed.rows.length) return tr('fin_payroll_month_twice', 'Один и тот же месяц указан дважды');
+    if (ed.withTotal && ed.rows.some(r => r.total > 0 && r.month > monthKey(FinUtils.todayISO()))) {
+        return tr('fin_payroll_total_future', 'За будущий месяц начислить нельзя — оставьте «Всего» пустым, выдача пойдёт авансом');
+    }
     const sum = round2(ed.rows.reduce((s, r) => s + r.amount, 0));
     if (Math.abs(sum - total) > 0.005) {
         return tr('fin_payroll_months_mismatch', 'По месяцам {sum}, а выплата {total}')
@@ -848,6 +979,24 @@ function updatePeriodStatus(id) {
     const rem = monthRemaining(ed.g, ed.exceptId);
     const payMonth = monthKey(ed.getDate());
     const notes = [];
+    if (ed.withTotal) {
+        const c = ed.g.currency_code;
+        for (const r of ed.rows) {
+            if (!r.month) continue;
+            const list = monthPaidList(ed.g, r.month, ed.exceptId);
+            const paid = round2(list.reduce((s, x) => s + x.amount, 0));
+            if (list.length) notes.push(`<div class="opacity-80">${e(monthLabel(r.month))}: ${e(tr('fin_payroll_already_given', 'уже выдано'))} ${list.map(x => `${FinUtils.fmtMoney(x.amount, c)} (${fmtD(x.on)})`).join(' + ')}</div>`);
+            if (!(r.amount > 0)) continue;
+            if (!(r.total > 0)) {
+                notes.push(`<div class="text-warning">${e(monthLabel(r.month))}: ${e(tr('fin_payroll_given_as_advance', 'в долг (аванс) — начисления за месяц нет, начислите позже'))}</div>`);
+            } else if (paid + r.amount > r.total + 0.005) {
+                notes.push(`<div class="text-warning">⚠ ${e(monthLabel(r.month))}: ${e(tr('fin_payroll_give_over_total', 'выдаётся больше, чем всего за месяц; сверх —'))} ${FinUtils.fmtMoney(round2(paid + r.amount - r.total), c)} ${e(tr('fin_payroll_advance_mark', 'аванс'))}</div>`);
+            }
+        }
+        const err = periodEditorError(id);
+        box.innerHTML = (err ? `<div class="text-error">⚠ ${e(err)}</div>` : '') + notes.join('');
+        return;
+    }
     for (const r of ed.rows) {
         if (!r.month || !(r.amount > 0)) continue;
         if (r.month >= payMonth) notes.push(`<div class="opacity-70">${e(monthLabel(r.month))} — ${e(tr('fin_payroll_advance_mark', 'аванс'))}</div>`);
@@ -867,8 +1016,8 @@ function periodEditorPayload(id) {
 function bindPeriodEditor(id) {
     const box = document.getElementById(id);
     const after = () => { if (id === 'payPeriods') syncPayFromRows(); };
-    box.addEventListener('input', () => { periodEditors[id].auto = false; readPeriodRows(id); updatePeriodStatus(id); after(); });
-    box.addEventListener('change', () => { periodEditors[id].auto = false; readPeriodRows(id); updatePeriodStatus(id); after(); });
+    box.addEventListener('input', ev => { periodEditors[id].auto = false; readPeriodRows(id); onTotalRowInput(id, ev.target); after(); updatePeriodStatus(id); });
+    box.addEventListener('change', ev => { periodEditors[id].auto = false; readPeriodRows(id); if (ev.target.dataset.pf === 'month') onTotalRowInput(id, ev.target); after(); updatePeriodStatus(id); });
     box.addEventListener('click', ev => {
         const btn = ev.target.closest('[data-pf]');
         if (!btn || btn.tagName !== 'BUTTON') return;
@@ -879,8 +1028,11 @@ function bindPeriodEditor(id) {
             const last = ed.rows[ed.rows.length - 1]?.month || monthKey(ed.getDate());
             const d = DateUtils.parseDate(`${last}-01`);
             const next = DateUtils.toISO(new Date(d.getFullYear(), d.getMonth() + 1, 1)).slice(0, 7);
-            const left = round2(ed.getTotal() - ed.rows.reduce((s, r) => s + (r.amount || 0), 0));
-            ed.rows.push({ month: next, amount: left > 0 ? left : null });
+            if (ed.withTotal) ed.rows.push(noSalaryRow(ed.g, next));
+            else {
+                const left = round2(ed.getTotal() - ed.rows.reduce((s, r) => s + (r.amount || 0), 0));
+                ed.rows.push({ month: next, amount: left > 0 ? left : null });
+            }
         } else if (btn.dataset.pf === 'del') {
             ed.rows.splice(Number(btn.closest('[data-pf-row]').dataset.pfRow), 1);
         }
@@ -1100,6 +1252,9 @@ async function submitPay(ev) {
     if (perr) { Layout.showNotification(perr, 'error'); return; }
     const housingPay = payHousingToPay();
     if (housingPay.error) { Layout.showNotification(housingPay.error, 'error'); return; }
+    // Без оклада: «Всего за месяц» → начисление, потом выплата его гасит
+    const ped = periodEditors.payPeriods;
+    if (ped.withTotal && !(await saveMonthTotals(ped.g, ped.rows))) { await load(); return; }
     const res = await FinUtils.rpc('fin_pay_payroll', {
         periods: periodEditorPayload('payPeriods'),
         position_id: document.getElementById('payPositionId').value,
@@ -1164,7 +1319,6 @@ async function init() {
     document.getElementById('payrollBody').addEventListener('click', ev => {
         const payBtn = ev.target.closest('[data-pay]');
         const toggleBtn = ev.target.closest('[data-toggle]');
-        const accrueBtn = ev.target.closest('[data-accrue]');
         const inviteBtn = ev.target.closest('[data-invite]');
         const tgBtn = ev.target.closest('[data-tg-toggle]');
         const housingBtn = ev.target.closest('[data-pay-housing]');
@@ -1186,7 +1340,6 @@ async function init() {
         else if (tgBtn) toggleTelegram(tgBtn.dataset.tgToggle, tgBtn.dataset.tgEnabled !== '1');
         else if (inviteBtn) copyInvite(inviteBtn.dataset.invite);
         else if (payBtn) openPayModal(payBtn.dataset.pay);
-        else if (accrueBtn) openAccrueModal(accrueBtn.dataset.accrue);
         else if (toggleBtn) toggleDetail(toggleBtn.dataset.toggle);
     });
     ['payrollConfirmWarn', 'payrollPayablesWarn'].forEach(id => document.getElementById(id).addEventListener('click', ev => {
@@ -1203,6 +1356,12 @@ async function init() {
     document.getElementById('payDate').addEventListener('change', () => updatePeriodStatus('payPeriods'));
     document.getElementById('periodsForm').addEventListener('submit', FinUtils.lockedSubmit(submitPeriods));
     document.getElementById('payForm').addEventListener('submit', FinUtils.lockedSubmit(submitPay));
+    document.getElementById('payAccrueOnly').addEventListener('click', async ev => {
+        const btn = ev.currentTarget;
+        if (btn.disabled) return;
+        btn.disabled = true;
+        try { await accrueOnly(); } finally { btn.disabled = false; }
+    });
     document.getElementById('accrueForm').addEventListener('submit', FinUtils.lockedSubmit(submitAccrue));
     document.getElementById('housingForm').addEventListener('submit', FinUtils.lockedSubmit(submitHousing));
     document.getElementById('housingLineForm').addEventListener('submit', FinUtils.lockedSubmit(submitHousingLine));
