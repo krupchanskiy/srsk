@@ -403,7 +403,7 @@ async function initForm(v) {
     forms[v.resident_id] = f;
     // действующие начисления визита — для перерасчёта (даты/питание поменялись, ВГ 01.12)
     if (Number(v.charged) > 0) {
-        const { data } = await Layout.db.from('fin_v_charges').select('id, net_amount, currency_code')
+        const { data } = await Layout.db.from('fin_v_charges').select('id, kind, net_amount, currency_code')
             .eq('resident_id', v.resident_id).eq('is_cancelled', false);
         f.old = data || [];
     }
@@ -527,6 +527,35 @@ function расчёт(f) {
         итого: round2(проживание + доплата + питание + доп) };
 }
 
+// Уже начислено по визиту (ВГ 19.12): заново начисляем только изменившиеся блоки.
+// Проживание и питание сверяются с шахматкой: совпало — не трогаем; стало больше или
+// меньше (продлил, уехал раньше) — прежние строки блока отменяются с записью «было → стало»,
+// начисляются новые; блока не было — доначисляется. «Дополнительно» — всегда добавкой.
+// Промежуток (живёт не у нас, 737) — по-старому: начисляется только новый отрезок
+const БЛОКИ = { accommodation: 'Проживание', meals: 'Питание' };
+const режимИзменений = f => !f.recalc && !f.period && Number(f.v.charged) > 0 && !!f.old?.length;
+function изменения(f) {
+    const cur = f.old?.[0]?.currency_code || 'INR';
+    const rate = cur === 'INR' ? 1 : Number(FinParticipants.rates()[cur]) || 0;
+    const r = расчёт({ ...f, payOnly: false });
+    const станет = { accommodation: round2(r.проживание + r.доплата), meals: r.питание };
+    const допуск = cur === 'INR' ? 0.5 : 0.1;
+    return Object.keys(БЛОКИ).map(kind => {
+        const old = (f.old || []).filter(c => c.kind === kind);
+        const было = round2(old.reduce((a, c) => a + Number(c.net_amount || 0), 0));
+        const новое = rate ? round2(станет[kind] / rate) : станет[kind];
+        return { kind, old, было, станет: новое, cur, меняется: Math.abs(новое - было) > допуск };
+    });
+}
+const сводкаИзменений = (f, сп) => сп.map(x => {
+    const fm = v => FinUtils.fmtMoney(v, x.cur);
+    const что = !x.меняется ? '<span class="opacity-60">без изменений</span>'
+        : !x.old.length ? `доначислится <b>${fm(x.станет)}</b>`
+        : `прежнее отменится, начислится заново (<b>${x.станет > x.было ? '+' : '−'}${fm(Math.abs(x.станет - x.было))}</b>)`;
+    return `<div>• ${БЛОКИ[x.kind]}: ${fm(x.было)} → ${fm(x.станет)} — ${что}</div>`;
+}).join('');
+const разницаИзменений = сп => round2(сп.filter(x => x.меняется).reduce((a, x) => a + x.станет - x.было, 0));
+
 // Время выезда поменяли в окне — приёмы дня выезда как у кухни: после 9:00 позавтракал, после 14:00 пообедал
 function питаниеДняВыезда(f) {
     const d = f.v.check_out;
@@ -625,22 +654,33 @@ function renderForms() {
                     <button type="button" class="link text-xs" data-gc-recalc="${rid}" data-on="0">не пересчитывать — добавить к начисленному</button>
                 </div>
             </div>`
+            : режимИзменений(f) ? `<div class="alert alert-info py-2 px-2 text-xs mb-2 flex-col items-stretch gap-0.5">
+                <div><b>По визиту уже начислено ${было}.</b> Начислится только то, что изменилось по шахматке:</div>
+                ${сводкаИзменений(f, изменения(f))}
+                <div class="opacity-70">«Дополнительно» добавится к начисленному.
+                    <button type="button" class="link" data-gc-recalc="${rid}" data-on="1">Пересчитать всё заново с причиной</button></div>
+            </div>`
             : `<div class="alert alert-warning py-1 px-2 text-xs mb-2">По этому визиту уже начислено ${было}. Новое начисление добавится к нему.
                 <button type="button" class="link font-semibold" data-gc-recalc="${rid}" data-on="1">Пересчитать вместо добавления</button></div>`;
         const последний = f.meals.length - 1;
         if (f.payOnly) {
             const net = Number(v.balance?.net) || 0, cur = v.balance?.currency || 'INR';
+            const сп = f.old?.length ? изменения(f).filter(x => x.меняется) : [];
             return `<div class="border border-base-300 rounded-xl p-3 mb-3 flex flex-wrap items-center gap-2" data-gc-form="${rid}">
                 <div class="font-semibold">${e(v.name)} <span class="font-normal text-sm opacity-60">· ${v.room ? `${e(v.building || '')} №${e(String(v.room))}` : 'самостоятельное проживание'} · ${дата(v.check_in)} — ${v.check_out ? дата(v.check_out) : '…'}</span></div>
                 <span class="text-sm">уже начислено ${FinUtils.fmtMoney(v.charged, v.charge_currency || 'INR')}${net > 0.005 ? ` · <span class="text-error">долг ${FinUtils.fmtMoney(net, cur)}</span>` : net < -0.005 ? ` · <span class="text-success">аванс ${FinUtils.fmtMoney(-net, cur)}</span>` : ' · оплачено'} — войдёт в оплату</span>
                 <button type="button" class="btn btn-ghost btn-xs ml-auto text-primary" data-gc-recalc="${rid}" data-on="1" title="Даты или питание поменялись — прежние начисления отменятся, новое по шахматке; переплату выдадите сдачей">пересчитать</button>
-                <button type="button" class="btn btn-ghost btn-xs" data-gc-addcharge="${rid}">+ добавить начисление</button>
+                <button type="button" class="btn btn-ghost btn-xs ${сп.length ? 'text-warning font-semibold' : ''}" data-gc-addcharge="${rid}">${сп.length ? 'начислить изменения' : '+ добавить начисление'}</button>
+                ${сп.length ? `<div class="w-full text-xs text-warning">По шахматке изменилось: ${сп.map(x => `${БЛОКИ[x.kind]} ${FinUtils.fmtMoney(x.было, x.cur)} → ${FinUtils.fmtMoney(x.станет, x.cur)}`).join(', ')}</div>` : ''}
             </div>`;
         }
         return `<div class="border border-base-300 rounded-xl p-3 mb-3" data-gc-form="${rid}">
             <div class="flex flex-wrap justify-between gap-2 mb-2">
                 <div class="font-semibold">${e(v.name)} <span class="font-normal text-sm opacity-60">· ${v.room ? `${e(v.building || '')} №${e(String(v.room))} (${v.capacity}-мест.)` : 'самостоятельное проживание'} · ${дата(v.check_in)} — ${v.check_out ? дата(v.check_out) : '…'}</span></div>
-                <div class="font-mono font-semibold">${inr(r.итого)}</div>
+                <div class="font-mono font-semibold">${режимИзменений(f) && !f.freeOn
+                    ? (() => { const сп = изменения(f), d = round2(разницаИзменений(сп) + r.доп / ((сп[0].cur === 'INR' ? 1 : Number(FinParticipants.rates()[сп[0].cur])) || 1));
+                        return `${d < 0 ? '−' : '+'}${FinUtils.fmtMoney(Math.abs(d), сп[0].cur)}`; })()
+                    : inr(r.итого)}</div>
             </div>
             ${уже}
             <label class="flex flex-wrap items-center gap-2 text-sm mb-2 cursor-pointer">
@@ -817,6 +857,15 @@ async function save() {
             }
             continue;   // перерасчёт в ноль — допустим: всё прежнее отменится
         }
+        if (режимИзменений(f)) {
+            if (f.old.some(c => (c.currency_code || 'INR') !== (f.old[0].currency_code || 'INR'))) {
+                Layout.showNotification(`${f.v.name}: начисления в разных валютах — перерасчёт через карточку участника`, 'warning'); return;
+            }
+            if (!изменения(f).some(x => x.меняется) && !(расчёт(f).доп > 0)) {
+                Layout.showNotification(`${f.v.name}: по шахматке ничего не изменилось — начислять нечего`, 'warning'); return;
+            }
+            continue;
+        }
         if (расчёт(f).итого <= 0 && !заНомерПлатитДругой(f)) { Layout.showNotification(`${f.v.name}: нечего начислять`, 'warning'); return; }
     }
     // выезд из номера раньше — что изменится в шахматке, с подтверждением
@@ -837,7 +886,7 @@ OK — изменить даты всей брони, Отмена — толь�
             `• ${f.v.name}, ${x.what}: ${x.old_in ? `${дата(x.old_in)} — ${дата(x.old_out)}` : 'нет'} → ${дата(x.new_in)} — ${дата(x.new_out)}`) });
     }
     if (выезды.length && !confirm(`Изменятся даты в шахматке:\n${выезды.flatMap(x => x.шаги).join('\n')}\n\nКухня пересчитает питание сама. Продолжить?`)) return;
-    const повтор = [...selected].filter(rid => !forms[rid].freeOn && !forms[rid].payOnly && !forms[rid].recalc
+    const повтор = [...selected].filter(rid => !forms[rid].freeOn && !forms[rid].payOnly && !forms[rid].recalc && !режимИзменений(forms[rid])
         && !(forms[rid].period && forms[rid].v.charged_to && forms[rid].period.from > forms[rid].v.charged_to))
         .map(rid => forms[rid].v).filter(v => Number(v.charged) > 0);
     if (повтор.length && !confirm(`Уже есть начисления: ${повтор.map(v => v.name).join(', ')}. Добавить ещё?`)) return;
@@ -918,6 +967,17 @@ OK — изменить даты всей брони, Отмена — толь�
         // Перерасчёт — видимая запись «было → стало», как в карточке участника
         const былоТекст = FinUtils.fmtMoney(v.charged, v.charge_currency || 'INR');
         if (f.recalc) rows.forEach(x => { x.creation_reason = `Перерасчёт: ${f.recalcReason.trim()} (было ${былоТекст})`; });
+        // уже начислено: изменившиеся блоки — заново (прежние отменим ниже), прочие не трогаем
+        const сп = режимИзменений(f) ? изменения(f) : null;
+        if (сп) {
+            const блок = Object.fromEntries(сп.map(x => [x.kind, x]));
+            for (let i = rows.length - 1; i >= 0; i--) {
+                const x = блок[rows[i].kind];
+                if (!x) continue;   // «Дополнительно» — добавкой
+                if (!x.меняется) rows.splice(i, 1);
+                else if (x.old.length) rows[i].creation_reason = `Изменение по шахматке: ${БЛОКИ[x.kind].toLowerCase()} было ${FinUtils.fmtMoney(x.было, x.cur)} → стало ${FinUtils.fmtMoney(x.станет, x.cur)}`;
+            }
+        }
         if (rows.length) {
             if (!await call('fin_create_charge', { rows })) return;
             // какие дни визита начислены (737) — следующее начисление начнётся с дня после
@@ -931,6 +991,14 @@ OK — изменить даты всей брони, Отмена — толь�
                     reason: `Перерасчёт: было ${былоТекст} → стало ${сталоТекст}. ${f.recalcReason.trim()}` })) return;
             }
             пересчитаны.push(pid);
+        }
+        if (сп) {
+            for (const x of сп.filter(y => y.меняется)) for (const c of x.old) {
+                if (!await call('fin_cancel_charge', { charge_id: c.id,
+                    reason: `Изменение по шахматке: ${БЛОКИ[x.kind].toLowerCase()} было ${FinUtils.fmtMoney(x.было, x.cur)} → стало ${FinUtils.fmtMoney(x.станет, x.cur)}` })) return;
+            }
+            // стало меньше (уехал раньше) — может быть переплата: сразу окно сдачи
+            if (разницаИзменений(сп) < 0) пересчитаны.push(pid);
         }
         // снятые дни в середине → кухня (края уже ушли флагами раннего заезда / позднего выезда)
         if (f.base && f.meals.length && !await сохранитьПропуски(f.meals, f.base)) return;
