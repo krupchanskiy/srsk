@@ -226,7 +226,7 @@ function renderVisitList() {
 }
 
 // Визит: уже начислено — карточка гостя (приём оплаты), иначе — окно начисления с этим визитом
-async function openVisit(rid, known) {
+async function openVisit(rid, known, extra = {}) {
     let v = known || gv.list.find(x => x.resident_id === rid);
     if (!v) {
         const { data } = await Layout.db.from('residents').select('check_in, check_out').eq('id', rid).maybeSingle();
@@ -243,7 +243,7 @@ async function openVisit(rid, known) {
     }
     // Всегда через список с галочками (ВГ 01.12): отмечают, за кого платят — одного или
     // нескольких; кому не начислено — начисление, потом оплата сразу за всех отмеченных
-    open({ rid: v.resident_id, from: v.check_in, to: v.check_out || v.check_in });
+    open({ rid: v.resident_id, from: v.check_in, to: v.check_out || v.check_in, ...extra });
 }
 
 // ==================== ОКНО НАЧИСЛЕНИЯ ====================
@@ -273,6 +273,8 @@ async function open(opts = {}) {
     }
     // Из списка визитов или шахматки — этот визит
     if (opts.rid && visits.some(v => v.resident_id === opts.rid)) await toggleVisit(opts.rid, true);
+    // карандаш у начисления — сразу правка визита, а не «уже начислено → к оплате»
+    if (opts.edit && forms[opts.rid]) { forms[opts.rid].payOnly = false; collapsePicker(); renderForms(); }
     // Выбор не пропускаем (ВГ 01.12): список всех гостей на эти даты остаётся открытым,
     // он отмечен — отметили одного, платит один; отметили других (сосед, группа) — за всех
     const отмечен = [...selected][0];
@@ -657,7 +659,7 @@ function renderForms() {
             : режимИзменений(f) ? `<div class="alert alert-info py-2 px-2 text-xs mb-2 flex-col items-stretch gap-0.5">
                 <div><b>По визиту уже начислено ${было}.</b> Начислится только то, что изменилось по шахматке:</div>
                 ${сводкаИзменений(f, изменения(f))}
-                <div class="opacity-70">«Дополнительно» добавится к начисленному.
+                <div class="opacity-70">Снимите дни питания или поменяйте цену — сумма блока обновится, без удвоения. «Дополнительно» добавится к начисленному.
                     <button type="button" class="link" data-gc-recalc="${rid}" data-on="1">Пересчитать всё заново с причиной</button></div>
             </div>`
             : `<div class="alert alert-warning py-1 px-2 text-xs mb-2">По этому визиту уже начислено ${было}. Новое начисление добавится к нему.
@@ -670,7 +672,7 @@ function renderForms() {
                 <div class="font-semibold">${e(v.name)} <span class="font-normal text-sm opacity-60">· ${v.room ? `${e(v.building || '')} №${e(String(v.room))}` : 'самостоятельное проживание'} · ${дата(v.check_in)} — ${v.check_out ? дата(v.check_out) : '…'}</span></div>
                 <span class="text-sm">уже начислено ${FinUtils.fmtMoney(v.charged, v.charge_currency || 'INR')}${net > 0.005 ? ` · <span class="text-error">долг ${FinUtils.fmtMoney(net, cur)}</span>` : net < -0.005 ? ` · <span class="text-success">аванс ${FinUtils.fmtMoney(-net, cur)}</span>` : ' · оплачено'} — войдёт в оплату</span>
                 <button type="button" class="btn btn-ghost btn-xs ml-auto text-primary" data-gc-recalc="${rid}" data-on="1" title="Даты или питание поменялись — прежние начисления отменятся, новое по шахматке; переплату выдадите сдачей">пересчитать</button>
-                <button type="button" class="btn btn-ghost btn-xs ${сп.length ? 'text-warning font-semibold' : ''}" data-gc-addcharge="${rid}">${сп.length ? 'начислить изменения' : '+ добавить начисление'}</button>
+                <button type="button" class="btn btn-ghost btn-xs ${сп.length ? 'text-warning font-semibold' : ''}" data-gc-addcharge="${rid}">${сп.length ? 'начислить изменения' : 'изменить / добавить'}</button>
                 ${сп.length ? `<div class="w-full text-xs text-warning">По шахматке изменилось: ${сп.map(x => `${БЛОКИ[x.kind]} ${FinUtils.fmtMoney(x.было, x.cur)} → ${FinUtils.fmtMoney(x.станет, x.cur)}`).join(', ')}</div>` : ''}
             </div>`;
         }

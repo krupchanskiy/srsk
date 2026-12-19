@@ -1813,6 +1813,12 @@ const fmtStayDates = (a, b) => a && b ? `${DateUtils.formatShort(DateUtils.parse
 function openRecalc(chargeId) {
     const c = cardChargesById[chargeId];
     if (!c) return;
+    // гость без события (ВГ 19.12): правка — в его визите; изменившийся блок обновится, без удвоения
+    if (noEventMode && window.FinGuests) {
+        if (c.resident_id) FinGuests.openVisit(c.resident_id, null, { edit: true });
+        else FinGuests.open({ pid: card.id });
+        return;
+    }
     // Перерасчёт питания участника ретрита — лентой дней из шахматки (снятое уходит кухне),
     // она заменяет весь блок «Питание»; прочее — прежним «число × цена» (ВГ, 03.10)
     const лентой = c.kind === 'meals' && !noEventMode;
