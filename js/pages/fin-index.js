@@ -74,6 +74,7 @@ async function loadDashboard() {
         .join('');
 
     renderSyncAge(accounts);
+    loadSafekeeping();
 
     // Плитка «Входящие» считает ВСЁ, что ждёт разбора: непроверенные операции,
     // заявки из чатов и неразнесённые платежи. Замечание ВГ от 26.07.2026:
@@ -137,6 +138,16 @@ async function loadDashboard() {
         row.addEventListener('click', goDds);
         row.addEventListener('keydown', ev => { if (ev.key === 'Enter') goDds(); });
     });
+}
+
+// 923: чужие деньги на хранении — кто, сколько, на что (только суперпользователям)
+async function loadSafekeeping() {
+    if (!window.currentUser?.is_superuser) return;
+    const { data } = await Layout.db.from('fin_v_safekeeping').select('*').neq('balance', 0).order('owner_name');
+    if (!data?.length) return;
+    document.getElementById('safekeepingList').innerHTML = data.map(r =>
+        `<div><b>${e(r.owner_name)}</b>: ${FinUtils.fmtMoney(r.balance, r.currency_code)}${r.purpose ? ` — ${e(r.purpose)}` : ''}${r.since ? ` <span class="opacity-60">· с ${DateUtils.formatShort(DateUtils.parseDate(r.since))}</span>` : ''}</div>`).join('');
+    document.getElementById('safekeepingCard').classList.remove('hidden');
 }
 
 // Давность сверки по реальным счетам: точка-цвет + «сегодня / N дн. назад»,

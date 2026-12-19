@@ -33,12 +33,43 @@
     <div role="tablist" class="tabs tabs-boxed w-fit mb-4">
         <a role="tab" class="tab tab-active" data-kind="real" data-i18n="fin_real_accounts">Реальные</a>
         <a role="tab" class="tab" data-kind="custodial" data-i18n="fin_custodial_accounts">Подотчётные</a>
+        <a role="tab" class="tab hidden" data-kind="safekeeping" id="skTab">На хранении</a>
+    </div>
+
+    <!-- 923: чужие деньги на хранении — не деньги ШРСК, только суперпользователи -->
+    <div id="skSection" class="hidden">
+        <div class="flex flex-wrap justify-between items-center gap-3 mb-3">
+            <p class="text-sm opacity-70 max-w-2xl">Чужие деньги, которые лежат у нас отдельной подписанной пачкой. В остатки счетов, «Итоги» и аналитику ШРСК не входят. Принимать и выдавать может только суперпользователь.</p>
+            <button class="btn btn-primary btn-sm" data-sk="receive-new">Принять на хранение</button>
+        </div>
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body p-0">
+                <div class="overflow-x-auto">
+                    <table class="table">
+                        <thead>
+                            <tr>
+                                <th>Чьи</th>
+                                <th>На что</th>
+                                <th>С какого числа</th>
+                                <th class="text-right">На хранении</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody id="skBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+        <label class="label cursor-pointer justify-start gap-2 mt-2 w-fit">
+            <input type="checkbox" class="checkbox checkbox-xs" id="skShowEmpty">
+            <span class="label-text text-sm">Показать выданные полностью</span>
+        </label>
     </div>
 
     <!-- Сводка по текущей вкладке -->
     <div class="grid grid-cols-2 md:grid-cols-3 gap-3 mb-4" id="accountsSummary"></div>
 
-    <div class="card bg-base-100 shadow-sm">
+    <div class="card bg-base-100 shadow-sm" id="accountsCard">
         <div class="card-body p-0">
             <div class="overflow-x-auto">
                 <table class="table">
@@ -186,6 +217,132 @@
     <form method="dialog" class="modal-backdrop"><button>close</button></form>
 </dialog>
 
+<!-- Модалка: принять на хранение -->
+<dialog id="skReceiveModal" class="modal">
+    <div class="modal-box max-w-md">
+        <h3 class="font-bold text-lg mb-4">Принять на хранение</h3>
+        <form id="skReceiveForm">
+            <input type="hidden" id="skrId">
+            <div id="skrExisting" class="mb-3 font-medium hidden"></div>
+            <div id="skrNewFields" class="grid grid-cols-2 gap-3 mb-2">
+                <div class="form-control col-span-2">
+                    <label class="label py-0"><span class="label-text">Чьи деньги</span></label>
+                    <input type="text" id="skrOwner" class="input input-bordered input-sm" placeholder="Например: Ачинтья Кришна">
+                </div>
+                <div class="form-control col-span-2">
+                    <label class="label py-0"><span class="label-text">На что</span></label>
+                    <input type="text" id="skrPurpose" class="input input-bordered input-sm" placeholder="Например: на билеты">
+                </div>
+                <div class="form-control">
+                    <label class="label py-0"><span class="label-text">Валюта</span></label>
+                    <select id="skrCurrency" class="select select-bordered select-sm"></select>
+                </div>
+            </div>
+            <div class="grid grid-cols-2 gap-3 mb-2">
+                <div class="form-control">
+                    <label class="label py-0"><span class="label-text">Сумма</span></label>
+                    <input type="number" id="skrAmount" class="input input-bordered input-sm" min="0.01" step="0.01" required>
+                </div>
+                <div class="form-control">
+                    <label class="label py-0"><span class="label-text">Дата</span></label>
+                    <input type="date" id="skrDate" class="input input-bordered input-sm" required>
+                </div>
+                <div class="form-control col-span-2">
+                    <label class="label py-0"><span class="label-text">Комментарий</span></label>
+                    <input type="text" id="skrComment" class="input input-bordered input-sm">
+                </div>
+            </div>
+            <div class="modal-action">
+                <button type="button" class="btn" onclick="this.closest('dialog').close()">Отмена</button>
+                <button type="submit" class="btn btn-primary">Принять</button>
+            </div>
+        </form>
+    </div>
+    <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+
+<!-- Модалка: выдать с хранения -->
+<dialog id="skIssueModal" class="modal">
+    <div class="modal-box max-w-md">
+        <h3 class="font-bold text-lg mb-1">Выдать с хранения</h3>
+        <div id="skiTitle" class="mb-4 text-sm opacity-70"></div>
+        <form id="skIssueForm">
+            <input type="hidden" id="skiId">
+            <div class="form-control mb-2">
+                <label class="label py-0"><span class="label-text">Что сделали</span></label>
+                <select id="skiKind" class="select select-bordered select-sm">
+                    <option value="return">Вернули хозяину</option>
+                    <option value="spent">Потратили по поручению хозяина</option>
+                    <option value="to_shrsk">Передали в ШРСК</option>
+                </select>
+            </div>
+            <div id="skiShrsk" class="hidden border border-base-300 rounded-lg p-3 mb-2 space-y-2">
+                <div class="form-control">
+                    <label class="label py-0"><span class="label-text">На какой счёт ШРСК легли деньги</span></label>
+                    <select id="skiTarget" class="select select-bordered select-sm"></select>
+                </div>
+                <div class="flex flex-col gap-1">
+                    <label class="label cursor-pointer justify-start gap-2 py-0">
+                        <input type="radio" name="skiMode" value="debt" class="radio radio-sm" checked>
+                        <span class="label-text">В долг — ШРСК должна вернуть хозяину</span>
+                    </label>
+                    <label class="label cursor-pointer justify-start gap-2 py-0">
+                        <input type="radio" name="skiMode" value="income" class="radio radio-sm">
+                        <span class="label-text">Как приход ШРСК (хозяин отдал на нужды ШРСК)</span>
+                    </label>
+                </div>
+                <div class="form-control" id="skiDebtBox">
+                    <label class="label py-0"><span class="label-text">Долговой счёт хозяина</span></label>
+                    <select id="skiDebt" class="select select-bordered select-sm"></select>
+                    <span class="text-xs opacity-60 mt-1">Минус на этом счёте = ШРСК должна хозяину. Нет нужного счёта — создайте подотчётный счёт на его имя.</span>
+                </div>
+                <div class="form-control hidden" id="skiCatBox">
+                    <label class="label py-0"><span class="label-text">Статья прихода</span></label>
+                    <select id="skiCategory" class="select select-bordered select-sm"></select>
+                </div>
+            </div>
+            <div class="grid grid-cols-2 gap-3 mb-2">
+                <div class="form-control">
+                    <label class="label py-0"><span class="label-text">Сумма</span></label>
+                    <input type="number" id="skiAmount" class="input input-bordered input-sm" min="0.01" step="0.01" required>
+                </div>
+                <div class="form-control">
+                    <label class="label py-0"><span class="label-text">Дата</span></label>
+                    <input type="date" id="skiDate" class="input input-bordered input-sm" required>
+                </div>
+                <div class="form-control col-span-2">
+                    <label class="label py-0"><span class="label-text" id="skiCommentLabel">Комментарий</span></label>
+                    <input type="text" id="skiComment" class="input input-bordered input-sm">
+                </div>
+            </div>
+            <div class="modal-action">
+                <button type="button" class="btn" onclick="this.closest('dialog').close()">Отмена</button>
+                <button type="submit" class="btn btn-primary">Провести</button>
+            </div>
+        </form>
+    </div>
+    <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+
+<!-- Модалка: история конверта -->
+<dialog id="skHistoryModal" class="modal">
+    <div class="modal-box max-w-2xl">
+        <h3 class="font-bold text-lg mb-1" id="skhTitle"></h3>
+        <div class="text-sm opacity-70 mb-3" id="skhPurpose"></div>
+        <div class="overflow-x-auto">
+            <table class="table table-sm">
+                <thead><tr><th>Дата</th><th>Что</th><th class="text-right">Сумма</th><th>Комментарий</th><th></th></tr></thead>
+                <tbody id="skhBody"></tbody>
+            </table>
+        </div>
+        <div class="modal-action">
+            <button type="button" class="btn btn-ghost btn-sm mr-auto" id="skhEdit">Изменить «чьи» и «на что»</button>
+            <button type="button" class="btn" onclick="this.closest('dialog').close()">Закрыть</button>
+        </div>
+    </div>
+    <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+
 <script src="../js/config.js?v=5"></script>
 <script src="../js/auth-check.js?v=18"></script>
 <script src="../js/cache.js?v=2"></script>
@@ -193,7 +350,8 @@
 <script src="../js/layout.js?v=138"></script>
 <script src="../js/date-utils.js?v=5"></script>
 <script src="../js/fin-utils.js?v=25"></script>
-<script src="../js/pages/fin-accounts.js?v=7"></script>
+<script src="../js/pages/fin-accounts.js?v=8"></script>
+<script src="../js/pages/fin-safekeeping.js?v=1"></script>
 
 </body>
 </html>

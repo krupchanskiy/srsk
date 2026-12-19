@@ -66,6 +66,12 @@ function renderSummary(accounts) {
 }
 
 function render() {
+    // 923: вкладка «На хранении» — свой раздел (fin-safekeeping.js), счета скрыты
+    const sk = currentKind === 'safekeeping';
+    document.getElementById('skSection')?.classList.toggle('hidden', !sk);
+    document.getElementById('accountsSummary').classList.toggle('hidden', sk);
+    document.getElementById('accountsCard').classList.toggle('hidden', sk);
+    if (sk) { window.FinSafekeeping?.load(); return; }
     const isAdmin = window.hasPermission?.('fin_admin') || window.currentUser?.is_superuser;
     const accounts = FinUtils.refs.accounts.filter(a => a.kind === currentKind);
     renderSummary(accounts);
@@ -314,6 +320,14 @@ async function init() {
     await Layout.init({ module: 'finance', menuId: 'fin_accounts', itemId: 'fin_accounts' });
     await FinUtils.loadRefs();
     await loadResponsibleNames();
+    // Вкладка «На хранении» — только суперпользователям; ?tab=safekeeping открывает её сразу
+    if (window.currentUser?.is_superuser) {
+        document.getElementById('skTab').classList.remove('hidden');
+        if (new URLSearchParams(location.search).get('tab') === 'safekeeping') {
+            currentKind = 'safekeeping';
+            document.querySelectorAll('[role="tab"]').forEach(x => x.classList.toggle('tab-active', x.dataset.kind === 'safekeeping'));
+        }
+    }
     render();
 
     document.querySelectorAll('[role="tab"]').forEach(tab => tab.addEventListener('click', () => {
