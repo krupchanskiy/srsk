@@ -215,20 +215,51 @@ function confirmHtml(p) {
         <button type="button" class="btn btn-outline btn-xs whitespace-nowrap" data-invite="${p.id}">${t('fin_payroll_copy_invite')}</button></span>`;
 }
 
-// ⚠ сверху: сколько выплат без подтверждения и чьи — клик раскрывает строку
+// ⚠ сверху: одна строка на человека. Ждут подписи в Телеграме — открыто;
+// не подключённые к боту / без Телеграма / в отъезде — свёрнутой строкой;
+// уехавшие надолго (должность закрыта или отъезд «Надолго») — не показываем.
+// Клик по имени раскрывает строку человека
 function renderConfirmWarning() {
     const box = document.getElementById('payrollConfirmWarn');
-    const list = payments.filter(needsConfirm).sort((a, b) => a.occurred_on.localeCompare(b.occurred_on));
-    if (!list.length) { box.innerHTML = ''; return; }
+    const today = DateUtils.toISO(new Date());
+    const byGroup = new Map();
+    for (const p of payments.filter(needsConfirm)) {
+        const g = groupByPosition(p.position_id);
+        if (!g) continue;
+        if (!byGroup.has(g.key)) byGroup.set(g.key, { g, list: [] });
+        byGroup.get(g.key).list.push(p);
+    }
+    const main = [], rest = [];
+    for (const item of byGroup.values()) {
+        const { g, list } = item;
+        if (!g.is_current || g.absences.some(a => a.kind === 'left')) continue;
+        list.sort((a, b) => a.occurred_on.localeCompare(b.occurred_on));
+        const away = g.absences.find(a => a.d_from <= today && (!a.d_to || a.d_to >= today));
+        const linked = list.some(p => p.recipient_linked);
+        item.why = away ? (away.d_to ? `${tr('fin_payroll_away_until', 'в отъезде до')} ${fmtD(away.d_to)}` : tr('fin_payroll_away', 'в отъезде'))
+            : !g.telegram_enabled ? t('fin_payroll_tg_off_short')
+            : !linked ? t('fin_payroll_not_linked') : null;
+        (item.why ? rest : main).push(item);
+    }
+    if (!main.length && !rest.length) { box.innerHTML = ''; return; }
+    const byName = (a, b) => a.g.employee_name.localeCompare(b.g.employee_name);
+    const line = ({ g, list, why }) => {
+        const totals = {};
+        for (const p of list) totals[p.currency_code] = (totals[p.currency_code] || 0) + Number(p.amount);
+        const cnt = list.length > 1 ? `${e(Layout.pluralize(list.length, { ru: ['выплата', 'выплаты', 'выплат'], en: ['payment', 'payments'], hi: 'भुगतान' }))} ${e(tr('fin_payroll_since', 'с'))} ` : '';
+        return `<li><button type="button" class="hover:underline text-left" data-open-pos="${g.payPositionId}">
+            • ${e(g.employee_name)} (${e(g.department_name)}) — ${cnt}${DateUtils.formatShort(DateUtils.parseDate(list[0].occurred_on))}, ${Object.entries(totals).map(([c, v]) => FinUtils.fmtMoney(v, c)).join(' + ')} — ${e(why || t('fin_payroll_wait_confirm_tg'))}
+        </button></li>`;
+    };
+    const total = main.length + rest.length;
     box.innerHTML = `<div class="alert alert-warning mb-4 items-start">
         <div class="w-full">
-            <div class="font-semibold">⚠ ${t('fin_payroll_unconfirmed_title')}: ${list.length}</div>
-            <ul class="mt-1 text-sm">${list.map(p => {
-                const g = groupByPosition(p.position_id);
-                return `<li><button type="button" class="hover:underline text-left" data-open-pos="${p.position_id}">
-                    • ${e(g?.employee_name || '')} (${e(g?.department_name || '')}) — ${DateUtils.formatShort(DateUtils.parseDate(p.occurred_on))}, ${FinUtils.fmtMoney(p.amount, p.currency_code)} — ${t(p.recipient_linked ? 'fin_payroll_wait_confirm_tg' : 'fin_payroll_not_linked')}
-                </button></li>`;
-            }).join('')}</ul>
+            <div class="font-semibold">⚠ ${t('fin_payroll_unconfirmed_title')}: ${e(Layout.pluralize(total, { ru: ['человек', 'человека', 'человек'], en: ['person', 'people'], hi: 'लोग' }))}</div>
+            ${main.length ? `<ul class="mt-1 text-sm">${main.sort(byName).map(line).join('')}</ul>` : ''}
+            ${rest.length ? `<details class="mt-1 text-sm">
+                <summary class="cursor-pointer opacity-80">${e(tr('fin_payroll_unconfirmed_rest', 'Не подключены к боту, без Телеграма или в отъезде'))}: ${rest.length}</summary>
+                <ul class="mt-1">${rest.sort(byName).map(line).join('')}</ul>
+            </details>` : ''}
         </div>
     </div>`;
 }
