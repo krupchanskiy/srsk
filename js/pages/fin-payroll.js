@@ -515,7 +515,7 @@ function noSalaryRow(g, k) {
     const total = monthAccrued(g, k);
     const paid = round2(monthPaidList(g, k, null).reduce((s, x) => s + x.amount, 0));
     const left = round2(total - paid);
-    return { month: k, total: total > 0 ? total : null, amount: left > 0.005 ? left : null, touched: false };
+    return { month: k, total: total > 0 ? total : null, amount: left > 0.005 ? left : null, touched: false, cover: null };
 }
 
 // ---------- Договорённость (918, ВГ 19.12) ----------
@@ -529,32 +529,48 @@ function agreementText(g) {
     return `${tr('fin_payroll_agreement', 'Договорённость')}: ${sum}${sum && g.agreement_note ? ' — ' : ''}${g.agreement_note || ''}`;
 }
 
-let agState = null;   // { g, month, rate, rateDate, stays }
+let agState = null;   // { g, start, paidThrough, fromStay, rate, rateDate, stays }
 
-function agMonthBounds(k) {
-    const [y, m] = k.split('-').map(Number);
-    const last = new Date(y, m, 0).getDate();
-    return { first: `${k}-01`, last: `${k}-${String(last).padStart(2, '0')}`, days: last };
+// Свой месяц человека (ВГ 19.12): от даты «с» до того же числа следующего
+// месяца, не включая его — 21.11 → 20.12. Нет такого числа (31.01) — до конца
+// следующего месяца
+function agPeriodEnd(from) {
+    const d = DateUtils.parseDate(from);
+    const y = d.getFullYear(), m = d.getMonth(), day = d.getDate();
+    const dimNext = new Date(y, m + 2, 0).getDate();
+    if (day > dimNext) return DateUtils.toISO(new Date(y, m + 2, 0));
+    return DateUtils.toISO(new Date(y, m + 1, day - 1));
 }
 
 const agDayDiff = (a, b) => Math.round((DateUtils.parseDate(b) - DateUtils.parseDate(a)) / 86400000);
+const agAddDays = (iso, n) => { const d = DateUtils.parseDate(iso); d.setDate(d.getDate() + n); return DateUtils.toISO(d); };
 
-// Даты пребывания в месяце: из шахматки (проживание человека), иначе весь месяц
+// Начало следующего периода: день после «оплачено по»; если человека тогда
+// не было — его следующий заезд по шахматке. Ничего не оплачено — первый заезд
+// с начала работы, иначе дата начала работы
+function agStartDate() {
+    const g = agState.g;
+    const stays = agState.stays;
+    const startWork = g.current?.effective_from || g.positions[0].effective_from;
+    const covered = g.accruals.filter(a => a.covered_to).map(a => a.covered_to).sort();
+    agState.paidThrough = covered.length ? covered[covered.length - 1] : null;
+    agState.fromStay = false;
+    const after = agState.paidThrough ? agAddDays(agState.paidThrough, 1) : startWork;
+    const inside = stays.find(r => r.check_in <= after && (!r.check_out || r.check_out >= after));
+    if (inside) return after;
+    const nextStay = stays.find(r => r.check_in > after);
+    if (nextStay) { agState.fromStay = true; return nextStay.check_in; }
+    return after;
+}
+
+// Даты и режим по умолчанию: прошёл полный месяц — целиком, иначе по дням до сегодня
 function agPrefillDates() {
-    const b = agMonthBounds(agState.month);
-    const inMonth = (agState.stays || []).filter(r => r.check_in <= b.last && (!r.check_out || r.check_out >= b.first));
-    let from = b.first, to = b.last;
-    if (inMonth.length) {
-        const ins = inMonth.map(r => r.check_in).sort();
-        const outs = inMonth.map(r => r.check_out || b.last).sort();
-        from = ins[0] > b.first ? ins[0] : b.first;
-        to = outs[outs.length - 1] < b.last ? outs[outs.length - 1] : b.last;
-    }
+    const from = agState.start;
+    const end = agPeriodEnd(from);
+    const today = FinUtils.todayISO();
+    const whole = today >= end || today < from;
     document.getElementById('agFrom').value = from;
-    document.getElementById('agTo').value = to;
-    agState.fromStay = inMonth.length > 0;
-    // Приехал в первые три дня и пробыл до конца — по договорённости целиком (ВГ 19.12)
-    const whole = Number(from.slice(8)) <= 3 && to === b.last;
+    document.getElementById('agTo').value = whole ? end : today;
     document.querySelector(`input[name="agMode"][value="${whole ? 'month' : 'days'}"]`).checked = true;
 }
 
@@ -584,46 +600,42 @@ async function setupAgreement(g, withTotal) {
     noAmount.classList.toggle('hidden', !(withTotal && g.agreement_amount == null));
     noAmount.textContent = tr('fin_payroll_ag_no_amount', 'Чтобы считать по дням и в рупиях, впишите сумму и валюту договорённости: Справочники → Департаменты → {dept} → карандаш у сотрудника.').replace('{dept}', g.department_name);
     if (calc.classList.contains('hidden')) return;
-    agState = { g, month: periodEditors.payPeriods.rows[0]?.month || monthKey(FinUtils.todayISO()), stays: [] };
+    const state = { g, stays: [] };
+    agState = state;
     const [{ data: stays }] = await Promise.all([
         Layout.db.from('residents').select('check_in, check_out').eq('vaishnava_id', g.vaishnava_id)
             .neq('status', 'cancelled').order('check_in'),
         agLoadRate(FinUtils.todayISO())
     ]);
-    if (!agState) return;
+    if (agState !== state) return;
     agState.stays = stays || [];
+    agState.start = agStartDate();
     document.getElementById('agRate').value = agState.rate ?? '';
-    agPrefillDates();
-    updateAgreement();
-}
-
-// Месяц в первой строке сменили — даты и расчёт заново
-function agOnMonthChange() {
-    if (!agState) return;
-    const k = periodEditors.payPeriods.rows[0]?.month;
-    if (!k || k === agState.month) return;
-    agState.month = k;
     agPrefillDates();
     updateAgreement();
 }
 
 function agCompute() {
     const g = agState.g;
-    const b = agMonthBounds(agState.month);
     const from = document.getElementById('agFrom').value;
-    const to = document.getElementById('agTo').value;
     const mode = document.querySelector('input[name="agMode"]:checked')?.value || 'month';
+    const end = from ? agPeriodEnd(from) : null;
+    const to = mode === 'month' ? end : document.getElementById('agTo').value;
     const rate = Number(document.getElementById('agRate').value) || null;
     let days = null, err = null;
+    const n = end ? agDayDiff(from, end) + 1 : null;
     if (!from || !to || to < from) err = tr('fin_payroll_ag_bad_dates', 'Проверьте даты: «по» раньше «с»');
-    else if (from < b.first || to > b.last) err = tr('fin_payroll_ag_out_of_month', 'Даты должны быть внутри выбранного месяца');
+    else if (to > end) err = tr('fin_payroll_ag_past_end', '«по» позже конца месяца ({end}) — оплатите целиком, остальное в следующий раз').replace('{end}', fmtD(end));
     else days = agDayDiff(from, to) + 1;
     const base = Number(g.agreement_amount);
-    const inAg = mode === 'days' && days != null ? round2(base * days / b.days) : base;
+    const inAg = mode === 'days' && days != null ? round2(base * days / n) : base;
     const same = g.agreement_currency === g.currency_code;
     // В рупиях — до целого рупия
     const total = same ? inAg : (rate ? Math.round(inAg * rate) : null);
-    return { b, from, to, mode, rate, days, err, base, inAg, total, same };
+    // Выехал по шахматке раньше «по» — предупреждаем, не запрещаем
+    const stay = from ? agState.stays.find(r => r.check_in <= from && (!r.check_out || r.check_out >= from)) : null;
+    const leftOn = stay?.check_out && to && to > stay.check_out ? stay.check_out : null;
+    return { from, to, end, n, mode, rate, days, err, base, inAg, total, same, month: from ? monthKey(from) : null, leftOn };
 }
 
 function updateAgreement() {
@@ -631,9 +643,17 @@ function updateAgreement() {
     const g = agState.g;
     const c = agCompute();
     const pc = g.currency_code, ac = g.agreement_currency;
-    document.getElementById('agDays').textContent = c.days != null
-        ? `${Layout.pluralize(c.days, { ru: ['день', 'дня', 'дней'], en: ['day', 'days'], hi: 'दिन' })} ${tr('fin_payroll_ag_of', 'из')} ${c.b.days}${agState.fromStay ? ` · ${tr('fin_payroll_ag_from_timeline', 'по шахматке')}` : ''}`
-        : '';
+    const toInp = document.getElementById('agTo');
+    toInp.disabled = c.mode === 'month';
+    if (c.mode === 'month' && c.end) toInp.value = c.end;
+    const info = [];
+    if (c.days != null) info.push(`${Layout.pluralize(c.days, { ru: ['день', 'дня', 'дней'], en: ['day', 'days'], hi: 'दिन' })} ${tr('fin_payroll_ag_of', 'из')} ${c.n}`);
+    if (c.end) info.push(tr('fin_payroll_ag_period', 'месяц {from}–{to}').replace('{from}', fmtD(c.from)).replace('{to}', fmtD(c.end)));
+    if (c.month) info.push(tr('fin_payroll_ag_goes_to', 'пойдёт за {month}').replace('{month}', monthLabel(c.month)));
+    if (agState.paidThrough) info.push(tr('fin_payroll_ag_paid_through', 'оплачено по {date}').replace('{date}', fmtD(agState.paidThrough)));
+    if (agState.fromStay) info.push(tr('fin_payroll_ag_from_timeline', 'по шахматке'));
+    document.getElementById('agDays').innerHTML = e(info.join(' · '))
+        + (c.leftOn ? `<div class="text-warning">${e(tr('fin_payroll_ag_after_departure', '⚠ по шахматке выехал {date}').replace('{date}', fmtD(c.leftOn)))}</div>` : '');
     document.getElementById('agRateWrap').classList.toggle('hidden', c.same);
     document.getElementById('agRateHint').textContent = c.same ? '' : (agState.rateDate
         ? `${tr('fin_payroll_ag_rate_general', 'общий курс от')} ${fmtD(agState.rateDate)}`
@@ -643,7 +663,7 @@ function updateAgreement() {
     if (c.err) { out.innerHTML = `<span class="text-error">⚠ ${e(c.err)}</span>`; btn.disabled = true; return; }
     const parts = [];
     parts.push(c.mode === 'days'
-        ? `${FinUtils.fmtMoney(c.base, ac)} × ${c.days}/${c.b.days} = ${FinUtils.fmtMoney(c.inAg, ac)}`
+        ? `${FinUtils.fmtMoney(c.base, ac)} × ${c.days}/${c.n} = ${FinUtils.fmtMoney(c.inAg, ac)}`
         : `${FinUtils.fmtMoney(c.base, ac)} ${tr('fin_payroll_ag_whole', 'целиком за месяц')}`);
     if (!c.same) parts.push(c.rate ? `× ${c.rate}` : `× ?`);
     out.innerHTML = `<span class="opacity-80">${e(parts.join(' '))}</span>${c.total != null
@@ -651,35 +671,58 @@ function updateAgreement() {
     btn.disabled = c.total == null;
 }
 
-// Сумму — во «Всего за месяц» первой строки; расчёт — в комментарий, если он пуст
+// Сумму — во «Всего за месяц» строки месяца начала периода (нет строки — первая
+// пустая или новая), даты «с — по» запомнятся у начисления. Если в этом месяце
+// уже начислен предыдущий кусок (01.12–10.12, теперь 11.12–…) — суммы складываются.
+// Расчёт — в комментарий, если он пуст
 function agApply() {
     const c = agCompute();
     if (c.err || c.total == null) return;
+    const g = agState.g;
     const ed = periodEditors.payPeriods;
-    const r = ed.rows[0];
-    r.total = c.total;
+    readPeriodRows('payPeriods');
+    let r = ed.rows.find(x => x.month === c.month);
+    if (!r) {
+        r = ed.rows.find(x => !(x.total > 0) && !(x.amount > 0));
+        if (r) Object.assign(r, noSalaryRow(g, c.month));
+        else { r = noSalaryRow(g, c.month); ed.rows.push(r); }
+    }
+    const prev = g.accruals.filter(a => monthKey(a.period) === c.month && a.covered_to && a.covered_to < c.from)
+        .sort((a, b) => a.covered_from.localeCompare(b.covered_from))[0];
+    r.total = prev ? round2(Number(prev.amount) + c.total) : c.total;
+    r.cover = { from: prev ? prev.covered_from : c.from, to: c.to };
+    const paid = round2(monthPaidList(g, r.month, ed.exceptId).reduce((s, x) => s + x.amount, 0));
+    const left = round2(r.total - paid);
+    r.amount = left > 0.005 ? left : null;
     r.touched = false;
-    const rowEl = document.querySelector('#payPeriods [data-pf-row="0"]');
-    const inp = rowEl?.querySelector('[data-pf="total"]');
-    if (inp) { inp.value = c.total; inp.dispatchEvent(new Event('input', { bubbles: true })); }
+    ed.auto = false;
+    renderPeriodEditor('payPeriods');
+    syncPayFromRows();
+    updatePeriodStatus('payPeriods');
+    updatePaySummary();
     const com = document.getElementById('payComment');
     if (!com.value.trim()) {
-        const g = agState.g;
         const how = c.mode === 'days'
-            ? `${c.days}/${c.b.days} ${tr('fin_payroll_ag_days', 'дн.')} (${fmtD(c.from)}–${fmtD(c.to)})`
+            ? `${c.days}/${c.n} ${tr('fin_payroll_ag_days', 'дн.')}`
             : tr('fin_payroll_ag_whole', 'целиком за месяц');
-        com.value = `${tr('fin_payroll_agreement', 'Договорённость')} ${FinUtils.fmtMoney(c.base, g.agreement_currency)}, ${how}${c.same ? '' : `, ${tr('fin_payroll_ag_rate', 'курс')} ${c.rate}`}`;
+        com.value = `${tr('fin_payroll_agreement', 'Договорённость')} ${FinUtils.fmtMoney(c.base, g.agreement_currency)}, ${how} (${fmtD(c.from)}–${fmtD(c.to)})${c.same ? '' : `, ${tr('fin_payroll_ag_rate', 'курс')} ${c.rate}`}`;
     }
 }
 
 function bindAgreement() {
     const box = document.getElementById('payAgreementCalc');
     box.addEventListener('input', updateAgreement);
-    box.addEventListener('change', updateAgreement);
-    document.getElementById('agApply').addEventListener('click', agApply);
-    document.getElementById('payPeriods').addEventListener('change', ev => {
-        if (ev.target.dataset.pf === 'month') agOnMonthChange();
+    box.addEventListener('change', ev => {
+        // Переключили на «по дням» — «по» снова сегодня (в пределах месяца)
+        if (ev.target.name === 'agMode' && ev.target.value === 'days' && agState) {
+            const from = document.getElementById('agFrom').value;
+            const end = from ? agPeriodEnd(from) : null;
+            const today = FinUtils.todayISO();
+            if (end) document.getElementById('agTo').value = today < from ? from : (today > end ? end : today);
+        }
+        updateAgreement();
     });
+    document.getElementById('agApply').addEventListener('click', agApply);
 }
 
 // Кнопки внизу окна и пояснения к ним — что каждая делает
@@ -706,8 +749,11 @@ function setupPayButtons(g, withTotal) {
 async function saveMonthTotals(g, rows) {
     for (const r of rows) {
         if (!(r.total > 0) || Math.abs(r.total - monthAccrued(g, r.month)) < 0.005) continue;
+        // Даты «с — по» из расчёта договорённости — от них начнётся следующий период (922)
+        const cover = r.cover && monthKey(r.cover.from) === r.month
+            ? { covered_from: r.cover.from, covered_to: r.cover.to } : {};
         const res = await FinUtils.rpc('fin_set_payroll_accrual', {
-            position_id: g.current.id, period: `${r.month}-01`, amount: r.total
+            position_id: g.current.id, period: `${r.month}-01`, amount: r.total, ...cover
         });
         if (!FinUtils.handleResult(res)) return false;
     }
