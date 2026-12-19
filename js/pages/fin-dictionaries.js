@@ -647,6 +647,12 @@ function resetEmployeeForm() {
     if (salary) salary.value = '';
     const housing = document.getElementById('f_emp_housing');
     if (housing) housing.value = '';
+    const agAmount = document.getElementById('f_emp_ag_amount');
+    if (agAmount) agAmount.value = '';
+    const agCur = document.getElementById('f_emp_ag_currency');
+    if (agCur) agCur.value = 'INR';
+    const agNote = document.getElementById('f_emp_ag_note');
+    if (agNote) agNote.value = '';
     const from = document.getElementById('f_emp_from');
     if (from) from.value = FinUtils.todayISO();
     const btn = document.querySelector('[data-add-employee]');
@@ -663,6 +669,9 @@ function fillEmployeeForm(p) {
     document.getElementById('f_emp_title').value = p.position_title || '';
     document.getElementById('f_emp_salary').value = p.salary_amount ?? '';
     document.getElementById('f_emp_housing').value = p.housing_amount ?? '';
+    document.getElementById('f_emp_ag_amount').value = p.agreement_amount ?? '';
+    document.getElementById('f_emp_ag_currency').value = p.agreement_currency || 'INR';
+    document.getElementById('f_emp_ag_note').value = p.agreement_note || '';
     document.getElementById('f_emp_from').value = p.effective_from;
     const btn = document.querySelector('[data-add-employee]');
     if (btn) btn.textContent = t('save');
@@ -819,6 +828,7 @@ function deptEmployeesHtml(deptId) {
                     : t('fin_payroll_no_salary')}${p.housing_amount != null
                     ? ` + ${tr('fin_payroll_housing_short', 'жильё')} ${FinUtils.fmtMoney(p.housing_amount, p.currency_code)}`
                     : ''}</div>
+                ${agreementLine(p)}
             </div>
             <div class="flex gap-1 shrink-0">
                 <button type="button" class="btn btn-ghost btn-xs" data-edit-employee="${p.id}" title="${t('edit')}">${editIcon}</button>
@@ -844,6 +854,14 @@ function deptEmployeesHtml(deptId) {
                 <input type="number" id="f_emp_housing" class="input input-bordered input-xs w-24" min="0.01" step="0.01" placeholder="${tr('fin_payroll_housing_short', 'жильё')}" title="${tr('fin_payroll_housing_field_hint', 'Жильё в пакете, в месяц: не выдаётся на руки, оплачивается отдельно')}">
             </div>
             <div class="flex gap-1 items-center">
+                <label class="text-xs opacity-60 shrink-0" for="f_emp_ag_amount">${e(tr('fin_payroll_agreement', 'Договорённость'))}</label>
+                <input type="number" id="f_emp_ag_amount" class="input input-bordered input-xs w-24" min="0.01" step="0.01" placeholder="${e(tr('fin_payroll_agreement_amount_ph', 'сумма'))}" title="${e(tr('fin_payroll_agreement_amount_hint', 'Сколько за месяц пребывания. Само не начисляется — подсказка при выплате'))}">
+                <select id="f_emp_ag_currency" class="select select-bordered select-xs">${FinUtils.refs.currencies
+                    .filter(c => c.is_active).map(c => `<option value="${e(c.code)}" ${c.code === 'INR' ? 'selected' : ''}>${e(c.code)}</option>`).join('')}</select>
+                <span class="text-xs opacity-60 shrink-0">/ ${t('fin_payroll_month')}</span>
+            </div>
+            <input type="text" id="f_emp_ag_note" class="input input-bordered input-xs w-full" placeholder="${e(tr('fin_payroll_agreement_note_ph', 'Договорённость словами: напр. «$200 в месяц в рупиях, только когда здесь»'))}">
+            <div class="flex gap-1 items-center">
                 <label class="text-xs opacity-60 shrink-0" for="f_emp_from">${t('fin_payroll_effective_from')}</label>
                 <input type="date" id="f_emp_from" class="input input-bordered input-xs" value="${FinUtils.todayISO()}">
                 <button type="button" class="btn btn-outline btn-xs ml-auto" data-add-employee="${deptId}">${t('fin_add')}</button>
@@ -852,6 +870,15 @@ function deptEmployeesHtml(deptId) {
             <div class="text-xs opacity-50">${t('fin_payroll_backdate_hint')}</div>
         </div>
     </div>`;
+}
+
+// Договорённость серой строкой под окладом: «Договорённость: $200 / мес. — текст»
+function agreementLine(p) {
+    if (p.agreement_amount == null && !p.agreement_note) return '';
+    const sum = p.agreement_amount != null
+        ? `${FinUtils.fmtMoney(p.agreement_amount, p.agreement_currency)} / ${t('fin_payroll_month')}` : '';
+    return `<div class="text-xs opacity-60 whitespace-normal">${e(tr('fin_payroll_agreement', 'Договорённость'))}: ${sum}${
+        sum && p.agreement_note ? ' — ' : ''}${e(p.agreement_note || '')}</div>`;
 }
 
 function wireEmployeeSection(deptId) {
@@ -896,6 +923,9 @@ async function saveEmployee(deptId) {
         salary_amount: salary || null,
         housing_amount: housing || null,
         currency_code: current?.currency_code || 'INR',
+        agreement_amount: document.getElementById('f_emp_ag_amount').value || null,
+        agreement_currency: document.getElementById('f_emp_ag_currency').value || null,
+        agreement_note: document.getElementById('f_emp_ag_note').value.trim() || null,
         effective_from: document.getElementById('f_emp_from').value || FinUtils.todayISO()
     });
     if (FinUtils.handleResult(res)) await refreshEmployeesBlock(deptId);

@@ -100,6 +100,9 @@ function buildGroups() {
         g.person_debt = Number(shown.person_debt || 0);
         g.housing_paid_to = shown.housing_paid_to || null;
         g.housing_payee = shown.housing_payee || null;
+        g.agreement_amount = shown.agreement_amount;
+        g.agreement_currency = shown.agreement_currency || null;
+        g.agreement_note = shown.agreement_note || null;
         g.absences = absences.filter(a => a.vaishnava_id === g.vaishnava_id && a.department_id === g.department_id);
         g.accrued = g.accruals.filter(a => inRange(DateUtils.toISO(new Date(a.created_at)), r)).reduce((s, a) => s + Number(a.amount), 0);
         g.paid = g.payments.filter(p => !p.is_reversed && inRange(p.occurred_on, r)).reduce((s, p) => s + Number(p.amount), 0);
@@ -180,7 +183,8 @@ function rowHtml(g) {
         </td>
         <td>${e(g.position_title)}</td>
         <td class="font-mono">${hasSalary ? FinUtils.fmtMoney(g.salary_amount, g.currency_code) : `<span class="opacity-50">${t('fin_payroll_no_salary')}</span>`}${g.housing_amount != null
-            ? `<div class="text-xs opacity-70 whitespace-nowrap">+ ${e(tr('fin_payroll_housing_short', 'жильё'))} ${FinUtils.fmtMoney(g.housing_amount, g.currency_code)}</div>` : ''}</td>
+            ? `<div class="text-xs opacity-70 whitespace-nowrap">+ ${e(tr('fin_payroll_housing_short', 'жильё'))} ${FinUtils.fmtMoney(g.housing_amount, g.currency_code)}</div>` : ''}${agreementText(g)
+            ? `<div class="text-xs opacity-70 font-sans whitespace-normal">${e(agreementText(g))}</div>` : ''}</td>
         <td class="font-mono">${tracks ? FinUtils.fmtMoney(g.accrued, g.currency_code) : '—'}</td>
         <td class="font-mono">${FinUtils.fmtMoney(g.paid, g.currency_code)}</td>
         <td><div class="flex flex-col items-start gap-1">${balanceBadge(g)}${extraBadges(g)}</div></td>
@@ -495,6 +499,166 @@ function noSalaryRow(g, k) {
     return { month: k, total: total > 0 ? total : null, amount: left > 0.005 ? left : null, touched: false };
 }
 
+// ---------- Договорённость (918, ВГ 19.12) ----------
+// «$200 в месяц, только когда здесь»: не оклад, само не начисляется. В окне
+// «Выплатить» — расчёт: целиком за месяц или по дням, по общему курсу;
+// «Подставить» кладёт сумму во «Всего за месяц».
+function agreementText(g) {
+    const sum = g.agreement_amount != null
+        ? `${FinUtils.fmtMoney(g.agreement_amount, g.agreement_currency)} / ${t('fin_payroll_month')}` : '';
+    if (!sum && !g.agreement_note) return '';
+    return `${tr('fin_payroll_agreement', 'Договорённость')}: ${sum}${sum && g.agreement_note ? ' — ' : ''}${g.agreement_note || ''}`;
+}
+
+let agState = null;   // { g, month, rate, rateDate, stays }
+
+function agMonthBounds(k) {
+    const [y, m] = k.split('-').map(Number);
+    const last = new Date(y, m, 0).getDate();
+    return { first: `${k}-01`, last: `${k}-${String(last).padStart(2, '0')}`, days: last };
+}
+
+const agDayDiff = (a, b) => Math.round((DateUtils.parseDate(b) - DateUtils.parseDate(a)) / 86400000);
+
+// Даты пребывания в месяце: из шахматки (проживание человека), иначе весь месяц
+function agPrefillDates() {
+    const b = agMonthBounds(agState.month);
+    const inMonth = (agState.stays || []).filter(r => r.check_in <= b.last && (!r.check_out || r.check_out >= b.first));
+    let from = b.first, to = b.last;
+    if (inMonth.length) {
+        const ins = inMonth.map(r => r.check_in).sort();
+        const outs = inMonth.map(r => r.check_out || b.last).sort();
+        from = ins[0] > b.first ? ins[0] : b.first;
+        to = outs[outs.length - 1] < b.last ? outs[outs.length - 1] : b.last;
+    }
+    document.getElementById('agFrom').value = from;
+    document.getElementById('agTo').value = to;
+    agState.fromStay = inMonth.length > 0;
+    // Приехал в первые три дня и пробыл до конца — по договорённости целиком (ВГ 19.12)
+    const whole = Number(from.slice(8)) <= 3 && to === b.last;
+    document.querySelector(`input[name="agMode"][value="${whole ? 'month' : 'days'}"]`).checked = true;
+}
+
+async function agLoadRate(dateISO) {
+    const g = agState.g;
+    const pos = g.currency_code, ag = g.agreement_currency;
+    agState.rate = null; agState.rateDate = null;
+    if (!ag || ag === pos) { agState.rate = 1; return; }
+    if (pos !== 'INR') return;   // общий курс — только к рупии
+    const { data } = await Layout.db.from('fin_v_exchange_rates')
+        .select('rate, effective_date').is('object_id', null).eq('from_currency', ag)
+        .lte('effective_date', dateISO).order('effective_date', { ascending: false }).limit(1);
+    if (data?.[0]) { agState.rate = Number(data[0].rate); agState.rateDate = data[0].effective_date; }
+}
+
+async function setupAgreement(g, withTotal) {
+    const box = document.getElementById('payAgreement');
+    const text = agreementText(g);
+    box.classList.toggle('hidden', !text);
+    agState = null;
+    if (!text) return;
+    document.getElementById('payAgreementText').textContent = text;
+    const calc = document.getElementById('payAgreementCalc');
+    calc.classList.toggle('hidden', !(withTotal && g.agreement_amount != null));
+    if (calc.classList.contains('hidden')) return;
+    agState = { g, month: periodEditors.payPeriods.rows[0]?.month || monthKey(FinUtils.todayISO()), stays: [] };
+    const [{ data: stays }] = await Promise.all([
+        Layout.db.from('residents').select('check_in, check_out').eq('vaishnava_id', g.vaishnava_id)
+            .neq('status', 'cancelled').order('check_in'),
+        agLoadRate(FinUtils.todayISO())
+    ]);
+    if (!agState) return;
+    agState.stays = stays || [];
+    document.getElementById('agRate').value = agState.rate ?? '';
+    agPrefillDates();
+    updateAgreement();
+}
+
+// Месяц в первой строке сменили — даты и расчёт заново
+function agOnMonthChange() {
+    if (!agState) return;
+    const k = periodEditors.payPeriods.rows[0]?.month;
+    if (!k || k === agState.month) return;
+    agState.month = k;
+    agPrefillDates();
+    updateAgreement();
+}
+
+function agCompute() {
+    const g = agState.g;
+    const b = agMonthBounds(agState.month);
+    const from = document.getElementById('agFrom').value;
+    const to = document.getElementById('agTo').value;
+    const mode = document.querySelector('input[name="agMode"]:checked')?.value || 'month';
+    const rate = Number(document.getElementById('agRate').value) || null;
+    let days = null, err = null;
+    if (!from || !to || to < from) err = tr('fin_payroll_ag_bad_dates', 'Проверьте даты: «по» раньше «с»');
+    else if (from < b.first || to > b.last) err = tr('fin_payroll_ag_out_of_month', 'Даты должны быть внутри выбранного месяца');
+    else days = agDayDiff(from, to) + 1;
+    const base = Number(g.agreement_amount);
+    const inAg = mode === 'days' && days != null ? round2(base * days / b.days) : base;
+    const same = g.agreement_currency === g.currency_code;
+    // В рупиях — до целого рупия
+    const total = same ? inAg : (rate ? Math.round(inAg * rate) : null);
+    return { b, from, to, mode, rate, days, err, base, inAg, total, same };
+}
+
+function updateAgreement() {
+    if (!agState) return;
+    const g = agState.g;
+    const c = agCompute();
+    const pc = g.currency_code, ac = g.agreement_currency;
+    document.getElementById('agDays').textContent = c.days != null
+        ? `${Layout.pluralize(c.days, { ru: ['день', 'дня', 'дней'], en: ['day', 'days'], hi: 'दिन' })} ${tr('fin_payroll_ag_of', 'из')} ${c.b.days}${agState.fromStay ? ` · ${tr('fin_payroll_ag_from_timeline', 'по шахматке')}` : ''}`
+        : '';
+    document.getElementById('agRateWrap').classList.toggle('hidden', c.same);
+    document.getElementById('agRateHint').textContent = c.same ? '' : (agState.rateDate
+        ? `${tr('fin_payroll_ag_rate_general', 'общий курс от')} ${fmtD(agState.rateDate)}`
+        : tr('fin_payroll_ag_rate_missing', 'общего курса нет — впишите'));
+    const out = document.getElementById('agResult');
+    const btn = document.getElementById('agApply');
+    if (c.err) { out.innerHTML = `<span class="text-error">⚠ ${e(c.err)}</span>`; btn.disabled = true; return; }
+    const parts = [];
+    parts.push(c.mode === 'days'
+        ? `${FinUtils.fmtMoney(c.base, ac)} × ${c.days}/${c.b.days} = ${FinUtils.fmtMoney(c.inAg, ac)}`
+        : `${FinUtils.fmtMoney(c.base, ac)} ${tr('fin_payroll_ag_whole', 'целиком за месяц')}`);
+    if (!c.same) parts.push(c.rate ? `× ${c.rate}` : `× ?`);
+    out.innerHTML = `<span class="opacity-80">${e(parts.join(' '))}</span>${c.total != null
+        ? ` = <b class="text-base">${FinUtils.fmtMoney(c.total, pc)}</b>` : ''}`;
+    btn.disabled = c.total == null;
+}
+
+// Сумму — во «Всего за месяц» первой строки; расчёт — в комментарий, если он пуст
+function agApply() {
+    const c = agCompute();
+    if (c.err || c.total == null) return;
+    const ed = periodEditors.payPeriods;
+    const r = ed.rows[0];
+    r.total = c.total;
+    r.touched = false;
+    const rowEl = document.querySelector('#payPeriods [data-pf-row="0"]');
+    const inp = rowEl?.querySelector('[data-pf="total"]');
+    if (inp) { inp.value = c.total; inp.dispatchEvent(new Event('input', { bubbles: true })); }
+    const com = document.getElementById('payComment');
+    if (!com.value.trim()) {
+        const g = agState.g;
+        const how = c.mode === 'days'
+            ? `${c.days}/${c.b.days} ${tr('fin_payroll_ag_days', 'дн.')} (${fmtD(c.from)}–${fmtD(c.to)})`
+            : tr('fin_payroll_ag_whole', 'целиком за месяц');
+        com.value = `${tr('fin_payroll_agreement', 'Договорённость')} ${FinUtils.fmtMoney(c.base, g.agreement_currency)}, ${how}${c.same ? '' : `, ${tr('fin_payroll_ag_rate', 'курс')} ${c.rate}`}`;
+    }
+}
+
+function bindAgreement() {
+    const box = document.getElementById('payAgreementCalc');
+    box.addEventListener('input', updateAgreement);
+    box.addEventListener('change', updateAgreement);
+    document.getElementById('agApply').addEventListener('click', agApply);
+    document.getElementById('payPeriods').addEventListener('change', ev => {
+        if (ev.target.dataset.pf === 'month') agOnMonthChange();
+    });
+}
+
 // Кнопки внизу окна и пояснения к ним — что каждая делает
 function setupPayButtons(g, withTotal) {
     document.getElementById('payAccrueOnly').classList.toggle('hidden', !g.is_current);
@@ -599,6 +763,7 @@ function openPayModal(positionId) {
     });
     if (withTotal) document.getElementById('payPeriodsLabel').textContent = tr('fin_payroll_for_months', 'За какой месяц');
     setupPayButtons(g, withTotal);
+    setupAgreement(g, withTotal);
     updatePaySummary();
     document.getElementById('payComment').value = '';
     setupPayHousing(g);
@@ -1353,6 +1518,7 @@ async function init() {
     });
     bindPeriodEditor('payPeriods');
     bindPeriodEditor('periodsRows');
+    bindAgreement();
     document.getElementById('payDate').addEventListener('change', () => updatePeriodStatus('payPeriods'));
     document.getElementById('periodsForm').addEventListener('submit', FinUtils.lockedSubmit(submitPeriods));
     document.getElementById('payForm').addEventListener('submit', FinUtils.lockedSubmit(submitPay));
