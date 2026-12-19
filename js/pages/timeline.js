@@ -3965,6 +3965,8 @@ const HIST_FIELDS_RU = { room: 'номер', check_in: 'заезд', check_out: 
     category: 'категория', retreat: 'ретрит', person: 'гость', booking: 'бронь', whole_room: 'номер целиком',
     extra_bed: 'доп. кровать', has_meals: 'питание', notes: 'примечание', booking_name: 'название брони',
     contact_name: 'контакт', contact_phone: 'телефон контакта', booking_notes: 'примечание брони' };
+const histShortName = n => (n || '').trim()
+    .replace(/[\s,]+((деви|дэви|devi)\s+(даси|dasi)|д\.?\s*д\.?|даса|даси|дас|д\.?|dasa|dasi|das|d\.?\s*d\.?|прабху|prabhu)$/i, '').trim();
 async function loadResidentHistory(res) {
     const box = document.getElementById('residentHistory');
     if (!box) return;
@@ -3980,8 +3982,9 @@ async function loadResidentHistory(res) {
     if (uids.length) {
         const { data: people } = await Layout.db.from('vaishnavas')
             .select('user_id, spiritual_name, first_name, last_name').in('user_id', uids);
-        (people || []).forEach(p => names.set(p.user_id,
-            p.spiritual_name || `${p.first_name || ''} ${p.last_name || ''}`.trim()));
+        // Коротко, без «дас / деви даси / дд» (ВГ 19.12): «Ванамали Гопал», «Нитья-виласини»
+        (people || []).forEach(p => names.set(p.user_id, histShortName(p.spiritual_name)
+            || `${p.first_name || ''} ${p.last_name || ''}`.trim()));
     }
     if (currentResident?.rawData?.id !== res.id) return; // окно уже открыто на другом месте
 
