@@ -491,6 +491,25 @@ function monthPaidList(g, k, exceptId) {
     return out.sort((a, b) => a.on.localeCompare(b.on));
 }
 
+// Первый ещё не оплаченный месяц (ВГ 19.12): следующий за последним, где было
+// начисление или выдача; ничего не было — месяц начала работы; не позже текущего
+function nextUnpaidMonth(g) {
+    const now = monthKey(FinUtils.todayISO());
+    const used = [
+        ...g.accruals.map(a => monthKey(a.period)),
+        ...g.payments.filter(p => !p.is_reversed).flatMap(p => (p.periods || []).map(x => monthKey(x.period)))
+    ].filter(Boolean).sort();
+    let k;
+    if (used.length) {
+        const [y, m] = used[used.length - 1].split('-').map(Number);
+        const d = new Date(y, m, 1);
+        k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    } else {
+        k = monthKey(g.current?.effective_from || g.positions[0].effective_from);
+    }
+    return k < now ? k : now;
+}
+
 // Строка месяца: «Всего» = уже начисленное, «Выдать» = остаток к выдаче
 function noSalaryRow(g, k) {
     const total = monthAccrued(g, k);
@@ -560,6 +579,10 @@ async function setupAgreement(g, withTotal) {
     document.getElementById('payAgreementText').textContent = text;
     const calc = document.getElementById('payAgreementCalc');
     calc.classList.toggle('hidden', !(withTotal && g.agreement_amount != null));
+    // Договорённость только текстом — расчёту не из чего считать, говорим, где вписать сумму
+    const noAmount = document.getElementById('payAgreementNoAmount');
+    noAmount.classList.toggle('hidden', !(withTotal && g.agreement_amount == null));
+    noAmount.textContent = tr('fin_payroll_ag_no_amount', 'Чтобы считать по дням и в рупиях, впишите сумму и валюту договорённости: Справочники → Департаменты → {dept} → карандаш у сотрудника.').replace('{dept}', g.department_name);
     if (calc.classList.contains('hidden')) return;
     agState = { g, month: periodEditors.payPeriods.rows[0]?.month || monthKey(FinUtils.todayISO()), stays: [] };
     const [{ data: stays }] = await Promise.all([
@@ -745,7 +768,7 @@ function openPayModal(positionId) {
     let rows;
     if (withTotal) {
         const rem = monthRemaining(g, null);
-        const k = [...rem.keys()].sort().find(x => rem.get(x) > 0.005) || monthKey(FinUtils.todayISO());
+        const k = [...rem.keys()].sort().find(x => rem.get(x) > 0.005) || nextUnpaidMonth(g);
         rows = [noSalaryRow(g, k)];
         document.getElementById('payAmount').value = debt > 0
             ? (due != null ? round2(due - withhold) : '')
