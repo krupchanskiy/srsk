@@ -565,5 +565,65 @@ const FinUtils = {
     }
 };
 
+// ── Подсказка под выбором статьи расхода (мигр. 924–925, просьба ВГ 19.12.2026) ──
+// Под любым выбором статьи — «что относится»; у «Прочее» — предупреждение;
+// «Оборудование»/«Инвентарь» от 20 000 ₹ — «возможно, капитальное?».
+// Валюта строки: data-currency на ближайшем контейнере или валюта выбранного счёта.
+const CAT_SELECT = '[data-split-cat],[data-refine-cat],.exp-category,#trSpentCategory';
+const CAT_ROW = '[data-split-row],[data-refine-row],.exp-row';
+const CAT_AMOUNT = '[data-split-amount],[data-refine-amount],.exp-amount';
+FinUtils.CAPITAL_ASK_FROM_INR = 20000;
+FinUtils.isCapitalCandidate = (code, amount, currency) =>
+    (code === 'equipment' || code === 'inventory') && (currency || 'INR') === 'INR'
+    && Number(amount) >= FinUtils.CAPITAL_ASK_FROM_INR;
+FinUtils.showCategoryHint = function (sel) {
+    if (!sel || !sel.parentElement) return;
+    const e = s => Layout.escapeHtml(s);
+    const row = sel.closest(CAT_ROW);
+    const host = sel.closest('[data-split-row]') || sel.parentElement;
+    let box = host.querySelector(':scope > .cat-hint');
+    if (!box) {
+        box = document.createElement('div');
+        box.className = 'cat-hint basis-full text-xs mt-0.5 leading-snug';
+        host.appendChild(box);
+    }
+    const c = refs.categories.find(x => x.id === sel.value);
+    const amount = row?.querySelector(CAT_AMOUNT)?.value;
+    const accId = row?.querySelector('.exp-account')?.value;
+    const currency = sel.closest('[data-currency]')?.dataset.currency
+        || refs.accounts.find(a => a.account_id === accId)?.currency_code;
+    const parts = [];
+    if (c?.code === 'dept_other') {
+        parts.push(`<span class="text-amber-700">⚠ «Прочее» — только если ни одна статья не подошла: в комментарии напишите, что купили.</span>`);
+    } else if (c?.hint) {
+        parts.push(`<span class="opacity-70">${e(c.hint)}</span>`);
+    }
+    if (c && FinUtils.isCapitalCandidate(c.code, amount, currency)) {
+        parts.push(`<span class="text-amber-700">⚠ От 20 000 ₹ — если это техника на годы, выберите «Капитальное оборудование».</span>`);
+    }
+    box.innerHTML = parts.join('<br>');
+    box.classList.toggle('hidden', !parts.length);
+};
+FinUtils.refreshCategoryHints = root =>
+    (root || document).querySelectorAll(CAT_SELECT).forEach(s => FinUtils.showCategoryHint(s));
+document.addEventListener('change', ev => {
+    if (ev.target.matches?.(CAT_SELECT)) {
+        // выбрал человек — подсказка по словам больше не перебивает его выбор
+        if (ev.isTrusted) ev.target.dataset.touched = '1';
+        FinUtils.showCategoryHint(ev.target);
+    }
+    else if (ev.target.matches?.('.exp-account')) FinUtils.showCategoryHint(ev.target.closest(CAT_ROW)?.querySelector(CAT_SELECT));
+});
+document.addEventListener('input', ev => {
+    if (ev.target.matches?.(CAT_AMOUNT)) FinUtils.showCategoryHint(ev.target.closest(CAT_ROW)?.querySelector(CAT_SELECT));
+});
+
+// Угадать статью по тексту (925): [{ category_id, code, name, hint, word, allowed }]
+FinUtils.guessCategory = async function (text, departmentId) {
+    if (!text) return null;
+    const { data } = await Layout.db.rpc('fin_guess_category', { p_text: text, p_department: departmentId || null });
+    return (data || [])[0] || null;
+};
+
 window.FinUtils = FinUtils;
 })();

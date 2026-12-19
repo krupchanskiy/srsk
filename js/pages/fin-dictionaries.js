@@ -1011,6 +1011,12 @@ function openForm(row) {
                 <textarea id="f_hint" rows="2" class="textarea textarea-bordered textarea-sm"
                     placeholder="${e(tr('fin_cat_hint_ph', 'например: моющие, туалетная бумага, мусорные пакеты'))}">${e(row?.hint || '')}</textarea>
             </div>` +
+            // Слова, по которым бот и «Входящие» сами предлагают эту статью (мигр. 925)
+            `<div class="form-control mb-2">
+                <label class="label py-0"><span class="label-text">${tr('fin_cat_keywords', 'Слова для подсказки (через запятую)')}</span></label>
+                <textarea id="f_keywords" rows="2" class="textarea textarea-bordered textarea-sm font-mono text-xs">${e((row?.keywords || []).join(', '))}</textarea>
+                <span class="text-xs opacity-60 mt-1">${tr('fin_cat_keywords_help', 'Начало слова: «краск» найдёт «краски», «краску». Целое слово — с «!» на конце: «рис!».')}</span>
+            </div>` +
             `<div id="f_cat_depts"></div>` +
             activeCheckbox(row);
         formCatDepts = new Set(catDepts.map(d => d.id).filter(id =>
@@ -1212,7 +1218,7 @@ async function submitForm(ev) {
         res = await FinUtils.rpc('fin_save_category', {
             id: editingId, code: val('f_code'), name: val('f_name'),
             direction: val('f_dir'), visible_to_departments: checked('f_visible'), is_active: checked('f_active'),
-            is_common: checked('f_common'), hint: val('f_hint') || null
+            is_common: checked('f_common'), hint: val('f_hint') || null, keywords: val('f_keywords') ?? ''
         });
         if (res?.ok) res = await FinUtils.rpc('fin_save_category_departments', {
             category_id: res.result?.id || editingId, department_ids: [...formCatDepts]

@@ -265,7 +265,7 @@ Deno.serve(async (req) => {
   }
 
   // Карточка-диалог: показывает, что уже понято, и спрашивает недостающее
-  async function renderCard(chatId: number, messageId: number | null, draftId: string, st: any, replyTo?: number): Promise<void> {
+  async function renderCard(chatId: number, messageId: number | null, draftId: string, st: any, replyTo?: number, opts?: { fullList?: boolean }): Promise<void> {
     const sym = st.currency ? CURRENCIES[st.currency] ?? st.currency : "";
     // Строка «что уже известно» растёт по ходу диалога, чтобы человек видел,
     // что именно он подтверждает. Сумма ещё не выбрана (needs_amount) — её
@@ -357,9 +357,34 @@ Deno.serve(async (req) => {
       // Набор статей зависит от департамента чата: у кого он свой — тот и
       // видит свой, у остальных общий (просьба ВГ, 26.07.2026).
       const { data: cats } = await supa.rpc("tg_list_expense_categories", { p_chat: chatId });
-      head = `🏷 <b>Какая это статья расходов?</b>`;
-      keyboard = rows((cats ?? []).map((c: any) => ({ text: c.name, callback_data: `s:${c.id.slice(0, 8)}:${draftId}` })));
-      keyboard.push([{ text: "✖️ Не про деньги", callback_data: `no:${draftId}` }]);
+      const list: any[] = cats ?? [];
+      // Сначала угадываем статью по словам сообщения (925): «Похоже на …» с одной
+      // кнопкой «Да». Только из списка этого чата; «Другая статья» — весь список.
+      let guess: any = null;
+      if (!opts?.fullList) {
+        const { data: g } = await supa.rpc("fin_guess_category", { p_text: st.raw_text, p_department: st.department_id ?? null });
+        guess = (g ?? []).find((x: any) => x.allowed && list.some((c: any) => c.id === x.category_id)) ?? null;
+      }
+      if (guess) {
+        head = `🏷 <b>Похоже на «${esc(guess.name)}»</b> — верно?`;
+        hint = (guess.hint ? `ℹ️ ${esc(guess.hint)}
+` : "") + `<i>Подсказал по слову «${esc(guess.word)}».</i>`;
+        keyboard = [
+          [{ text: `✅ Да, ${guess.name}`, callback_data: `s:${guess.category_id.slice(0, 8)}:${draftId}` }],
+          [{ text: "📋 Другая статья", callback_data: `sl:${draftId}` }],
+          [{ text: "✖️ Не про деньги", callback_data: `no:${draftId}` }],
+        ];
+      } else {
+        // Под вопросом — что к какой статье относится (просьба ВГ 19.12.2026)
+        head = `🏷 <b>Какая это статья расходов?</b>`;
+        hint = list.filter((c: any) => c.hint).map((c: any) => `• <b>${esc(c.name)}</b> — ${esc(c.hint)}`).join("\n") || null;
+        // «Прочее» — через переспрос: такие траты потом разбирают вручную
+        keyboard = rows(list.map((c: any) => ({
+          text: c.name,
+          callback_data: `${c.code === "dept_other" ? "so" : "s"}:${c.id.slice(0, 8)}:${draftId}`,
+        })));
+        keyboard.push([{ text: "✖️ Не про деньги", callback_data: `no:${draftId}` }]);
+      }
     } else {
       head = st.kind === "transfer"
         ? `🔁 <b>Передать в «${esc(st.target_department)}»?</b>`
@@ -564,6 +589,21 @@ Deno.serve(async (req) => {
     } else if (action === "ack") {
       // «Понял» под предупреждением «не нашёл сумму» — убираем его из чата
       await dropCard(msg);
+    } else if (action === "sl") {
+      // «Другая статья» после «Похоже на …» — весь список с пояснениями (925)
+      const { data: st } = await supa.rpc("tg_patch_draft", { p_id: parts[1], p: {} });
+      if (st?.ok) await renderCard(msg.chat.id, msg.message_id, parts[1], st, undefined, { fullList: true });
+    } else if (action === "so") {
+      // Выбрали «Прочее» — переспрашиваем (ВГ 19.12.2026)
+      await tg("editMessageText", {
+        chat_id: msg.chat.id, message_id: msg.message_id, parse_mode: "HTML",
+        text: "📋 <b>Точно «Прочее»?</b>\n\n«Прочее» — только если ни одна статья не подошла: такие траты потом разбирают вручную. "
+            + "Если всё-таки «Прочее» — в сообщении должно быть понятно, что купили.",
+        reply_markup: { inline_keyboard: [
+          [{ text: "✅ Да, «Прочее»", callback_data: `s:${parts[1]}:${parts[2]}` }],
+          [{ text: "↩️ Выбрать другую", callback_data: `sl:${parts[2]}` }],
+        ] },
+      });
     } else if (action === "rc") {
       // «Принял» под тегом о получении денег: нажимает только казначей. Тег
       // убираем, на исходное сообщение ставим 👍 — видно, что учтено (ВГ 15.10.2026).

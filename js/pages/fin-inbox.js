@@ -455,6 +455,8 @@ function chatDraftCardHtml(d) {
                 <span class="font-medium">${head}</span>
                 <button class="btn btn-ghost btn-sm px-1 font-mono font-semibold" data-action="edit-amount" title="Исправить сумму">${FinUtils.fmtMoney(d.amount, d.currency)} <span class="opacity-60">✎</span></button>
                 ${d.category ? `<span class="badge badge-outline badge-sm">${e(d.category)}</span>` : ''}
+                ${!isTransfer && FinUtils.isCapitalCandidate(FinUtils.refs.categories.find(c => c.name === d.category)?.code, d.amount, d.currency)
+                    ? `<span class="badge badge-warning badge-sm" title="Техника на годы — «Капитальное оборудование»: исправить через «Разбить»">⚠ возможно, капитальное?</span>` : ''}
                 ${d.source_account ? `<span class="badge badge-outline badge-sm">${t('fin_from')}: ${e(d.source_account)}</span>` : ''}
                 ${d.purpose ? `<span class="truncate max-w-md">${e(d.purpose)}</span>` : ''}
                 <div class="ml-auto flex gap-2">
@@ -1114,7 +1116,20 @@ function openSplit(id) {
     document.querySelectorAll('#splitRows [data-split-row]').forEach(syncRowState);
     document.querySelectorAll('#splitRows [data-split-row]').forEach(maybeSuggestSplitObject);
     document.querySelectorAll('#splitRows [data-split-row]').forEach(syncSplitPayrollField);
+    document.getElementById('splitRows').dataset.currency = splitDraft.currency || 'INR';
+    FinUtils.refreshCategoryHints(document.getElementById('splitRows'));
     document.getElementById('splitModal').showModal();
+    if (!splitDraft.category_id) suggestSplitCategory(splitDraft);
+}
+
+// Статья не выбрана в чате — подсказываем по словам заявки (925); если человек
+// уже успел выбрать сам, не трогаем
+async function suggestSplitCategory(draft) {
+    const g = await FinUtils.guessCategory(draft.raw_text, draft.department_id);
+    const sel = document.querySelector('#splitRows [data-split-row] [data-split-cat]');
+    if (!g || !sel || splitDraft !== draft || sel.dataset.touched) return;
+    sel.value = g.category_id;
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
 async function submitSplit(ev) {
@@ -1238,19 +1253,35 @@ const CATEGORY_GUESS_RULES = [
     [/билет/, 'tickets'],
     [/виз[аыу]/, 'visa'],
     [/доставк/, 'delivery'],
-    [/ремонт|цемент|стройматериал|краск/, 'dept_repair'],
+    [/ремонт|цемент|стройматериал/, 'dept_repair'],
+    [/краск|кист|пл[её]нк|канцеляр/, 'dept_supplies'],
     [/электричеств|(^|[^а-яё])(вода|воду|газ)([^а-яё]|$)/, 'dept_utilities'],
     // Названия продуктов — «Продукты» (ВГ, 21.09.2026: «киноа» — это продукты).
     // Слово ищем с начала, чтобы «мука» не находилась в «Мукунда», а «рис» в «рискнули».
     [/(?<![а-яё])(?:продукт|овощ|фрукт|молок|молоч|круп|бакале|киноа|рис(?![а-яё])|мук[аиуе](?![а-яё])|сахар|соль|специ|орех|изюм|чай(?![а-яё])|кофе|дахи|пюре|творог|панир|сыр(?![а-яё])|сливк|сгущ|банан|манго|яблок|ананас|лимон|шпинат|картоф|помидор|томат|огурц|морков|св[её]кл|капуст|баклажан|горох|нут(?![а-яё])|чечевиц|фасол|м[её]д(?![а-яё])|агар|крахмал|ваниль|какао|кокос|финик|чиа|хмель|каркад|сок(?![а-яё])|соки)/, 'dept_food'],
     [/гирлянд/, 'garlands_flowers'],
     [/цвет[ыоа]/, 'flowers'],
-    [/уборк/, 'cleaning'],
+    [/уборк/, 'dept_household'],
     [/удобрен/, 'fertilizers'],
     [/семен|семена|семян/, 'seeds'],
     [/хозтовар|расходник/, 'dept_household'],
     [/прасад/, 'prasad']
 ];
+
+// Словарь статей в базе (925) точнее старых правил ниже; старые остаются для
+// оплаты труда и гонораров (им нужна ведомость и «Кафе → за ретрит»)
+const SPECIAL_GUESS = ['dept_labor', 'retreat_fee', 'lecture_fee'];
+async function suggestRefineCategory(draft) {
+    const sel = document.querySelector('#refineRows [data-refine-row] [data-refine-cat]');
+    if (!sel) return;
+    const before = sel.value;
+    const code = FinUtils.refs.categories.find(c => c.id === before)?.code;
+    if (SPECIAL_GUESS.includes(code)) return;
+    const g = await FinUtils.guessCategory(draft.raw_text, refineCostDept());
+    if (!g || refineDraft !== draft || sel.value !== before || sel.dataset.touched) return;
+    sel.value = g.category_id;
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+}
 
 // Кафе платит людям за конкретный ретрит, а не оклад: там «зп» — это
 // «Гонорар за ретрит», а не «Оплата труда» (решение ВГ, 21.09.2026)
@@ -1407,7 +1438,10 @@ function openRefine(id) {
     suggestAllRefineRows();
     syncAllRefinePayrollFields();
     refineRows().forEach(guessLaborByPayroll);
+    document.getElementById('refineRows').dataset.currency = refineDraft.currency || 'INR';
+    FinUtils.refreshCategoryHints(document.getElementById('refineRows'));
     document.getElementById('refineModal').showModal();
+    suggestRefineCategory(refineDraft);
 }
 
 // Завод и Стройка — отдельные хозяйства: всё, что ШРСК за них платит, — их долг
