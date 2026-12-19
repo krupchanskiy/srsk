@@ -3773,9 +3773,46 @@ async function setResidentWholeRoom(box) {
     const res = currentResident.rawData;
     const value = box.checked;
     box.disabled = true;
-    let q = Layout.db.from('residents').update({ whole_room: value }).eq('room_id', res.room_id);
-    q = res.booking_id ? q.eq('booking_id', res.booking_id) : q.eq('id', currentResident.id);
-    const { error } = await q;
+    // Без брони: соседи по номеру с теми же датами (семья/друзья) объединяются в одну бронь —
+    // иначе база видит «чужих», а цена номера делится только на одного
+    let mateIds = [];
+    if (value && !res.booking_id && res.check_out) {
+        const { data: mates, error: mErr } = await Layout.db.from('residents')
+            .select('id, guest_name, vaishnavas(first_name, last_name, spiritual_name)')
+            .eq('room_id', res.room_id).is('booking_id', null).neq('status', 'cancelled')
+            .neq('id', res.id).eq('check_in', res.check_in).eq('check_out', res.check_out);
+        if (mErr) { box.disabled = false; box.checked = false; Layout.handleError(mErr, tf('timeline_whole_room', 'Номер целиком (без подселения)')); return; }
+        if (mates?.length) {
+            const nameOf = r => r.vaishnavas
+                ? (r.vaishnavas.spiritual_name || `${r.vaishnavas.first_name || ''} ${r.vaishnavas.last_name || ''}`.trim())
+                : (r.guest_name || '—');
+            const names = mates.map(nameOf).join(', ');
+            if (!confirm(tf('timeline_whole_room_join', 'В номере в те же даты живут: {names}. Объединить всех в одну бронь «номер целиком»? Цена номера разделится на {n}.')
+                .replace('{names}', names).replace('{n}', mates.length + 1))) {
+                box.disabled = false; box.checked = false; return;
+            }
+            mateIds = mates.map(m => m.id);
+        }
+    }
+    let error;
+    if (mateIds.length) {
+        const first = currentResident.name || res.guest_name || '—';
+        const { data: bk, error: bErr } = await Layout.db.from('bookings').insert({
+            name: first, contact_name: first, retreat_id: res.retreat_id || null,
+            check_in: res.check_in, check_out: res.check_out, beds_count: mateIds.length + 1, status: 'confirmed'
+        }).select('id').single();
+        error = bErr;
+        if (!error) {
+            ({ error } = await Layout.db.from('residents').update({ booking_id: bk.id, whole_room: true })
+                .in('id', [res.id, ...mateIds]));
+            if (error) await Layout.db.from('bookings').delete().eq('id', bk.id);
+            else res.booking_id = bk.id;
+        }
+    } else {
+        let q = Layout.db.from('residents').update({ whole_room: value }).eq('room_id', res.room_id);
+        q = res.booking_id ? q.eq('booking_id', res.booking_id) : q.eq('id', currentResident.id);
+        ({ error } = await q);
+    }
     box.disabled = false;
     if (error) {
         box.checked = !value;
