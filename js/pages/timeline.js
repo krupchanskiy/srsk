@@ -3176,6 +3176,7 @@ function openResidentModal(guestData, buildingName, roomName) {
 
     document.getElementById('residentInfo').innerHTML = infoHtml;
     renderKidsRow();
+    loadResidentHistory(res);
 
     // Кнопки действий (только если есть права на редактирование)
     let actionsHtml = '';
@@ -3918,6 +3919,71 @@ function kidsBadge(res) {
     if (!kids.length) return '';
     const title = `${tf('timeline_kids_no_bed', 'Дети без кровати')}: ${kids.map(kidName).join(', ')}`;
     return `<span class="kid-badge" title="${e(title)}">+${kids.length}</span>`;
+}
+
+// Кто и когда создал/правил бронь — журнал resident_change_log пишет база (мигр. 920, ВГ 19.12).
+// Имена полностью (духовное имя), все правки — в раскрывающейся «Истории изменений».
+const HIST_FIELDS_RU = { room: 'номер', check_in: 'заезд', check_out: 'выезд', arrival_time: 'время заезда',
+    departure_time: 'время выезда', checked_in: 'заселён', checkin_undone: 'заселение отменено', status: 'статус',
+    category: 'категория', retreat: 'ретрит', person: 'гость', booking: 'бронь', whole_room: 'номер целиком',
+    extra_bed: 'доп. кровать', has_meals: 'питание', notes: 'примечание', booking_name: 'название брони',
+    contact_name: 'контакт', contact_phone: 'телефон контакта', booking_notes: 'примечание брони' };
+async function loadResidentHistory(res) {
+    const box = document.getElementById('residentHistory');
+    if (!box) return;
+    box.innerHTML = '';
+    let q = Layout.db.from('resident_change_log').select('action, changes, user_id, at').order('at');
+    q = res.booking_id
+        ? q.or(`resident_id.eq.${res.id},and(resident_id.is.null,booking_id.eq.${res.booking_id})`)
+        : q.eq('resident_id', res.id);
+    const { data, error } = await q;
+    if (error) { console.warn('История брони:', error); return; }
+    const uids = [...new Set(data.map(r => r.user_id).filter(Boolean))];
+    const names = new Map();
+    if (uids.length) {
+        const { data: people } = await Layout.db.from('vaishnavas')
+            .select('user_id, spiritual_name, first_name, last_name').in('user_id', uids);
+        (people || []).forEach(p => names.set(p.user_id,
+            p.spiritual_name || `${p.first_name || ''} ${p.last_name || ''}`.trim()));
+    }
+    if (currentResident?.rawData?.id !== res.id) return; // окно уже открыто на другом месте
+
+    const pad = n => String(n).padStart(2, '0');
+    const when = iso => { const d = new Date(iso);
+        return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}, ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+    const who = uid => uid ? (names.get(uid) || '—') : tf('timeline_hist_auto', 'автоматически');
+    const val = (f, v) => {
+        if (v === null || v === undefined || v === '') return tf('timeline_hist_empty', 'пусто');
+        if (v === true) return tf('timeline_hist_yes', 'да');
+        if (v === false) return tf('timeline_hist_no', 'нет');
+        if (f === 'check_in' || f === 'check_out') return String(v).split('-').reverse().join('.');
+        if (f === 'status') return tf(`timeline_hist_st_${v}`, { confirmed: 'бронь', checked_out: 'выселен', cancelled: 'отменено' }[v] || v);
+        return String(v);
+    };
+    const change = c => {
+        const label = tf(`timeline_hist_f_${c.f}`, HIST_FIELDS_RU[c.f] || c.f);
+        return ('o' in c || 'n' in c) ? `${e(label)}: ${e(val(c.f, c.o))} → ${e(val(c.f, c.n))}` : e(label);
+    };
+
+    const created = data.find(r => r.action === 'created');
+    const edits = data.filter(r => r.action === 'updated');
+    const line = (label, text) => `<div><span>${e(label)}:</span> <span class="text-gray-700">${text}</span></div>`;
+    let html = created
+        ? line(tf('timeline_hist_created', 'Создал'), `${e(who(created.user_id))} · ${when(created.at)}`)
+        : line(tf('timeline_hist_created_at', 'Создано'), `${when(res.created_at)} (${e(tf('timeline_hist_no_author', 'автор не записывался'))})`);
+    if (edits.length) {
+        const last = edits[edits.length - 1];
+        html += line(tf('timeline_hist_changed', 'Изменил'), `${e(who(last.user_id))} · ${when(last.at)}`);
+        const items = edits.slice().reverse().map(r => `<li class="py-1 border-b last:border-0">
+            <div class="text-gray-700">${when(r.at)} — ${e(who(r.user_id))}</div>
+            <div>${(r.changes || []).map(change).join('<br>')}</div>
+        </li>`).join('');
+        html += `<details class="mt-1">
+            <summary class="cursor-pointer link link-hover">${e(tf('timeline_hist_title', 'История изменений'))} (${edits.length})</summary>
+            <ul class="mt-1 pl-2 max-h-60 overflow-y-auto">${items}</ul>
+        </details>`;
+    }
+    box.innerHTML = html;
 }
 
 // В окне брони/проживания дети только видны; добавить или убрать — в «Редактировать» или при
