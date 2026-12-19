@@ -1005,8 +1005,12 @@ function openForm(row) {
             `<div class="form-control mb-2"><label class="label cursor-pointer justify-start gap-3 py-1">
                 <input type="checkbox" id="f_common" class="checkbox checkbox-sm" ${row?.is_common ? 'checked' : ''}>
                 <span class="label-text">${tr('fin_cat_common', 'В общем наборе — для департаментов без своего списка')}</span></label></div>` +
-            fieldHtml('f_hint', 'fin_cat_hint', `<textarea id="f_hint" rows="2" class="textarea textarea-bordered textarea-sm"
-                placeholder="${e(tr('fin_cat_hint_ph', ''))}">${e(row?.hint || '')}</textarea>`) +
+            // Подпись с запасным текстом: у кого переводы закэшированы до мигр. 924, ключа ещё нет
+            `<div class="form-control mb-2">
+                <label class="label py-0"><span class="label-text">${tr('fin_cat_hint', 'Что относится (подсказка)')}</span></label>
+                <textarea id="f_hint" rows="2" class="textarea textarea-bordered textarea-sm"
+                    placeholder="${e(tr('fin_cat_hint_ph', 'например: моющие, туалетная бумага, мусорные пакеты'))}">${e(row?.hint || '')}</textarea>
+            </div>` +
             `<div id="f_cat_depts"></div>` +
             activeCheckbox(row);
         formCatDepts = new Set(catDepts.map(d => d.id).filter(id =>
