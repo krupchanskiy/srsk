@@ -87,7 +87,7 @@ function wireCodeSuggest() {
 
 // Каким департаментам видна статья — прямо в карточке статьи (ВГ 29.10).
 // Расход: у департамента со своим набором отметка = статья в его наборе;
-// департамент на общем наборе видит все статьи с галочкой, его не переключаем.
+// департамент без своего набора видит общий набор (галочка «В общем наборе», мигр. 924).
 // Приход: набор статей выручки департамента.
 let catDepts = [];
 let formCatDepts = new Set();
@@ -95,7 +95,7 @@ function renderCatDepts() {
     const box = document.getElementById('f_cat_depts');
     if (!box) return;
     const isOut = document.getElementById('f_dir').value === 'out';
-    const visible = document.getElementById('f_visible').checked;
+    const visible = !!document.getElementById('f_common')?.checked;
     const own = d => (deptCategories[d.id] || []).length > 0;
     const anyOwn = catDepts.some(d => own(d) && formCatDepts.has(d.id));
     if (isOut && !visible && !anyOwn) { box.innerHTML = ''; return; }
@@ -105,17 +105,19 @@ function renderCatDepts() {
             : tr('fin_cat_income_depts', 'В выручке департаментов')}</span></label>
         <div class="max-h-48 overflow-y-auto border border-base-300 rounded-lg p-2">
             ${catDepts.map(d => {
-                const common = isOut && !own(d);
-                return `<label class="label ${common ? '' : 'cursor-pointer'} justify-start gap-2 py-0.5">
+                // Департамент без своего набора видит общий набор — его не переключаем
+                const locked = isOut && !own(d);
+                const note = locked ? tr('fin_cat_depts_common', 'общий набор') : '';
+                return `<label class="label ${locked ? '' : 'cursor-pointer'} justify-start gap-2 py-0.5">
                     <input type="checkbox" class="checkbox checkbox-xs cat-dept" value="${d.id}"
-                        ${common ? `disabled ${visible ? 'checked' : ''}` : (formCatDepts.has(d.id) ? 'checked' : '')}>
-                    <span class="label-text text-sm">${e(d.name)}${common
-                        ? ` <span class="opacity-50 text-xs">— ${tr('fin_cat_depts_common', 'общий набор')}</span>` : ''}</span>
+                        ${locked ? `disabled ${visible ? 'checked' : ''}` : (formCatDepts.has(d.id) ? 'checked' : '')}>
+                    <span class="label-text text-sm">${e(d.name)}${note
+                        ? ` <span class="opacity-50 text-xs">— ${note}</span>` : ''}</span>
                 </label>`;
             }).join('')}
         </div>
         <span class="text-xs opacity-60 mt-1">${isOut
-            ? tr('fin_cat_depts_hint', 'Департаменты на общем наборе видят все статьи с галочкой «Видна департаментам». Свой набор у департамента задаётся в его карточке.')
+            ? tr('fin_cat_depts_hint', 'Департаменты без своего набора видят статьи с галочкой «В общем наборе». У кого есть свой набор — видит только его.')
             : t('fin_dept_income_categories_hint')}</span>
     </div>`;
     box.querySelectorAll('.cat-dept:not([disabled])').forEach(cb => cb.addEventListener('change', () => {
@@ -194,7 +196,9 @@ function renderTab() {
         body.innerHTML = view.map(r => `
             <tr class="${r.is_active ? '' : 'opacity-60'}">
                 <td class="font-mono">${e(r.code)}</td>
-                <td>${e(r.name)}${activeBadge(r)}</td>
+                <td>${e(r.name)}${activeBadge(r)}${r.is_common
+                    ? ` <span class="badge badge-ghost badge-xs">${tr('fin_cat_common_short', 'общий набор')}</span>` : ''}${r.hint
+                    ? `<div class="text-xs opacity-60">${e(r.hint)}</div>` : ''}</td>
                 <td><span class="badge badge-sm ${r.direction === 'in' ? 'badge-success' : 'badge-error'}">${t('fin_dir_' + r.direction)}</span></td>
                 <td>${r.visible_to_departments ? FinUtils.ICONS.check : ''}</td>
                 <td class="text-right"><button class="btn btn-ghost btn-sm" data-edit="${r.id}" aria-label="${t('edit')}" title="${t('edit')}">${editIcon}</button></td>
@@ -998,12 +1002,17 @@ function openForm(row) {
             `<div class="form-control mb-2"><label class="label cursor-pointer justify-start gap-3 py-1">
                 <input type="checkbox" id="f_visible" class="checkbox checkbox-sm" ${row?.visible_to_departments ? 'checked' : ''}>
                 <span class="label-text">${t('fin_visible_departments')}</span></label></div>` +
+            `<div class="form-control mb-2"><label class="label cursor-pointer justify-start gap-3 py-1">
+                <input type="checkbox" id="f_common" class="checkbox checkbox-sm" ${row?.is_common ? 'checked' : ''}>
+                <span class="label-text">${tr('fin_cat_common', 'В общем наборе — для департаментов без своего списка')}</span></label></div>` +
+            fieldHtml('f_hint', 'fin_cat_hint', `<textarea id="f_hint" rows="2" class="textarea textarea-bordered textarea-sm"
+                placeholder="${e(tr('fin_cat_hint_ph', ''))}">${e(row?.hint || '')}</textarea>`) +
             `<div id="f_cat_depts"></div>` +
             activeCheckbox(row);
         formCatDepts = new Set(catDepts.map(d => d.id).filter(id =>
             (row?.direction === 'in' ? deptIncome : deptCategories)[id]?.includes(row?.id)));
         renderCatDepts();
-        document.getElementById('f_visible').addEventListener('change', renderCatDepts);
+        document.getElementById('f_common').addEventListener('change', renderCatDepts);
         document.getElementById('f_dir').addEventListener('change', () => { formCatDepts.clear(); renderCatDepts(); });
     } else if (currentTab === 'cost_centers') {
         fields.innerHTML =
@@ -1198,7 +1207,8 @@ async function submitForm(ev) {
     if (currentTab === 'categories') {
         res = await FinUtils.rpc('fin_save_category', {
             id: editingId, code: val('f_code'), name: val('f_name'),
-            direction: val('f_dir'), visible_to_departments: checked('f_visible'), is_active: checked('f_active')
+            direction: val('f_dir'), visible_to_departments: checked('f_visible'), is_active: checked('f_active'),
+            is_common: checked('f_common'), hint: val('f_hint') || null
         });
         if (res?.ok) res = await FinUtils.rpc('fin_save_category_departments', {
             category_id: res.result?.id || editingId, department_ids: [...formCatDepts]
