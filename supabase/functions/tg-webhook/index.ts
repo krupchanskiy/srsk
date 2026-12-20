@@ -187,21 +187,32 @@ function parsePurpose(text: string, amountRaw: string): string | null {
 const esc = (s: unknown) =>
   String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-// Сверка кнопками-цифрами (930)
-const RECONCILE_KEYPAD = {
-  inline_keyboard: [
-    ["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"],
-  ].map((row) => row.map((d) => ({ text: d, callback_data: `rk:${d}` })))
-    .concat([
+// Сверка кнопками-цифрами (930), все валюты по очереди и «должно быть» сразу (931)
+function reconcileKeyboard(v: any) {
+  const digits = [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"]]
+    .map((row) => row.map((d) => ({ text: d, callback_data: `rk:${d}` })));
+  return {
+    inline_keyboard: [
+      ...digits,
       [{ text: "⌫", callback_data: "rk:b" }, { text: "0", callback_data: "rk:0" }, { text: "✅ Готово", callback_data: "rk:ok" }],
+      ...(v.steps > 1 ? [[{ text: "⏭ Пропустить", callback_data: "rk:s" }]] : []),
       [{ text: "✖ Отмена", callback_data: "rk:x" }],
-    ]),
-};
-function reconcileKeypadText(dept: string | null, person: string | null, tgId: number, shown: string): string {
-  return `🧮 <b>Сверка: ${esc(dept ?? "")}</b>\n`
-    + `<a href="tg://user?id=${tgId}">${esc(person ?? "")}</a>, пересчитайте, пожалуйста, деньги ${esc(dept ?? "")}, `
-    + `которые сейчас у вас на руках, и наберите сумму кнопками ниже, потом «✅ Готово».\n\n`
-    + `Сумма: ${shown ? `<b>${esc(shown)}</b>` : "—"}`;
+    ],
+  };
+}
+function reconcileText(v: any, tgId: number): string {
+  const done: string[] = v.results ?? [];
+  return `🧮 <b>Сверка: ${esc(v.department)} — ${esc(v.currency_label)}</b>`
+    + (v.steps > 1 ? ` · ${v.step} из ${v.steps}` : "") + "\n"
+    + (done.length ? done.map((l) => esc(l)).join("\n") + "\n" : "")
+    + `<a href="tg://user?id=${tgId}">${esc(v.person_name)}</a>, пересчитайте, пожалуйста, `
+    + `${esc(String(v.currency_label).split(" ")[0])}, которые сейчас у вас на руках, и наберите сумму кнопками ниже, потом «✅ Готово».\n\n`
+    + (v.owed_shown
+      ? `По учёту: денег на руках быть не должно — ШРСК должен департаменту ${esc(v.owed_shown)}. Если на руках ничего нет — наберите 0.\n`
+      : `По учёту должно быть: <b>${esc(v.expected_shown)}</b>\n`)
+    + (v.pending_shown ? `(уже вычтены заявки, которые ждут проведения: ${esc(v.pending_shown)})\n` : "")
+    + `Насчитали: ${v.typed_shown ? `<b>${esc(v.typed_shown)}</b>` : "—"}`
+    + (v.next_label ? `\n\nДальше: ${esc(v.next_label)}` : "");
 }
 
 // Перечень трат одним сообщением: «За навоз 1400р, удобрения 580р, топливо 200р».
@@ -459,7 +470,6 @@ Deno.serve(async (req) => {
   // «🧮 Сверить» — только он сам.
   // view: "s" — с последней сверки, "a" — всё время, число — месяц (0 текущий, −1 прошлый…)
   const МЕСЯЦЫ = ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"];
-  const ВАЛЮТА: Record<string, string> = { INR: "₹", RUB: "₽", USD: "$", EUR: "€" };
   async function myStatement(chatId: number, personId: string, view: string, messageId?: number, replyTo?: number) {
     const offset = view === "a" || view === "s" ? null : Number(view);
     const { data: r } = await supa.rpc("tg_my_statement", {
@@ -481,10 +491,8 @@ Deno.serve(async (req) => {
     }
     const curs: string[] = r.currencies ?? [];
     if (curs.length) {
-      keyboard.push(curs.map((c) => ({
-        text: curs.length > 1 ? `🧮 Сверить ${ВАЛЮТА[c] ?? c}` : "🧮 Сверить",
-        callback_data: `rs:${c}:${personId}`,
-      })));
+      // одна кнопка: сверка ведёт по всем валютам по очереди (931)
+      keyboard.push([{ text: "🧮 Сверить", callback_data: `rs:${curs[0]}:${personId}` }]);
     }
     const body = { chat_id: chatId, parse_mode: "HTML", text: r.text, reply_markup: { inline_keyboard: keyboard } };
     if (messageId) await tg("editMessageText", { ...body, message_id: messageId });
@@ -572,14 +580,14 @@ Deno.serve(async (req) => {
         });
         return new Response("ok");
       }
-      // Сумму набирают кнопками-цифрами под этим сообщением (930). Всплывающее поле (ForceReply)
-      // оставляло подсказку в поле ввода после крестика — путаница (ВГ 20.12). Пример суммы не пишем —
-      // его принимали за остаток по учёту.
+      // Сумму набирают кнопками-цифрами под этим сообщением (930), валюты по очереди (931).
+      // Всплывающее поле (ForceReply) оставляло подсказку в поле ввода после крестика (ВГ 20.12).
+      const { data: v } = await supa.rpc("tg_reconcile_view", { p_chat: msg.chat.id, p_tg_user: cq.from.id });
+      if (!v) { await tg("answerCallbackQuery", { callback_query_id: cq.id, show_alert: true, text: "Не получилось начать сверку." }); return new Response("ok"); }
       const sent = await tg("sendMessage", {
         chat_id: msg.chat.id, reply_to_message_id: msg.message_id, parse_mode: "HTML",
         ...(msg.message_thread_id ? { message_thread_id: msg.message_thread_id } : {}),
-        text: reconcileKeypadText(st.department, st.person_name, cq.from.id, ""),
-        reply_markup: RECONCILE_KEYPAD,
+        text: reconcileText(v, cq.from.id), reply_markup: reconcileKeyboard(v),
       });
       const pid = sent?.result?.message_id;
       if (pid) await supa.rpc("tg_reconcile_set_prompt", { p_chat: msg.chat.id, p_tg_user: cq.from.id, p_message_id: pid });
@@ -587,49 +595,35 @@ Deno.serve(async (req) => {
       return new Response("ok");
     }
 
-    // Клавиатура сверки (930): цифры, ⌫, ✅ Готово, ✖ Отмена — только тот, кто начал сверку
+    // Клавиатура сверки (930/931): цифры, ⌫, ✅ Готово, ⏭ Пропустить, ✖ Отмена — только тот, кто начал сверку
     if (action === "rk") {
-      const key = parts[1];
-      const alert = (text: string) => tg("answerCallbackQuery", { callback_query_id: cq.id, show_alert: true, text });
-      if (key === "ok") {
-        const { data: typed } = await supa.rpc("tg_reconcile_typed", {
-          p_chat: msg.chat.id, p_tg_user: cq.from.id, p_message_id: msg.message_id,
-        });
-        if (typed === null || typed === undefined) {
-          await alert("Эту сверку начал другой человек или она уже закрыта. Чтобы сверить свои деньги — нажмите «🧮 Сверить» в /мои.");
-          return new Response("ok");
-        }
-        if (typed === "") { await alert("Сначала наберите сумму кнопками-цифрами."); return new Response("ok"); }
-        const { data: rec } = await supa.rpc("tg_reconcile_submit", {
-          p_chat: msg.chat.id, p_tg_user: cq.from.id, p_amount: Number(typed), p_reply_to: msg.message_id,
-        });
-        if (!rec?.ok) { await alert("Не получилось сохранить сверку. Нажмите «🧮 Сверить» ещё раз."); return new Response("ok"); }
-        await tg("editMessageText", { chat_id: msg.chat.id, message_id: msg.message_id, parse_mode: "HTML", text: rec.text });
-        if (rec.treasurer_tg && rec.treasurer_text) {
-          await tg("sendMessage", { chat_id: rec.treasurer_tg, parse_mode: "HTML", text: rec.treasurer_text });
-        }
-        await tg("answerCallbackQuery", { callback_query_id: cq.id });
-        return new Response("ok");
-      }
       const { data: r } = await supa.rpc("tg_reconcile_key", {
-        p_chat: msg.chat.id, p_tg_user: cq.from.id, p_message_id: msg.message_id, p_key: key,
+        p_chat: msg.chat.id, p_tg_user: cq.from.id, p_message_id: msg.message_id, p_key: parts[1],
       });
       if (!r?.ok) {
         if (r?.error === "stale") {
           // сверку начали заново или она закрыта — убираем мёртвую клавиатуру
           await tg("editMessageReplyMarkup", { chat_id: msg.chat.id, message_id: msg.message_id, reply_markup: { inline_keyboard: [] } });
         }
-        await alert(r?.error === "not_owner"
-          ? "Это не ваша сверка: набирать сумму может только тот, кто нажал «🧮 Сверить»."
-          : "Эта сверка уже не действует. Чтобы сверить — нажмите «🧮 Сверить» ещё раз.");
+        await tg("answerCallbackQuery", {
+          callback_query_id: cq.id, show_alert: true,
+          text: r?.error === "not_owner" ? "Это не ваша сверка: набирать сумму может только тот, кто нажал «🧮 Сверить»."
+            : r?.error === "empty" ? "Сначала наберите сумму кнопками-цифрами."
+            : "Эта сверка уже не действует. Чтобы сверить — нажмите «🧮 Сверить» ещё раз.",
+        });
         return new Response("ok");
+      }
+      if (r.treasurer_tg && r.treasurer_text) {
+        await tg("sendMessage", { chat_id: r.treasurer_tg, parse_mode: "HTML", text: r.treasurer_text });
       }
       if (r.cancelled) {
         await tg("deleteMessage", { chat_id: msg.chat.id, message_id: msg.message_id });
-      } else if (r.changed) {
+      } else if (r.done) {
+        await tg("editMessageText", { chat_id: msg.chat.id, message_id: msg.message_id, parse_mode: "HTML", text: r.final });
+      } else if (r.changed && r.view) {
         await tg("editMessageText", {
           chat_id: msg.chat.id, message_id: msg.message_id, parse_mode: "HTML",
-          text: reconcileKeypadText(r.department, r.person_name, cq.from.id, r.shown), reply_markup: RECONCILE_KEYPAD,
+          text: reconcileText(r.view, cq.from.id), reply_markup: reconcileKeyboard(r.view),
         });
       }
       await tg("answerCallbackQuery", { callback_query_id: cq.id });
