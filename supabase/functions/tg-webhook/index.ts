@@ -555,11 +555,17 @@ Deno.serve(async (req) => {
         });
         return new Response("ok");
       }
+      // Поле ответа открывается само (ForceReply) и только у этого человека: selective + упоминание
+      // по ссылке. Ответ на это сообщение бот ждёт без срока (929). Пример суммы не пишем — его
+      // принимали за остаток по учёту (ВГ 20.12).
       const sent = await tg("sendMessage", {
         chat_id: msg.chat.id, reply_to_message_id: msg.message_id, parse_mode: "HTML",
         ...(msg.message_thread_id ? { message_thread_id: msg.message_thread_id } : {}),
-        text: `🧮 ${esc(st.person_name ?? "")}, пересчитайте, пожалуйста, деньги ${esc(st.department ?? "")} на руках `
-            + `и напишите сумму одним числом, например: <b>12 500</b>`,
+        text: `🧮 <b>Сверка: ${esc(st.department ?? "")}</b>\n`
+            + `<a href="tg://user?id=${cq.from.id}">${esc(st.person_name ?? "")}</a>, пересчитайте, пожалуйста, `
+            + `деньги ${esc(st.department ?? "")}, которые сейчас у вас на руках, и напишите сумму в поле ответа — только цифры.\n`
+            + `Если поле закрылось — нажмите «Ответить» на этом сообщении.`,
+        reply_markup: { force_reply: true, selective: true, input_field_placeholder: "Сумма на руках, только цифры" },
       });
       const pid = sent?.result?.message_id;
       if (pid) await supa.rpc("tg_reconcile_set_prompt", { p_chat: msg.chat.id, p_tg_user: cq.from.id, p_message_id: pid });
@@ -1045,7 +1051,9 @@ Deno.serve(async (req) => {
   if (/^\s*\d[\d\s\u00A0\u202F.,]*\s*(₹|₽|\$|€|rs\.?|inr|rub|руп\S*|руб\S*)?\s*$/i.test(text)) {
     const amount = /^\s*0+\s*$/.test(text) ? 0 : parseMoney(text)?.amount;
     if (amount != null) {
-      const { data: rec } = await supa.rpc("tg_reconcile_submit", { p_chat: m.chat.id, p_tg_user: m.from.id, p_amount: amount });
+      const { data: rec } = await supa.rpc("tg_reconcile_submit", {
+        p_chat: m.chat.id, p_tg_user: m.from.id, p_amount: amount, p_reply_to: m.reply_to_message?.message_id ?? null,
+      });
       if (rec?.ok) {
         if (rec.prompt_message_id) await tg("deleteMessage", { chat_id: m.chat.id, message_id: rec.prompt_message_id });
         await tg("sendMessage", { chat_id: m.chat.id, reply_to_message_id: m.message_id, parse_mode: "HTML", text: rec.text });
@@ -1058,6 +1066,17 @@ Deno.serve(async (req) => {
         return new Response("ok");
       }
     }
+  } else if (m.reply_to_message?.from?.is_bot && String(m.reply_to_message?.text ?? "").startsWith("🧮 Сверка:")) {
+    // Ответили на сообщение сверки не цифрами — подсказываем и снова открываем поле ответа.
+    // Подсказка становится сообщением сверки этого человека: ответ на неё тоже без срока.
+    const hint = await tg("sendMessage", {
+      chat_id: m.chat.id, reply_to_message_id: m.message_id,
+      text: "🧮 Сверка: нужна только сумма цифрами, без слов.",
+      reply_markup: { force_reply: true, selective: true, input_field_placeholder: "Сумма на руках, только цифры" },
+    });
+    const hid = hint?.result?.message_id;
+    if (hid) await supa.rpc("tg_reconcile_set_prompt", { p_chat: m.chat.id, p_tg_user: m.from.id, p_message_id: hid });
+    return new Response("ok");
   }
 
   // ---------- /balance — остаток департамента (запрос ВГ, 25.07.2026) ----------
