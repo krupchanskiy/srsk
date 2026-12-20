@@ -187,6 +187,23 @@ function parsePurpose(text: string, amountRaw: string): string | null {
 const esc = (s: unknown) =>
   String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+// Сверка кнопками-цифрами (930)
+const RECONCILE_KEYPAD = {
+  inline_keyboard: [
+    ["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"],
+  ].map((row) => row.map((d) => ({ text: d, callback_data: `rk:${d}` })))
+    .concat([
+      [{ text: "⌫", callback_data: "rk:b" }, { text: "0", callback_data: "rk:0" }, { text: "✅ Готово", callback_data: "rk:ok" }],
+      [{ text: "✖ Отмена", callback_data: "rk:x" }],
+    ]),
+};
+function reconcileKeypadText(dept: string | null, person: string | null, tgId: number, shown: string): string {
+  return `🧮 <b>Сверка: ${esc(dept ?? "")}</b>\n`
+    + `<a href="tg://user?id=${tgId}">${esc(person ?? "")}</a>, пересчитайте, пожалуйста, деньги ${esc(dept ?? "")}, `
+    + `которые сейчас у вас на руках, и наберите сумму кнопками ниже, потом «✅ Готово».\n\n`
+    + `Сумма: ${shown ? `<b>${esc(shown)}</b>` : "—"}`;
+}
+
 // Перечень трат одним сообщением: «За навоз 1400р, удобрения 580р, топливо 200р».
 // Сумму мы берём последнюю (по-русски её обычно пишут в конце), и для такого
 // перечня это неверно — в учёт уйдёт 200 вместо 2180. Угадывать итог нельзя:
@@ -555,20 +572,66 @@ Deno.serve(async (req) => {
         });
         return new Response("ok");
       }
-      // Поле ответа открывается само (ForceReply) и только у этого человека: selective + упоминание
-      // по ссылке. Ответ на это сообщение бот ждёт без срока (929). Пример суммы не пишем — его
-      // принимали за остаток по учёту (ВГ 20.12).
+      // Сумму набирают кнопками-цифрами под этим сообщением (930). Всплывающее поле (ForceReply)
+      // оставляло подсказку в поле ввода после крестика — путаница (ВГ 20.12). Пример суммы не пишем —
+      // его принимали за остаток по учёту.
       const sent = await tg("sendMessage", {
         chat_id: msg.chat.id, reply_to_message_id: msg.message_id, parse_mode: "HTML",
         ...(msg.message_thread_id ? { message_thread_id: msg.message_thread_id } : {}),
-        text: `🧮 <b>Сверка: ${esc(st.department ?? "")}</b>\n`
-            + `<a href="tg://user?id=${cq.from.id}">${esc(st.person_name ?? "")}</a>, пересчитайте, пожалуйста, `
-            + `деньги ${esc(st.department ?? "")}, которые сейчас у вас на руках, и напишите сумму в поле ответа — только цифры.\n`
-            + `Если поле закрылось — нажмите «Ответить» на этом сообщении.`,
-        reply_markup: { force_reply: true, selective: true, input_field_placeholder: "Введите сумму на руках — только цифры" },
+        text: reconcileKeypadText(st.department, st.person_name, cq.from.id, ""),
+        reply_markup: RECONCILE_KEYPAD,
       });
       const pid = sent?.result?.message_id;
       if (pid) await supa.rpc("tg_reconcile_set_prompt", { p_chat: msg.chat.id, p_tg_user: cq.from.id, p_message_id: pid });
+      await tg("answerCallbackQuery", { callback_query_id: cq.id });
+      return new Response("ok");
+    }
+
+    // Клавиатура сверки (930): цифры, ⌫, ✅ Готово, ✖ Отмена — только тот, кто начал сверку
+    if (action === "rk") {
+      const key = parts[1];
+      const alert = (text: string) => tg("answerCallbackQuery", { callback_query_id: cq.id, show_alert: true, text });
+      if (key === "ok") {
+        const { data: typed } = await supa.rpc("tg_reconcile_typed", {
+          p_chat: msg.chat.id, p_tg_user: cq.from.id, p_message_id: msg.message_id,
+        });
+        if (typed === null || typed === undefined) {
+          await alert("Эту сверку начал другой человек или она уже закрыта. Чтобы сверить свои деньги — нажмите «🧮 Сверить» в /мои.");
+          return new Response("ok");
+        }
+        if (typed === "") { await alert("Сначала наберите сумму кнопками-цифрами."); return new Response("ok"); }
+        const { data: rec } = await supa.rpc("tg_reconcile_submit", {
+          p_chat: msg.chat.id, p_tg_user: cq.from.id, p_amount: Number(typed), p_reply_to: msg.message_id,
+        });
+        if (!rec?.ok) { await alert("Не получилось сохранить сверку. Нажмите «🧮 Сверить» ещё раз."); return new Response("ok"); }
+        await tg("editMessageText", { chat_id: msg.chat.id, message_id: msg.message_id, parse_mode: "HTML", text: rec.text });
+        if (rec.treasurer_tg && rec.treasurer_text) {
+          await tg("sendMessage", { chat_id: rec.treasurer_tg, parse_mode: "HTML", text: rec.treasurer_text });
+        }
+        await tg("answerCallbackQuery", { callback_query_id: cq.id });
+        return new Response("ok");
+      }
+      const { data: r } = await supa.rpc("tg_reconcile_key", {
+        p_chat: msg.chat.id, p_tg_user: cq.from.id, p_message_id: msg.message_id, p_key: key,
+      });
+      if (!r?.ok) {
+        if (r?.error === "stale") {
+          // сверку начали заново или она закрыта — убираем мёртвую клавиатуру
+          await tg("editMessageReplyMarkup", { chat_id: msg.chat.id, message_id: msg.message_id, reply_markup: { inline_keyboard: [] } });
+        }
+        await alert(r?.error === "not_owner"
+          ? "Это не ваша сверка: набирать сумму может только тот, кто нажал «🧮 Сверить»."
+          : "Эта сверка уже не действует. Чтобы сверить — нажмите «🧮 Сверить» ещё раз.");
+        return new Response("ok");
+      }
+      if (r.cancelled) {
+        await tg("deleteMessage", { chat_id: msg.chat.id, message_id: msg.message_id });
+      } else if (r.changed) {
+        await tg("editMessageText", {
+          chat_id: msg.chat.id, message_id: msg.message_id, parse_mode: "HTML",
+          text: reconcileKeypadText(r.department, r.person_name, cq.from.id, r.shown), reply_markup: RECONCILE_KEYPAD,
+        });
+      }
       await tg("answerCallbackQuery", { callback_query_id: cq.id });
       return new Response("ok");
     }
@@ -1042,40 +1105,6 @@ Deno.serve(async (req) => {
       return new Response("ok");
     }
     await deptSummary(m.chat.id, 0, undefined, m.message_id);
-    return new Response("ok");
-  }
-
-  // ---------- сверка: сумма числом после «🧮 Сверить» (899) ----------
-  // Только сообщение из одного числа (можно со знаком валюты) — трату «овощи 500» не перехватываем.
-  // Ожидания нет или оно старше 30 минут — сообщение идёт дальше как обычно.
-  if (/^\s*\d[\d\s\u00A0\u202F.,]*\s*(₹|₽|\$|€|rs\.?|inr|rub|руп\S*|руб\S*)?\s*$/i.test(text)) {
-    const amount = /^\s*0+\s*$/.test(text) ? 0 : parseMoney(text)?.amount;
-    if (amount != null) {
-      const { data: rec } = await supa.rpc("tg_reconcile_submit", {
-        p_chat: m.chat.id, p_tg_user: m.from.id, p_amount: amount, p_reply_to: m.reply_to_message?.message_id ?? null,
-      });
-      if (rec?.ok) {
-        if (rec.prompt_message_id) await tg("deleteMessage", { chat_id: m.chat.id, message_id: rec.prompt_message_id });
-        await tg("sendMessage", { chat_id: m.chat.id, reply_to_message_id: m.message_id, parse_mode: "HTML", text: rec.text });
-        if (rec.treasurer_tg && rec.treasurer_text) {
-          // в личку — без темы группы (tg() иначе подставит message_thread_id)
-          const thread = replyThread; replyThread = undefined;
-          await tg("sendMessage", { chat_id: rec.treasurer_tg, parse_mode: "HTML", text: rec.treasurer_text });
-          replyThread = thread;
-        }
-        return new Response("ok");
-      }
-    }
-  } else if (m.reply_to_message?.from?.is_bot && String(m.reply_to_message?.text ?? "").startsWith("🧮 Сверка:")) {
-    // Ответили на сообщение сверки не цифрами — подсказываем и снова открываем поле ответа.
-    // Подсказка становится сообщением сверки этого человека: ответ на неё тоже без срока.
-    const hint = await tg("sendMessage", {
-      chat_id: m.chat.id, reply_to_message_id: m.message_id,
-      text: "🧮 Сверка: нужна только сумма цифрами, без слов.",
-      reply_markup: { force_reply: true, selective: true, input_field_placeholder: "Введите сумму на руках — только цифры" },
-    });
-    const hid = hint?.result?.message_id;
-    if (hid) await supa.rpc("tg_reconcile_set_prompt", { p_chat: m.chat.id, p_tg_user: m.from.id, p_message_id: hid });
     return new Response("ok");
   }
 
