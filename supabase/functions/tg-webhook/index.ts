@@ -188,15 +188,18 @@ const esc = (s: unknown) =>
   String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 // Сверка кнопками-цифрами (930), все валюты по очереди и «должно быть» сразу (931)
+// Раскладка как на телефоне (ВГ 20.12): цифры блоком, «000 0 ⌫», внизу цветная строка управления —
+// ✖ Отмена красная слева, ⏭ Пропустить синяя (только если валют больше одной), ✅ Готово зелёная справа.
+// style — Bot API 9.4; старые версии Телеграма показывают кнопки без цвета.
 function reconcileKeyboard(v: any) {
-  const digits = [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"]]
-    .map((row) => row.map((d) => ({ text: d, callback_data: `rk:${d}` })));
+  const k = (text: string, key: string, style?: string) => ({ text, callback_data: `rk:${key}`, ...(style ? { style } : {}) });
   return {
     inline_keyboard: [
-      ...digits,
-      [{ text: "⌫", callback_data: "rk:b" }, { text: "0", callback_data: "rk:0" }, { text: "✅ Готово", callback_data: "rk:ok" }],
-      ...(v.steps > 1 ? [[{ text: "⏭ Пропустить", callback_data: "rk:s" }]] : []),
-      [{ text: "✖ Отмена", callback_data: "rk:x" }],
+      [k("1", "1"), k("2", "2"), k("3", "3")],
+      [k("4", "4"), k("5", "5"), k("6", "6")],
+      [k("7", "7"), k("8", "8"), k("9", "9")],
+      [k("000", "000"), k("0", "0"), k("⌫", "b")],
+      [k("✖ Отмена", "x", "danger"), ...(v.steps > 1 ? [k("⏭ Пропустить", "s", "primary")] : []), k("✅ Готово", "ok", "success")],
     ],
   };
 }
