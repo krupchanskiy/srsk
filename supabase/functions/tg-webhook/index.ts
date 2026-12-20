@@ -565,7 +565,7 @@ Deno.serve(async (req) => {
             + `<a href="tg://user?id=${cq.from.id}">${esc(st.person_name ?? "")}</a>, пересчитайте, пожалуйста, `
             + `деньги ${esc(st.department ?? "")}, которые сейчас у вас на руках, и напишите сумму в поле ответа — только цифры.\n`
             + `Если поле закрылось — нажмите «Ответить» на этом сообщении.`,
-        reply_markup: { force_reply: true, selective: true, input_field_placeholder: "Сумма на руках, только цифры" },
+        reply_markup: { force_reply: true, selective: true, input_field_placeholder: "Введите сумму на руках — только цифры" },
       });
       const pid = sent?.result?.message_id;
       if (pid) await supa.rpc("tg_reconcile_set_prompt", { p_chat: msg.chat.id, p_tg_user: cq.from.id, p_message_id: pid });
@@ -1072,7 +1072,7 @@ Deno.serve(async (req) => {
     const hint = await tg("sendMessage", {
       chat_id: m.chat.id, reply_to_message_id: m.message_id,
       text: "🧮 Сверка: нужна только сумма цифрами, без слов.",
-      reply_markup: { force_reply: true, selective: true, input_field_placeholder: "Сумма на руках, только цифры" },
+      reply_markup: { force_reply: true, selective: true, input_field_placeholder: "Введите сумму на руках — только цифры" },
     });
     const hid = hint?.result?.message_id;
     if (hid) await supa.rpc("tg_reconcile_set_prompt", { p_chat: m.chat.id, p_tg_user: m.from.id, p_message_id: hid });
