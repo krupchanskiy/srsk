@@ -118,13 +118,10 @@ function retreatRoomsHtml(m, kind, rid) {
     const outside = d => rd ? (d < rd.start_date ? 'до ретрита' : d >= rd.end_date ? 'после ретрита' : '') : '';
     const start = DateUtils.parseDate(m), last = DateUtils.parseDate(monthEnd(m)).getDate();
     const days = Array.from({ length: last }, (_, i) => DateUtils.toISO(new Date(start.getFullYear(), start.getMonth(), i + 1)));
-    // номера: по первому дню, потом по названию
+    // номера: по корпусу и номеру (ВГ 21.12 — № 16 между 15 и 17)
     const byRoom = new Map();
     rows.forEach(r => (byRoom.get(r.room) || byRoom.set(r.room, new Map()).get(r.room)).set(r.d, r));
-    const rooms = [...byRoom.keys()].sort((x, y) => {
-        const fx = [...byRoom.get(x).keys()].sort()[0], fy = [...byRoom.get(y).keys()].sort()[0];
-        return fx < fy ? -1 : fx > fy ? 1 : x.localeCompare(y, 'ru', { numeric: true });
-    });
+    const rooms = [...byRoom.keys()].sort((x, y) => x.localeCompare(y, 'ru', { numeric: true }));
     const others = (room, d) => all.filter(o => o.room === room && o.d === d && o.retreat_id !== rid);
     const cell = (room, d) => {
         const r = byRoom.get(room).get(d);
