@@ -18,7 +18,7 @@ const COST_COMPONENTS = { food: 'Продукты', dish: 'Посуда', ext: '
 const st = {
     tab: 'month', month: null, months: [], rows: {}, ops: {}, opsErr: {},
     depts: [], dept: null, retreats: [], retreat: null, reports: {},
-    rSort: { k: 'inc', d: -1 }, rSel: new Set(), openMonthsRows: new Set()
+    rSort: { k: 'inc', d: -1 }, rSel: new Set(), openMonthsRows: new Set(), upkeep: {}
 };
 
 // ==================== формат ====================
@@ -191,9 +191,54 @@ async function fillDrill(box, { object, unit, dir, group }) {
 }
 
 // ==================== вкладка «Месяц» ====================
-function utilWarn(m) {
-    return `<div class="warnbox"><b>⚠ Нет данных за ${mShort(m).toLowerCase()}: ${UTILITIES.join(', ').toLowerCase()} (4 строки).</b>
-        Строки стоят в «Общих тратах ШРСК» и встанут в департаменты по процентам, когда счёт будет внесён.</div>`;
+function utilWarn(m, hasBill) {
+    const list = UTILITIES.filter(u => !(hasBill && u === 'Электричество'));
+    return `<div class="warnbox"><b>⚠ Нет данных за ${mShort(m).toLowerCase()}: ${list.join(', ').toLowerCase()} (${list.length} ${list.length === 1 ? 'строка' : 'строки'}).</b>
+        ${hasBill ? 'Вода, насос и интернет будут считаться позже по образцу электричества.' : 'Электричество встанет само, когда придёт счёт DVVNL (страница «Поддержание ШРСК»).'}</div>`;
+}
+
+// «Поддержание ШРСК» (935): потрачено / покрыто гостями / из накоплений; наёмные рабочие — «в т.ч.», не в итог
+async function loadUpkeep(m) {
+    if (st.upkeep[m] !== undefined) return st.upkeep[m];
+    const { data, error } = await Layout.db.rpc('fin_upkeep_month', { p_month: m });
+    if (error) { console.error('fin_upkeep_month', error); st.upkeep[m] = null; return null; }
+    return (st.upkeep[m] = data);
+}
+function upkeepHtml(m, u) {
+    if (!u) return utilWarn(m, false);
+    const el = u.electricity || {}, sv = u.service || {};
+    const hired = sum(u.hired || []);
+    const elOk = el.has_bill, svOk = sv.has_data && sv.complete && !!sv.synced_at;
+    const svSpent = Number(sv.spent) || 0, svCov = Number(sv.covered) || 0;
+    const line = (name, ok, spent, cov, idle, note) => `<tr>
+        <td>${name}${note ? `<div class="note">${note}</div>` : ''}</td>
+        ${ok ? `<td class="num text-right">${fmt(spent)}</td><td class="num text-right">${fmt(cov)}</td><td class="num text-right">${fmt(idle)}</td>`
+             : `<td colspan="3" class="text-right opacity-70">нет данных — это не ноль</td>`}
+    </tr>`;
+    const total = (elOk ? Number(el.shrsk) : 0) + (svOk ? svSpent : 0);
+    return `${utilWarn(m, elOk)}
+        <div class="box">
+            <h2 class="flex items-center gap-2">Поддержание ШРСК <span class="num c-out">${fmt(total)}</span>
+                <a href="maintenance.html#help" class="btn btn-ghost btn-xs btn-circle no-print" title="Как считается">?</a></h2>
+            <div class="overflow-x-auto"><table class="table table-sm">
+                <thead><tr><th></th><th class="text-right">Потрачено</th><th class="text-right">Покрыто ретритами и гостями</th><th class="text-right">Из накоплений (простой)</th></tr></thead>
+                <tbody>
+                    ${line('Электричество — доля ШРСК', elOk, el.shrsk, Number(el.guest) + Number(el.base_paid), el.idle,
+                        elOk ? `счёт ${fmt(el.bill.amount)}, Стройка и Завод — ${fmt(el.construction)}` : '')}
+                    ${line('Обслуживание', svOk, svSpent, svCov, svSpent - svCov,
+                        sv.has_data && !sv.complete ? 'месяц ещё идёт — встанет 1-го числа' : (svOk && !sv.rate?.final ? 'ставка предварительная до 31 декабря' : ''))}
+                    <tr class="opacity-70"><td>в т.ч. наёмные рабочие (уже в департаментах)<div class="note">листы проходной; в итог второй раз не складываются</div></td>
+                        <td class="num text-right">${hired ? fmt(hired) : '—'}</td><td></td><td></td></tr>
+                </tbody>
+            </table></div>
+            <p class="note mt-1">Строки «Электричество» и «Обслуживание» стоят в «Общих тратах ШРСК» ниже — это те же деньги, долг Стройке.</p>
+        </div>`;
+}
+async function fillUpkeep(m) {
+    const box = document.getElementById('upkeepBox');
+    if (!box) return;
+    const u = await loadUpkeep(m);
+    if (st.month === m && document.getElementById('upkeepBox') === box) box.innerHTML = upkeepHtml(m, u);
 }
 function cmpLine(m, side, good) {
     const p = prevOf(m);
@@ -212,7 +257,7 @@ function renderMonth() {
             <div><div class="lbl">Расход</div><div class="big num c-out">${fmt(te)}</div><div class="cmp">${cmpLine(m, 'out', false)}</div></div>
             <div><div class="lbl">Итог месяца</div><div class="big num">${fmtS(ti - te)}</div><div class="cmp">в рупиях, по месяцу, к которому относится платёж</div>${going}</div>
         </div>
-        ${utilWarn(m)}
+        <div id="upkeepBox"><div class="text-center py-2"><span class="loading loading-spinner loading-sm"></span></div></div>
         <div class="cols">
             <div class="box"><h2>Приход <span class="num c-in">${fmt(ti)}</span></h2>${treeHtml(incomeTree(monthIn(m)), ti, 'in', 'var(--bar-in)')}
                 <p class="note mt-2">Ретрит в двух месяцах делится по дням. Предоплаты будущих ретритов, Клуб 108 и «Принято под сдачу» в приход не входят.</p></div>
@@ -220,6 +265,7 @@ function renderMonth() {
                 <p class="note mt-2">Трата стоит у департамента своего счёта. Трата с привязкой к ретриту — у «Ретритов» (кроме Кухни и Кафе), видно, кто платил. Зарплата, газ, аренда — по месяцу «за …» из комментария.</p></div>
         </div>
         <div class="box chart"><h2>Расход по месяцам</h2>${stackChart()}</div>`;
+    fillUpkeep(m);
 }
 
 function deptNames() {

@@ -141,6 +141,55 @@ async function loadFinance() {
     }
 }
 
+// «Поддержание ШРСК» (935): доля ретрита в свете и обслуживании — расчёт, не проводка.
+// Видят только суперпользователи (RPC вернёт null остальным).
+let upkeepData = null;
+async function loadUpkeep() {
+    try {
+        const { data, error } = await Layout.db.rpc('fin_upkeep_retreat', { p_retreat: retreatId });
+        return error ? null : data;
+    } catch { return null; }
+}
+
+function upkeepBlock(netBefore, count) {
+    const u = upkeepData;
+    if (!u || !u.months?.length) return '';
+    const money = n => CrmUtils.formatMoney(Math.round(Number(n) || 0), 'INR');
+    const monthName = m => { const s = DateUtils.parseDate(m).toLocaleDateString('ru', { month: 'long', year: 'numeric' }); return s.replace(' г.', ''); };
+    const direct = Number(u.direct) || 0, base = Number(u.base_paid) || 0, service = Number(u.service_paid) || 0;
+    const share = direct + base + service;
+    const after = netBefore - share;
+    const missing = (u.missing_bills || []).map(monthName);
+    const off = [u.count_electricity === false ? 'электричестве' : '', u.count_service === false ? 'обслуживании' : ''].filter(Boolean);
+    const row = (label, n, note) => `<tr><td class="tbl-lvl-1 text-sm">${label}${note ? `<div class="text-xs opacity-60">${note}</div>` : ''}</td><td class="text-right font-mono text-error">${money(n)}</td></tr>`;
+    const perHead = n => count ? ` · ${money(n / count)} на участника` : '';
+    const netCls = n => n < 0 ? 'text-error' : 'text-success';
+    return `
+        <div class="mt-4 border-t border-base-300 pt-3">
+            <div class="flex items-center gap-2 font-semibold">
+                Поддержание ШРСК — доля ретрита
+                <a href="maintenance.html#help" class="btn btn-ghost btn-xs btn-circle" title="Как считается">?</a>
+            </div>
+            <div class="text-xs opacity-60 mb-1">Расчёт для отчёта, не проводка: Стройке деньги идут один раз — общим долгом за месяц</div>
+            ${off.length ? `<div class="text-xs text-warning mb-1">Ретрит не учитывается в ${off.join(' и ')} — галочка в карточке ретрита снята</div>` : ''}
+            ${missing.length ? `<div class="text-xs text-warning mb-1">⚠ Нет счёта за свет: ${missing.join(', ')} — электричество за эти месяцы не посчитано (это не ноль)</div>` : ''}
+            <div class="overflow-x-auto"><table class="table table-sm"><tbody>
+                ${row('Электричество — прямой расход ретрита', direct, '40 % дневного счёта × заполненность, по его номерам')}
+                ${row('Электричество — база ШРСК, оплачено ретритом', base, 'его доля базы 30 % (кухня, храм, команда) за его номера')}
+                ${u.service_any
+                    ? row('Обслуживание — оплачено ретритом', service, (u.service_final ? 'ставка года окончательная' : 'ставка предварительная — уточнится после 31 декабря') + ' × его номеро-ночи')
+                    : `<tr><td class="tbl-lvl-1 text-sm">Обслуживание — оплачено ретритом<div class="text-xs opacity-60">считается с 27.11.2026 (запуск системы Дины)</div></td><td class="text-right text-sm opacity-60">нет данных</td></tr>`}
+                <tr class="font-semibold border-t-2 border-base-300"><td>Доля в Поддержании ШРСК</td><td class="text-right font-mono text-error">${money(share)}</td></tr>
+            </tbody></table></div>
+            <div class="grid sm:grid-cols-2 gap-2 mt-2 text-sm">
+                <div class="rounded-lg bg-base-200 p-2"><div class="opacity-70">Результат до Поддержания (вклад)</div>
+                    <div class="font-mono font-semibold ${netCls(netBefore)}">${money(netBefore)}<span class="font-normal opacity-70">${perHead(netBefore)}</span></div></div>
+                <div class="rounded-lg bg-base-200 p-2"><div class="opacity-70">Полный результат (после Поддержания)</div>
+                    <div class="font-mono font-semibold ${netCls(after)}">${money(after)}<span class="font-normal opacity-70">${perHead(after)}</span></div></div>
+            </div>
+        </div>`;
+}
+
 async function loadReport() {
     document.getElementById('reportEmpty').classList.toggle('hidden', Boolean(retreatId));
     document.getElementById('reportContent').classList.toggle('hidden', !retreatId);
@@ -164,7 +213,7 @@ async function loadReport() {
             specialNeeds = [];
         }
 
-        finData = await loadFinance();
+        [finData, upkeepData] = await Promise.all([loadFinance(), loadUpkeep()]);
 
         render();
     } finally {
@@ -531,6 +580,7 @@ function renderFinance() {
             ${kpi(ICON_NET, net < 0 ? 'is-error' : '', t('fin_net'), `<span class="${netCls(net)}">${CrmUtils.formatMoney(net, 'INR')}</span>`, '')}
         </div>
         ${splitTable}
+        ${upkeepBlock(Number(retreatCombined.net_base) || 0, p.count)}
         ${p.debtors?.length ? `<div class="mt-3 text-sm"><span class="badge badge-error badge-sm">${p.debtors.length}</span> ${t('fin_debtors')}: <span class="font-mono text-error">${CrmUtils.formatMoney(p.debt_total, 'INR')}</span></div>` : ''}
         <a href="analytics.html?retreat=${retreat.id}" class="link link-primary text-sm inline-flex items-center gap-1 mt-3">
             ${t('retreat_report_finance_more')}

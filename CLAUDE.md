@@ -67,6 +67,7 @@ npx playwright test tests/kitchen.spec.js --grep "название теста"
 | [docs/modules/crm.md](docs/modules/crm.md) | Воронка продаж, сделки, задачи |
 | [docs/modules/guest-portal.md](docs/modules/guest-portal.md) | Портал гостя (отдельный дизайн) |
 | [docs/modules/worship.md](docs/modules/worship.md) | Поклонение: стандарты, утверждение, замечания |
+| [docs/modules/electricity.md](docs/modules/electricity.md) | Поддержание ШРСК: электричество, обслуживание, долг Стройке |
 
 ---
 

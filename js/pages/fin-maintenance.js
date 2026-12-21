@@ -1,4 +1,4 @@
-// ==================== ФИНАНСЫ: ПОДДЕРЖАНИЕ ====================
+// ==================== ФИНАНСЫ: ПОДДЕРЖАНИЕ ШРСК → вкладка «Обслуживание» ====================
 // Живой отчёт задач мастеров стройки (Дина Харидас, vedakala.ru) — только kind = maintenance (ВГ 05.12).
 // Данные берёт edge-функция maintenance-report (ключ API — в секрете Supabase, не в коде).
 // Сумма задачи = труд (расчёт системы Дины, средняя ставка) + расходники (реальные покупки).
@@ -345,6 +345,7 @@ async function load() {
 
 async function init() {
     await Layout.init({ module: 'finance', menuId: 'fin_maintenance', itemId: 'fin_maintenance' });
+    window.FinUpkeep?.init();   // «Поддержание ШРСК»: вкладки и итог месяца (fin-upkeep.js)
     preset('all');
     document.querySelectorAll('[data-mnt-preset]').forEach(b => b.addEventListener('click', () => { preset(b.dataset.mntPreset); render(); }));
     ['mntFrom', 'mntTo'].forEach(id => $(id).addEventListener('change', () => {

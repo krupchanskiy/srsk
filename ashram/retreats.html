@@ -276,6 +276,23 @@
                     <p class="text-xs opacity-50 mt-1" data-i18n="retreats_is_internal_hint">ШРСК делает его для себя и финансирует сам (например, «Ретрит Художников»). В «Расписании» выделен своим цветом</p>
                 </div>
 
+                <!-- Поддержание ШРСК (ВГ 21.12.2026, мигр. 935): две галочки порознь, по умолчанию включены.
+                     Выкл. у внутренних (Художники): свет их номеров — в доле Стройки, обслуживание — простой -->
+                <div class="form-control">
+                    <label class="label cursor-pointer justify-start gap-3">
+                        <input type="checkbox" name="count_electricity" class="toggle toggle-primary" checked />
+                        <span class="label-text font-medium">Учитывать в электричестве</span>
+                    </label>
+                    <p class="text-xs opacity-50 mt-1">Номера ретрита считаются гостевыми: ретрит несёт свою долю света («Поддержание ШРСК»). Выключить — свет его номеров остаётся в доле Стройки (например, внутренний «Ретрит Художников»)</p>
+                </div>
+                <div class="form-control">
+                    <label class="label cursor-pointer justify-start gap-3">
+                        <input type="checkbox" name="count_service" class="toggle toggle-primary" checked />
+                        <span class="label-text font-medium">Учитывать в обслуживании</span>
+                    </label>
+                    <p class="text-xs opacity-50 mt-1">Ретрит платит ставку обслуживания за свои номеро-ночи. Выключить — его номера не считаются, эта часть — простой из накоплений</p>
+                </div>
+
                 <!-- Группа питается сама (ВГ 22.11.2026, мигр. 826): у всех людей ретрита питание «сам»,
                      кухня не считает, прасад не начисляется — ни поимённо, ни по заявке -->
                 <div class="form-control">
@@ -508,7 +525,7 @@
     <script src="../js/translit.js"></script>
     <script src="../js/auto-translate.js"></script>
     <script src="../js/date-utils.js?v=5"></script>
-    <script src="../js/layout.js?v=138"></script>
+    <script src="../js/layout.js?v=139"></script>
     <script>
         // ==================== STATE ====================
         let retreats = [];
@@ -947,6 +964,8 @@
                     PRICE_FIELDS.forEach(f => { form[f].value = retreat[f] ?? ''; });
                     form.cafe_eligible.checked = retreat.cafe_eligible !== false;
                     form.meals_self.checked = retreat.meals_self || false;
+                    form.count_electricity.checked = retreat.count_electricity !== false;
+                    form.count_service.checked = retreat.count_service !== false;
                     if (retreat.occupies_guesthouse != null)
                         form.querySelector(`[name="occupies_guesthouse"][value="${retreat.occupies_guesthouse}"]`).checked = true;
                     form.rooms_2_needed.value = retreat.rooms_2_needed ?? '';
@@ -1175,6 +1194,8 @@
                 ...Object.fromEntries(PRICE_FIELDS.map(f => [f, form[f].value === '' ? null : Math.max(0, Number(form[f].value))])),
                 cafe_eligible: form.cafe_eligible.checked,
                 meals_self: form.meals_self.checked,
+                count_electricity: form.count_electricity.checked,
+                count_service: form.count_service.checked,
                 occupies_guesthouse: guesthouse === 'true',
                 // Весь ГД — номера не считаем; иначе — сколько нужно по типам
                 rooms_2_needed: guesthouse === 'true' || form.rooms_2_needed.value === '' ? null : Math.max(0, parseInt(form.rooms_2_needed.value) || 0),
