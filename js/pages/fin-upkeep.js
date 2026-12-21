@@ -157,7 +157,7 @@ function retreatRow(u, kind, r, amount, total) {
     if (st.open.has(key)) loadRoomDays(u.month, kind);
     const days = kind === 'electricity' ? (u.electricity.by_day || []).filter(d => Number(d.parts?.[r.retreat_id]) > 0).length : 0;
     return barRow({ key, label: dot(r.retreat_id) + retreatTitle(r), amount, total, color: colorOf(r.retreat_id),
-        note: `${nightsTxt(r.room_nights)}${days ? ` за ${days} дн.` : ''}${r.retreat_id === SEVA_RETREAT_ID ? '<br>' + SEVA_TAIL_NOTE : ''}`,
+        note: `${nightsTxt(r.room_nights)}${days ? ` за ${days} дн.` : ''}${r.retreat_id === SEVA_RETREAT_ID ? '<br>' + SEVA_TAIL_NOTE : ''}${r.no_event ? '<br>Только те, кто платил за себя. Почётные и приглашённые гости, брони без имён — за счёт ШРСК.' : ''}`,
         detail: retreatRoomsHtml(u.month, kind, r.retreat_id) });
 }
 
