@@ -47,6 +47,9 @@ const hasAny = u => elOk(u) || svOk(u) || hiredTotal(u) > 0;
 // цвет ретрита — постоянный на всей странице
 const colorOf = (() => { const map = new Map(); return id => { if (!map.has(id)) map.set(id, PAL[map.size % PAL.length]); return map.get(id); }; })();
 const guestName = r => r.no_event ? 'Гости без события → Гест-хаус' : r.name;
+// Сева-ретрит: хвосты после ретрита не разрезаны — дни начислены и оплачены как участие в нём (ВГ 21.12)
+const SEVA_RETREAT_ID = '8837f0e0-a428-4ae2-bb12-a870b3a5a6d7';
+const SEVA_TAIL_NOTE = 'Дополнительные дни проживания после ретрита оплачены как участие в Сева-ретрите и входят в его стоимость.';
 // название с датами ретрита: виден «хвостик» из соседнего месяца (ВГ 21.12)
 const retreatTitle = r => { const d = st.retreatDates.get(r.retreat_id);
     return e(guestName(r)) + (!r.no_event && d ? ` <span class="opacity-60 font-normal">(${dShort(d.start_date)}–${dShort(d.end_date)}${d.start_date.slice(0, 4) !== d.end_date.slice(0, 4) ? '.' + d.end_date.slice(2, 4) : ''})</span>` : ''); };
@@ -131,7 +134,7 @@ function retreatRoomsHtml(m, kind, rid) {
         const tip = `${room}, ${dShort(d)}\n${(r.who || []).join(', ') || '—'} (${names.get(rid) || ''})`
             + oth.map(o => `\nвместе с: ${(o.who || []).join(', ') || '—'} (${names.get(o.retreat_id) || 'другая группа'})`).join('')
             + (half ? `\nНомер делили — сюда идёт ${num(Number(r.share) * 100)} % ночи` : '')
-            + (outside(d) ? `\n${outside(d)} (${dShort(rd.start_date)}–${dShort(rd.end_date)}) — ночь числится за ретритом` : '');
+            + (outside(d) ? `\n${outside(d)} (${dShort(rd.start_date)}–${dShort(rd.end_date)}) — ${rid === SEVA_RETREAT_ID ? 'оплачено как участие в Сева-ретрите' : 'ночь числится за ретритом'}` : '');
         const bg = half ? `linear-gradient(135deg, ${color} 50%, transparent 50%)` : color;
         return `<td class="p-0"><div class="min-w-4 w-full h-5 border-r border-base-100 cursor-help ${outside(d) ? 'opacity-35' : ''}" style="background:${bg}" title="${e(tip)}"></div></td>`;
     };
@@ -149,7 +152,7 @@ function retreatRoomsHtml(m, kind, rid) {
         <tr class="font-semibold"><td class="sticky left-0 bg-base-100 pr-2 pt-1">номеров в день</td>
             ${perDay.map(n => `<td class="text-center pt-1 font-mono text-[10px]">${n ? num(n) : ''}</td>`).join('')}
             <td class="pl-2 text-right font-mono pt-1">${num(total)}</td></tr></tbody></table></div>
-        <div class="text-xs opacity-60 mt-1">${rooms.length} ${plural(rooms.length, 'номер', 'номера', 'номеров')}, ${nightsTxt(total)}. Наведите на клетку — кто жил.${rows.some(r => outside(r.d)) ? ` Бледные клетки — ночи до или после ретрита (${dShort(rd.start_date)}–${dShort(rd.end_date)}): человек жил дольше, ночь числится за ретритом.` : ''}${half ? ' Клетка наполовину — номер делили с другой группой, ночь делится по числу людей.' : ''}</div>`;
+        <div class="text-xs opacity-60 mt-1">${rooms.length} ${plural(rooms.length, 'номер', 'номера', 'номеров')}, ${nightsTxt(total)}. Наведите на клетку — кто жил.${rows.some(r => outside(r.d)) ? ` Бледные клетки — ночи до или после ретрита (${dShort(rd.start_date)}–${dShort(rd.end_date)})${rid === SEVA_RETREAT_ID ? ': оплачены как участие в Сева-ретрите.' : ': человек жил дольше, ночь числится за ретритом.'}` : ''}${half ? ' Клетка наполовину — номер делили с другой группой, ночь делится по числу людей.' : ''}</div>`;
 }
 // строка ретрита в «Платят ретриты и гости»: дни и ночи, раскрывается до номеров
 function retreatRow(u, kind, r, amount, total) {
@@ -157,7 +160,7 @@ function retreatRow(u, kind, r, amount, total) {
     if (st.open.has(key)) loadRoomDays(u.month, kind);
     const days = kind === 'electricity' ? (u.electricity.by_day || []).filter(d => Number(d.parts?.[r.retreat_id]) > 0).length : 0;
     return barRow({ key, label: dot(r.retreat_id) + retreatTitle(r), amount, total, color: colorOf(r.retreat_id),
-        note: `${nightsTxt(r.room_nights)}${days ? ` за ${days} дн.` : ''}`,
+        note: `${nightsTxt(r.room_nights)}${days ? ` за ${days} дн.` : ''}${r.retreat_id === SEVA_RETREAT_ID ? '<br>' + SEVA_TAIL_NOTE : ''}`,
         detail: retreatRoomsHtml(u.month, kind, r.retreat_id) });
 }
 
