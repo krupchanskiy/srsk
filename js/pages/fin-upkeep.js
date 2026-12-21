@@ -110,6 +110,9 @@ function retreatRoomsHtml(m, kind, rid) {
     if (!rows.length) return '<div class="text-sm opacity-60 py-1">Номеров нет.</div>';
     const names = new Map(((st.data[m] || {})[kind]?.retreats || []).map(x => [x.retreat_id, x.name]));
     const color = colorOf(rid);
+    // ночи до начала и после конца ретрита — бледнее: «хвост», числится за ретритом (ВГ 21.12)
+    const rd = st.retreatDates.get(rid);
+    const outside = d => rd ? (d < rd.start_date ? 'до ретрита' : d >= rd.end_date ? 'после ретрита' : '') : '';
     const start = DateUtils.parseDate(m), last = DateUtils.parseDate(monthEnd(m)).getDate();
     const days = Array.from({ length: last }, (_, i) => DateUtils.toISO(new Date(start.getFullYear(), start.getMonth(), i + 1)));
     // номера: по первому дню, потом по названию
@@ -127,9 +130,10 @@ function retreatRoomsHtml(m, kind, rid) {
         const oth = half ? others(room, d) : [];
         const tip = `${room}, ${dShort(d)}\n${(r.who || []).join(', ') || '—'} (${names.get(rid) || ''})`
             + oth.map(o => `\nвместе с: ${(o.who || []).join(', ') || '—'} (${names.get(o.retreat_id) || 'другая группа'})`).join('')
-            + (half ? `\nНомер делили — сюда идёт ${num(Number(r.share) * 100)} % ночи` : '');
+            + (half ? `\nНомер делили — сюда идёт ${num(Number(r.share) * 100)} % ночи` : '')
+            + (outside(d) ? `\n${outside(d)} (${dShort(rd.start_date)}–${dShort(rd.end_date)}) — ночь числится за ретритом` : '');
         const bg = half ? `linear-gradient(135deg, ${color} 50%, transparent 50%)` : color;
-        return `<td class="p-0"><div class="min-w-4 w-full h-5 border-r border-base-100 cursor-help" style="background:${bg}" title="${e(tip)}"></div></td>`;
+        return `<td class="p-0"><div class="min-w-4 w-full h-5 border-r border-base-100 cursor-help ${outside(d) ? 'opacity-35' : ''}" style="background:${bg}" title="${e(tip)}"></div></td>`;
     };
     const perDay = days.map(d => rows.filter(r => r.d === d).reduce((t, r) => t + Number(r.share), 0));
     const nightsOf = room => [...byRoom.get(room).values()].reduce((t, r) => t + Number(r.share), 0);
@@ -145,7 +149,7 @@ function retreatRoomsHtml(m, kind, rid) {
         <tr class="font-semibold"><td class="sticky left-0 bg-base-100 pr-2 pt-1">номеров в день</td>
             ${perDay.map(n => `<td class="text-center pt-1 font-mono text-[10px]">${n ? num(n) : ''}</td>`).join('')}
             <td class="pl-2 text-right font-mono pt-1">${num(total)}</td></tr></tbody></table></div>
-        <div class="text-xs opacity-60 mt-1">${rooms.length} ${plural(rooms.length, 'номер', 'номера', 'номеров')}, ${nightsTxt(total)}. Наведите на клетку — кто жил.${half ? ' Клетка наполовину — номер делили с другой группой, ночь делится по числу людей.' : ''}</div>`;
+        <div class="text-xs opacity-60 mt-1">${rooms.length} ${plural(rooms.length, 'номер', 'номера', 'номеров')}, ${nightsTxt(total)}. Наведите на клетку — кто жил.${rows.some(r => outside(r.d)) ? ` Бледные клетки — ночи до или после ретрита (${dShort(rd.start_date)}–${dShort(rd.end_date)}): человек жил дольше, ночь числится за ретритом.` : ''}${half ? ' Клетка наполовину — номер делили с другой группой, ночь делится по числу людей.' : ''}</div>`;
 }
 // строка ретрита в «Платят ретриты и гости»: дни и ночи, раскрывается до номеров
 function retreatRow(u, kind, r, amount, total) {
