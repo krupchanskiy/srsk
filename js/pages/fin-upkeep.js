@@ -30,7 +30,7 @@ const PAL = ['#8b5cf6', '#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#06b6d4', '
 const C_CONSTR = '#9ca3af', C_COVER = '#10b981', C_IDLE = '#f59e0b';
 const CHART_JS = 'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js';
 
-const st = { roomDays: {}, months: [], data: {}, month: null, tab: 'electricity', view: 'summary', open: new Set(), isSuper: false };
+const st = { retreatDates: new Map(), roomDays: {}, months: [], data: {}, month: null, tab: 'electricity', view: 'summary', open: new Set(), isSuper: false };
 const charts = [];
 
 // ---------- данные ----------
@@ -47,6 +47,9 @@ const hasAny = u => elOk(u) || svOk(u) || hiredTotal(u) > 0;
 // цвет ретрита — постоянный на всей странице
 const colorOf = (() => { const map = new Map(); return id => { if (!map.has(id)) map.set(id, PAL[map.size % PAL.length]); return map.get(id); }; })();
 const guestName = r => r.no_event ? 'Гости без события → Гест-хаус' : r.name;
+// название с датами ретрита: виден «хвостик» из соседнего месяца (ВГ 21.12)
+const retreatTitle = r => { const d = st.retreatDates.get(r.retreat_id);
+    return e(guestName(r)) + (!r.no_event && d ? ` <span class="opacity-60 font-normal">(${dShort(d.start_date)}–${dShort(d.end_date)}${d.start_date.slice(0, 4) !== d.end_date.slice(0, 4) ? '.' + d.end_date.slice(2, 4) : ''})</span>` : ''); };
 const dot = id => `<span class="inline-block w-2 h-2 rounded-full mr-1" style="background:${colorOf(id)}"></span>`;
 
 // ---------- общие куски ----------
@@ -74,9 +77,14 @@ function barRow({ key, label, sub, amount, total, color, detail, note, children,
 }
 
 // формула сверху вкладки: заголовок с итогом и строки «= слагаемые»
-const formula = (title, amount, lines) => `<div class="bg-base-100 rounded-xl shadow-sm p-4 mb-3">
-    <div class="text-lg font-semibold">${title} — <span class="font-mono">${inr(amount)}</span></div>
-    ${lines.filter(Boolean).map(l => `<div class="text-[15px] mt-1">${l}</div>`).join('')}</div>`;
+const formula = (title, amount, lines, aside, foot) => `<div class="bg-base-100 rounded-xl shadow-sm p-4 mb-3">
+    <div class="flex flex-wrap items-start justify-between gap-2"><div class="text-lg font-semibold">${title} — <span class="font-mono">${inr(amount)}</span></div>${aside || ''}</div>
+    ${lines.filter(Boolean).map(l => `<div class="text-[15px] mt-1">${l}</div>`).join('')}${foot || ''}</div>`;
+// «Как считается ?» — подсказка при наведении (и при нажатии на телефоне)
+const hint = (label, html) => `<span class="relative z-30 group text-sm cursor-help outline-none" tabindex="0"><span class="opacity-80">${label}</span>
+    <span class="inline-flex items-center justify-center w-5 h-5 rounded-full border border-base-300 text-xs ml-1">?</span>
+    <span class="hidden group-hover:block group-focus:block absolute right-0 top-6 w-[min(28rem,85vw)] bg-base-100 shadow-xl rounded-lg border border-base-300 p-3 text-sm font-normal leading-relaxed">${html}</span></span>`;
+const statChip = (label, value) => `<div class="rounded-lg bg-base-200 px-3 py-1.5"><div class="text-xs opacity-60">${label}</div><div class="font-semibold">${value}</div></div>`;
 const plural = (n, one, few, many) => { if (Number(n) % 1) return few; const a = Math.abs(Math.round(n)) % 100, b = a % 10;
     return a > 10 && a < 20 ? many : b === 1 ? one : b >= 2 && b <= 4 ? few : many; };
 const nightsTxt = n => `${num(n)} ${plural(n, 'ночь', 'ночи', 'ночей')} в номерах`;
@@ -147,8 +155,8 @@ function retreatRow(u, kind, r, amount, total) {
     const key = `rd:${kind}:${r.retreat_id}`;
     if (st.open.has(key)) loadRoomDays(u.month, kind);
     const days = kind === 'electricity' ? (u.electricity.by_day || []).filter(d => Number(d.parts?.[r.retreat_id]) > 0).length : 0;
-    return barRow({ key, label: dot(r.retreat_id) + e(guestName(r)), amount, total, color: colorOf(r.retreat_id),
-        note: `${nightsTxt(r.room_nights)}${days ? ` за ${days} дн.` : ''}. Нажмите — сколько номеров в какие дни и какие именно.`,
+    return barRow({ key, label: dot(r.retreat_id) + retreatTitle(r), amount, total, color: colorOf(r.retreat_id),
+        note: `${nightsTxt(r.room_nights)}${days ? ` за ${days} дн.` : ''}`,
         detail: retreatRoomsHtml(u.month, kind, r.retreat_id) });
 }
 
@@ -241,29 +249,39 @@ function elSummary(u) {
     const rets = el.retreats || [];
     const shrsk = Number(el.shrsk), idle = Number(el.idle), base = Number(el.base), guest = Number(el.guest), basePaid = Number(el.base_paid);
     const fPct = Math.round(fAvg * 100), gPct = pctOf(guest, bill);
-    const emptyPct = 100 - fPct, bpPct = pctOf(basePaid, bill);
+    const emptyPct = 100 - fPct;
     const daysAll = el.by_day || [], daysNo = daysAll.filter(d => !Number(d.n)).length;
+    const monIn = MONTHS[DateUtils.parseDate(u.month).getMonth()].replace(/ь$/, 'е').replace(/й$/, 'е').replace(/т$/, 'те');
+    const how = `<div class="font-semibold mb-1">Считаем по дням</div>
+        <div>Каждый день:</div>
+        <div class="ml-3">• Стройка и Завод — 70 % минус счёт гостей</div>
+        <div class="ml-3">• ШРСК — 30 % плюс счёт гостей</div>
+        <div class="mt-2">Счёт гостей — до 40 %, зависит от того, сколько гостевых номеров занято:</div>
+        <div class="grid grid-cols-[1fr_auto_auto] gap-x-4 gap-y-1 mt-2 rounded-lg bg-base-200 p-2">
+            <span></span><span class="text-xs opacity-60 text-right">Стройка и Завод</span><span class="text-xs opacity-60 text-right">ШРСК</span>
+            <span>Нет гостей</span><span class="text-right font-semibold">70 %</span><span class="text-right font-semibold">30 %</span>
+            <span>Заняты все 30 номеров</span><span class="text-right font-semibold">30 %</span><span class="text-right font-semibold">70 %</span>
+        </div>
+        <div class="text-xs opacity-70 mt-1">Между ними — по числу занятых номеров.</div>`;
     const top = formula(`Счёт за электричество (${e(mLabel(u.month))})`, bill, [
         `= Стройка и Завод <b>${inr(el.construction)}</b> + ШРСК <b>${inr(shrsk)}</b>`,
-        `ШРСК <b>${inr(shrsk)}</b> = платят ретриты и гости <b>${inr(cov)}</b> + из накоплений <b>${inr(idle)}</b>`]);
-    // как делится — коротко; подробности в строках ниже (ВГ 21.12: «открыл и сразу понятно»)
-    const how = `<div class="text-sm leading-relaxed px-2 mb-3 opacity-80">
-        Считаем по дням. Каждый день: <b>Стройка и Завод</b> — 70 % минус счёт гостей, <b>ШРСК</b> — 30 % плюс счёт гостей.
-        Счёт гостей — до 40 %, зависит от того, сколько гостевых номеров занято:
-        нет гостей — Стройка 70 %, ШРСК 30 %; заняты все 30 номеров — Стройка 30 %, ШРСК 70 %.<br>
-        В ${e(MONTHS[DateUtils.parseDate(u.month).getMonth()].replace(/ь$/, 'е').replace(/й$/, 'е').replace(/т$/, 'те'))}: без гостей — ${daysNo} дн., с гостями — ${daysAll.length - daysNo} дн.;
-        за месяц занято в среднем ${roomsWord(fAvg * 30)} из 30 (${fPct} %) — сколько в какой день, видно ниже: в «Платят ретриты и гости» по ретритам и на графике «Заполненность по дням».</div>`;
-    const split = card('Из чего складывается счёт', how + [
+        `ШРСК <b>${inr(shrsk)}</b> = платят ретриты и гости <b>${inr(cov)}</b> + платит ШРСК <b>${inr(idle)}</b>`],
+        hint('Из чего складывается счёт', how),
+        `<div class="flex flex-wrap gap-2 mt-3">
+            ${statChip(`Дней в ${monIn} без гостей`, `${daysNo} дн.`)}
+            ${statChip('С гостями', `${daysAll.length - daysNo} дн.`)}
+            ${statChip('Занято за месяц в среднем', `${roomsWord(fAvg * 30)} из 30 (${fPct} %)`)}
+        </div>`);
+    const split = card('', [
         barRow({ label: '<b>Стройка и Завод</b>', amount: el.construction, total: bill, color: C_CONSTR, pctOfWhat: 'от счёта',
             note: `= 70 % − счёт гостей ${gPct} %` }),
         barRow({ label: '<b>ШРСК</b>', amount: shrsk, total: bill, color: '#ef4444', pctOfWhat: 'от счёта',
             note: `= счёт ШРСК за электричество 30 % (${inr(base)}) + счёт гостей за электричество ${gPct} % (${inr(guest)}).
-                Счёт ШРСК — кухня, храм, команда, территория: свет горит всегда.`,
+`,
             children: [
                 barRow({ key: 'el-cov', label: 'Платят ретриты и гости', amount: cov, total: shrsk, color: C_COVER, pctOfWhat: 'от доли ШРСК',
-                    note: `= счёт гостей ${inr(guest)} + их доля счёта ШРСК ${inr(basePaid)} (30 % × занято ${fPct} % = ${bpPct} % счёта). Нажмите — по ретритам.`,
                     detail: rets.map(r => retreatRow(u, 'electricity', r, Number(r.direct) + Number(r.base_paid), cov)).join('') }),
-                barRow({ label: 'Из накоплений', amount: idle, total: shrsk, color: C_IDLE, pctOfWhat: 'от доли ШРСК',
+                barRow({ label: 'Платит ШРСК', sub: 'из накоплений', amount: idle, total: shrsk, color: C_IDLE, pctOfWhat: 'от доли ШРСК',
                     note: `= счёт ШРСК за пустые номера: 30 % × пусто ${emptyPct} % = ${pctOf(idle, bill)} % счёта. Платить за них некому.` }),
                 `<div class="border-t border-base-200 mt-1 pt-1">${barRow({ key: 'el-ops', label: '= <b>ШРСК должна Стройке</b>', sub: 'нажмите — операции', amount: shrsk, total: shrsk, color: '#ef4444', pctOfWhat: 'от доли ШРСК',
                     note: 'Счёт оплатила Стройка, поэтому вся доля ШРСК — долг ШРСК перед Стройкой.', detail: opsHtml(u, 'electricity') })}</div>`
@@ -324,21 +342,21 @@ function svSummary(u) {
     const rateWhy = r.final ? `окончательная за ${r.year} год` : `траты с 27.11 ${inr(r.spent)} ÷ (30 номеров × ${r.days || 0} дн.) по ${r.asof ? dShort(r.asof) : '—'}; предварительная, после 31 декабря станет окончательной`;
     const top = formula(`Работы мастеров по обслуживанию (${e(mLabel(u.month))})`, spent, [
         `= труд <b>${inr(sv.labor)}</b> + расходники <b>${inr(sv.mat)}</b>`,
-        idle >= 0 ? `ШРСК <b>${inr(spent)}</b> = платят ретриты и гости <b>${inr(cov)}</b> + из накоплений <b>${inr(idle)}</b>`
+        idle >= 0 ? `ШРСК <b>${inr(spent)}</b> = платят ретриты и гости <b>${inr(cov)}</b> + платит ШРСК <b>${inr(idle)}</b>`
             : `Ретриты и гости заплатили <b>${inr(cov)}</b> — на <b>${inr(-idle)}</b> больше трат месяца, излишек закрывает траты других месяцев года`,
         `Ставка для гостей <b>${rateTxt}</b> за ночь в номере = ${rateWhy}`]);
     const base = Math.max(spent, cov);
     const how = `<div class="text-sm leading-relaxed px-2 mb-3 opacity-80">
         Всё обслуживание — на ШРСК, Стройка за него не платит. Ретриты и гости платят ставку ${rateTxt} за каждую ночь в занятом номере;
-        что не набралось — пустые номера, из накоплений.</div>`;
+        что не набралось — пустые номера, платит ШРСК из накоплений.</div>`;
     const split = card('Из чего складывается', how + [
         barRow({ label: '<b>ШРСК</b> — работы мастеров', amount: spent, total: base, color: '#ef4444', pctOfWhat: 'от трат',
             note: `= труд ${inr(sv.labor)} + расходники ${inr(sv.mat)}. Список работ — ниже.`,
             children: [
                 barRow({ key: 'sv-cov', label: 'Платят ретриты и гости', amount: Math.max(cov, 0), total: base, color: C_COVER, pctOfWhat: 'от трат',
-                    note: `= ${rateTxt} × ${nightsTxt(sv.room_nights)}. Нажмите — по ретритам.`,
+                    note: `= ${rateTxt} × ${nightsTxt(sv.room_nights)}`,
                     detail: rets.map(x => retreatRow(u, 'service', x, x.paid, cov)).join('') }),
-                barRow({ label: 'Из накоплений', amount: Math.max(idle, 0), total: base, color: C_IDLE, pctOfWhat: 'от трат',
+                barRow({ label: 'Платит ШРСК', sub: 'из накоплений', amount: Math.max(idle, 0), total: base, color: C_IDLE, pctOfWhat: 'от трат',
                     note: idle > 0 ? `= работы ${inr(spent)} − платят ретриты и гости ${inr(cov)}: мастера работают и при пустых номерах, а за пустые платить некому.`
                         : 'В этом месяце ретриты и гости заплатили за все работы.' }),
                 `<div class="border-t border-base-200 mt-1 pt-1">${barRow({ key: 'sv-ops', label: '= <b>ШРСК должна Стройке</b>', sub: sv.complete ? 'нажмите — операции' : '', amount: spent, total: base, color: '#ef4444', pctOfWhat: 'от трат',
@@ -390,7 +408,7 @@ function elMonths() {
         { label: 'Стройка и Завод', v: elV(el => el.construction) },
         { label: '<b>Доля ШРСК</b> = ШРСК должна Стройке', v: elV(el => el.shrsk), cls: 'font-semibold text-red-600' },
         { label: 'платят ретриты и гости', v: elV(el => Number(el.guest) + Number(el.base_paid)) },
-        { label: 'простой — из накоплений', v: elV(el => el.idle) },
+        { label: 'платит ШРСК (из накоплений)', v: elV(el => el.idle) },
         { label: 'Занятость гостевых номеров', v: elV(el => Number(el.guest) / (0.4 * Number(el.bill.amount))), fmt: v => Math.round(v * 100) + '%', noTotal: true },
         { label: 'Пени (на Стройке)', v: elV(el => el.bill.penalty) }
     ]);
@@ -401,7 +419,7 @@ function svMonths() {
         { label: 'труд', v: svV(sv => sv.labor) },
         { label: 'расходники', v: svV(sv => sv.mat) },
         { label: 'платят ретриты и гости', v: svV(sv => sv.covered) },
-        { label: 'из накоплений', v: svV(sv => Number(sv.spent) - Number(sv.covered)) },
+        { label: 'платит ШРСК (из накоплений)', v: svV(sv => Number(sv.spent) - Number(sv.covered)) },
         { label: 'Ставка за номер в сутки', v: svV(sv => sv.rate?.rate), fmt: inr2, noTotal: true }
     ]);
 }
@@ -460,7 +478,7 @@ async function drawCharts() {
     } else if (st.tab === 'service') {
         charts.push(new Chart($('upkCh1'), { type: 'bar', options: opts, data: { labels, datasets: [
             ds('Покрыто гостями', C_COVER, svV(sv => Math.min(Number(sv.covered), Number(sv.spent)))),
-            ds('Из накоплений', C_IDLE, svV(sv => Math.max(Number(sv.spent) - Number(sv.covered), 0)))] } }));
+            ds('Платит ШРСК', C_IDLE, svV(sv => Math.max(Number(sv.spent) - Number(sv.covered), 0)))] } }));
         charts.push(new Chart($('upkCh2'), { type: 'bar', options: opts, data: { labels, datasets: [
             ds('Труд', '#3b82f6', svV(sv => sv.labor)), ds('Расходники', '#f59e0b', svV(sv => sv.mat))] } }));
     } else {
@@ -512,6 +530,14 @@ async function init() {
         document.querySelectorAll('[data-upk-super]').forEach(x => x.classList.add('hidden'));
     } else {
         await Promise.all(st.months.map(loadMonth));
+        // даты ретритов — для подписи «Сева-ретрит (01.09–29.09)»
+        const ids = [...new Set(st.months.flatMap(m => [...(st.data[m]?.electricity?.retreats || []), ...(st.data[m]?.service?.retreats || [])]
+            .filter(r => !r.no_event).map(r => r.retreat_id)))];
+        if (ids.length) {
+            const { data, error } = await Layout.db.from('retreats').select('id, start_date, end_date').in('id', ids);
+            if (error) console.error('retreats', error);
+            (data || []).filter(r => r.start_date && r.end_date).forEach(r => st.retreatDates.set(r.id, r));
+        }
     }
     // по умолчанию — последний месяц, где что-то посчитано (не пустой «0 ₹»)
     const withData = st.months.filter(m => hasAny(st.data[m]));
