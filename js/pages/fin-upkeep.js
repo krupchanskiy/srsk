@@ -274,7 +274,7 @@ function elSummary(u) {
         `<div class="flex flex-wrap gap-2 mt-3">
             ${statChip(`Дней в ${monIn} без гостей`, `${daysNo} дн.`)}
             ${statChip('С гостями', `${daysAll.length - daysNo} дн.`)}
-            ${statChip('Занято за месяц в среднем', `${roomsWord(fAvg * 30)} из 30 (${fPct} %)`)}
+            ${statChip('Занято за месяц в среднем', `${roomsWord(fAvg * 30)} из 30 → счёт гостей ${gPct} % от общего счёта`)}
         </div>`);
     const split = card('', [
         barRow({ label: '<b>Стройка и Завод</b>', amount: el.construction, total: bill, color: C_CONSTR, pctOfWhat: 'от счёта',
