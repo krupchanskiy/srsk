@@ -30,7 +30,7 @@ const PAL = ['#8b5cf6', '#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#06b6d4', '
 const C_CONSTR = '#9ca3af', C_COVER = '#10b981', C_IDLE = '#f59e0b';
 const CHART_JS = 'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js';
 
-const st = { months: [], data: {}, month: null, tab: 'electricity', view: 'summary', open: new Set(), isSuper: false };
+const st = { roomDays: {}, months: [], data: {}, month: null, tab: 'electricity', view: 'summary', open: new Set(), isSuper: false };
 const charts = [];
 
 // ---------- данные ----------
@@ -77,9 +77,72 @@ function barRow({ key, label, sub, amount, total, color, detail, note, children,
 const formula = (title, amount, lines) => `<div class="bg-base-100 rounded-xl shadow-sm p-4 mb-3">
     <div class="text-lg font-semibold">${title} — <span class="font-mono">${inr(amount)}</span></div>
     ${lines.filter(Boolean).map(l => `<div class="text-[15px] mt-1">${l}</div>`).join('')}</div>`;
-const plural = (n, one, few, many) => { const a = Math.abs(Math.round(n)) % 100, b = a % 10;
+const plural = (n, one, few, many) => { if (Number(n) % 1) return few; const a = Math.abs(Math.round(n)) % 100, b = a % 10;
     return a > 10 && a < 20 ? many : b === 1 ? one : b >= 2 && b <= 4 ? few : many; };
 const nightsTxt = n => `${num(n)} ${plural(n, 'ночь', 'ночи', 'ночей')} в номерах`;
+
+// номера ретрита по дням (мигр. 942): грузится при первом раскрытии
+function loadRoomDays(m, kind) {
+    const k = m + ':' + kind;
+    if (st.roomDays[k] !== undefined) return;
+    st.roomDays[k] = 'loading';
+    Layout.db.rpc('fin_upkeep_room_days', { p_month: m, p_kind: kind }).then(({ data, error }) => {
+        if (error) console.error('fin_upkeep_room_days', error);
+        st.roomDays[k] = error ? null : (data || []);
+        render();
+    });
+}
+const DAY = 86400000;
+// подряд идущие даты → «06.09–17.09, 20.09»
+function ranges(dates) {
+    const ds = [...new Set(dates)].sort(), out = [];
+    for (const d of ds) {
+        const last = out.at(-1);
+        if (last && DateUtils.parseDate(d) - DateUtils.parseDate(last[1]) === DAY) last[1] = d; else out.push([d, d]);
+    }
+    return out.map(([a, b]) => a === b ? dShort(a) : `${dShort(a)}–${dShort(b)}`).join(', ');
+}
+const roomsWord = n => `${num(n)} ${plural(n, 'номер', 'номера', 'номеров')}`;
+// раскрытие ретрита: сколько номеров — сколько дней, и какие номера с какого по какое
+function retreatRoomsHtml(m, kind, rid) {
+    const all = st.roomDays[m + ':' + kind];
+    if (all === 'loading' || all === undefined) return '<div class="text-sm opacity-60 py-1">Загружаю номера…</div>';
+    if (!all) return '<div class="text-sm text-error py-1">Не удалось загрузить номера.</div>';
+    const rows = all.filter(r => r.retreat_id === rid);
+    if (!rows.length) return '<div class="text-sm opacity-60 py-1">Номеров нет.</div>';
+    const perDay = new Map();
+    rows.forEach(r => perDay.set(r.d, (perDay.get(r.d) || 0) + Number(r.share)));
+    const byCount = new Map();
+    perDay.forEach((n, d) => { const key = Math.round(n * 10) / 10; (byCount.get(key) || byCount.set(key, []).get(key)).push(d); });
+    const counts = [...byCount.entries()].sort((a, b) => b[0] - a[0]);
+    const byRoom = new Map();
+    rows.forEach(r => (byRoom.get(r.room) || byRoom.set(r.room, []).get(r.room)).push(r));
+    const nights = rows.reduce((t, r) => t + Number(r.share), 0);
+    const half = rows.some(r => Number(r.share) < 1);
+    return `<div class="text-sm">
+        <div class="text-xs uppercase tracking-wide opacity-60 mt-1">Сколько номеров — сколько дней</div>
+        ${counts.map(([n, ds]) => `<div class="flex gap-2 py-0.5 border-b border-base-200">
+            <span class="w-28 whitespace-nowrap">${roomsWord(n)}</span><span class="w-16 whitespace-nowrap">× ${ds.length} дн.</span>
+            <span class="flex-1 opacity-60 text-xs pt-0.5">${ranges(ds)}</span>
+            <span class="font-mono whitespace-nowrap">= ${num(n * ds.length)}</span></div>`).join('')}
+        <div class="flex gap-2 py-0.5 font-semibold"><span class="flex-1">Итого ${perDay.size} дн.</span><span class="font-mono">${nightsTxt(nights)}</span></div>
+        <div class="text-xs uppercase tracking-wide opacity-60 mt-3">По номерам</div>
+        ${[...byRoom.entries()].map(([room, rs]) => { const n = rs.reduce((t, r) => t + Number(r.share), 0);
+            return `<div class="flex gap-2 py-0.5 border-b border-base-200 last:border-0">
+            <span class="w-48 whitespace-nowrap">${e(room)}</span><span class="flex-1 opacity-70 text-xs pt-0.5">${ranges(rs.map(r => r.d))}${rs.some(r => Number(r.share) < 1) ? ' · делили с другими' : ''}</span>
+            <span class="font-mono whitespace-nowrap">${num(n)} ${plural(n, 'ночь', 'ночи', 'ночей')}</span></div>`; }).join('')}
+        <div class="text-xs opacity-60 mt-1">Итого ${byRoom.size} ${plural(byRoom.size, 'номер', 'номера', 'номеров')}.${half ? ' «Делили с другими» — в номере жили люди разных ретритов, ночь делится между ними.' : ''}</div>
+    </div>`;
+}
+// строка ретрита в «Покрыли гости»: дни и ночи, раскрывается до номеров
+function retreatRow(u, kind, r, amount, total) {
+    const key = `rd:${kind}:${r.retreat_id}`;
+    if (st.open.has(key)) loadRoomDays(u.month, kind);
+    const days = kind === 'electricity' ? (u.electricity.by_day || []).filter(d => Number(d.parts?.[r.retreat_id]) > 0).length : 0;
+    return barRow({ key, label: dot(r.retreat_id) + e(guestName(r)), amount, total, color: colorOf(r.retreat_id),
+        note: `${nightsTxt(r.room_nights)}${days ? ` за ${days} дн.` : ''}. Нажмите — сколько номеров в какие дни и какие именно.`,
+        detail: retreatRoomsHtml(u.month, kind, r.retreat_id) });
+}
 
 // операции долга Стройке (и сторно) — раскрытие суммы
 function opsHtml(u, kind) {
@@ -164,32 +227,30 @@ function elSummary(u) {
     const fAvg = Number(el.guest) / (0.4 * bill);
     const rets = el.retreats || [];
     const shrsk = Number(el.shrsk), idle = Number(el.idle), base = Number(el.base), guest = Number(el.guest), basePaid = Number(el.base_paid);
-    const fPct = Math.round(fAvg * 100);
-    // по ретриту: сколько дней жили и сколько номеров в среднем (из календаря по дням)
-    const daysOf = id => (el.by_day || []).filter(d => Number(d.parts?.[id]) > 0).length;
-    const retLine = r => { const dn = daysOf(r.retreat_id);
-        return dn ? `в среднем ${num(r.room_nights / dn)} ${plural(r.room_nights / dn, 'номер', 'номера', 'номеров')} × ${dn} дн. = ${nightsTxt(r.room_nights)}` : nightsTxt(r.room_nights); };
+    const fPct = Math.round(fAvg * 100), gPct = pctOf(guest, bill);
     const top = formula(`Счёт за электричество (${e(mLabel(u.month))})`, bill, [
         `= Стройка и Завод <b>${inr(el.construction)}</b> + ШРСК <b>${inr(shrsk)}</b>`,
         `ШРСК <b>${inr(shrsk)}</b> = покрыли гости <b>${inr(cov)}</b> + из накоплений <b>${inr(idle)}</b>`]);
     const split = card('Из чего складывается счёт', [
         barRow({ label: '<b>Стройка и Завод</b> платят сами', amount: el.construction, total: bill, color: C_CONSTR, pctOfWhat: 'счёта',
-            note: `Если бы гостевой дом стоял пустой, Стройка и Завод платили бы 70 % счёта. Каждый занятый гостевой номер забирает часть света на ШРСК.
-                В ${e(MONTHS[DateUtils.parseDate(u.month).getMonth()].replace(/ь$/, 'е').replace(/й$/, 'е').replace(/т$/, 'те'))} дом был занят в среднем на ${fPct} %, поэтому их часть — ${pctOf(el.construction, bill)} %.` }),
+            note: `70 % счёта минус свет гостей. Свет гостей — ${gPct} % счёта: если бы гости занимали 30 номеров (столько в Гостевом доме; занятые номера считаются во всех своих корпусах — Гостевой дом, Вайрагья-ашрам, коттеджи), это было бы 40 % счёта;
+                в ${e(MONTHS[DateUtils.parseDate(u.month).getMonth()].replace(/ь$/, 'е').replace(/й$/, 'е').replace(/т$/, 'те'))} было занято в среднем ${roomsWord(fAvg * 30)} из 30 (${fPct} %), значит 40 % × ${fPct} % = ${gPct} %.
+                Итого: 70 % − ${gPct} % = <b>${70 - gPct} %</b>.` }),
         barRow({ label: '<b>ШРСК</b>', amount: shrsk, total: bill, color: '#ef4444', pctOfWhat: 'счёта',
-            note: `База ${inr(base)} (30 % счёта: кухня, храм, команда, территория — светят всегда)
-                + свет в занятых гостевых номерах ${inr(guest)}.`,
+            note: `База — 30 % этого счёта, ${inr(base)} (кухня, храм, команда, территория — светят всегда)
+                + свет гостей ${gPct} %, ${inr(guest)} (тот же, что вычли у Стройки) = <b>${30 + gPct} %</b>.
+                Вместе со Стройкой и Заводом: ${70 - gPct} % + ${30 + gPct} % = 100 %.`,
             children: [
                 barRow({ key: 'el-ops', label: 'ШРСК должна Стройке', sub: 'нажмите — операции', amount: shrsk, total: shrsk, color: '#ef4444', pctOfWhat: 'доли ШРСК',
                     note: 'Счёт оплатила Стройка, поэтому вся доля ШРСК записана долгом ШРСК перед Стройкой.', detail: opsHtml(u, 'electricity') }),
                 barRow({ key: 'el-cov', label: 'Покрыли гости', amount: cov, total: shrsk, color: C_COVER, pctOfWhat: 'доли ШРСК',
                     note: `Свет в их номерах ${inr(guest)} + их часть базы ${inr(basePaid)} (база делится по занятым номерам). Нажмите — по ретритам.`,
-                    detail: rets.map(r => barRow({ label: dot(r.retreat_id) + e(guestName(r)), note: retLine(r),
-                        amount: Number(r.direct) + Number(r.base_paid), total: cov, color: colorOf(r.retreat_id) })).join('') }),
+                    detail: rets.map(r => retreatRow(u, 'electricity', r, Number(r.direct) + Number(r.base_paid), cov)).join('') }),
                 barRow({ label: 'Не покрыто — из накоплений', amount: idle, total: shrsk, color: C_IDLE, pctOfWhat: 'доли ШРСК',
-                    note: `Почему ${pctOf(idle, shrsk)} %: база ${inr(base)} нужна всегда, а гости оплачивают её только за занятые номера.
-                        Дом был занят на ${pctOf(basePaid, base)} % — гости покрыли ${inr(basePaid)} базы.
-                        Остальные ${pctOf(idle, base)} % базы — ${inr(idle)} — приходятся на пустые номера, платить за них некому.` })
+                    note: `Из счёта за ${e(mLabel(u.month))} на базу ШРСК пришлось ${inr(base)} (30 %). Гости оплачивают базу по занятым номерам:
+                        гостевые номера были заняты на ${pctOf(basePaid, base)} % — они покрыли ${inr(basePaid)}.
+                        Остальные ${inr(idle)} — это простой: номера пустовали, платить за них некому, поэтому из накоплений.
+                        ${inr(idle)} из всей доли ШРСК ${inr(shrsk)} — это ${pctOf(idle, shrsk)} %.` })
             ].join('') })
     ].join(''), `Пени ${inr2(el.bill.penalty)} — на Стройке, не делятся. Период счёта ${dShort(el.bill.period_from)}–${dShort(el.bill.period_to)}, ${el.days} дн., в день ${inr2(el.daily)}. «Ночь в номере» — один номер занят одну ночь.`);
     const who = rets.length ? card('Кто из гостей сколько', `<div class="overflow-x-auto"><table class="table table-sm">
@@ -202,7 +263,7 @@ function elSummary(u) {
     return top + split + calendarHtml(el) + who;
 }
 
-// календарь заполненности: день = столбик, разделённый цветами ретритов; линия «полный дом»
+// календарь заполненности: день = столбик, разделённый цветами ретритов; линия «заняты все 30 гостевых номеров»
 function calendarHtml(el) {
     const days = el.by_day || [];
     if (!days.length) return '';
@@ -223,7 +284,7 @@ function calendarHtml(el) {
             <div class="flex items-end gap-px h-full">${cols}</div>
         </div>
         <div class="flex justify-between text-xs opacity-60 px-2 mt-1"><span>${dShort(days[0].d)}</span><span>${dShort(days[Math.floor(days.length / 2)].d)}</span><span>${dShort(days.at(-1).d)}</span></div>
-        <div class="text-xs px-2 mt-2">${legend}<span class="inline-flex items-center gap-1 text-red-500"><span class="w-4 border-t-2 border-dashed border-red-400"></span>полный дом — 30 номеров</span></div>`,
+        <div class="text-xs px-2 mt-2">${legend}<span class="inline-flex items-center gap-1 text-red-500"><span class="w-4 border-t-2 border-dashed border-red-400"></span>заняты все 30 гостевых номеров</span></div>`,
         'Каждый столбик — день, цвет — чьи гости в номерах. До красной линии доля ШРСК растёт с каждым номером; выше — уже 70 %, больше не бывает. Наведите на день — подробности.');
 }
 
@@ -258,10 +319,11 @@ function svSummary(u) {
             children: [
                 barRow({ key: 'sv-cov', label: 'Покрыли гости', amount: Math.max(cov, 0), total: base, color: C_COVER, pctOfWhat: 'трат',
                     note: `${rateTxt} × ${nightsTxt(sv.room_nights)}. Нажмите — по ретритам.`,
-                    detail: rets.map(x => barRow({ label: dot(x.retreat_id) + e(guestName(x)), note: nightsTxt(x.room_nights),
-                        amount: x.paid, total: cov, color: colorOf(x.retreat_id) })).join('') }),
+                    detail: rets.map(x => retreatRow(u, 'service', x, x.paid, cov)).join('') }),
                 barRow({ label: 'Не покрыто — из накоплений', amount: Math.max(idle, 0), total: base, color: C_IDLE, pctOfWhat: 'трат',
-                    note: idle > 0 ? `Почему ${pctOf(idle, spent)} %: мастера работают одинаково, есть гости или нет, а гости платят только за занятые номера. За пустые номера платить некому.`
+                    note: idle > 0 ? `Работ за ${e(mLabel(u.month))} — на ${inr(spent)}. Гости покрыли ${inr(cov)}: по ставке за каждую ночь в занятом номере.
+                        Остальные ${inr(idle)} — простой: мастера работают одинаково, есть гости или нет, а за пустые номера платить некому, поэтому из накоплений.
+                        ${inr(idle)} из ${inr(spent)} — это ${pctOf(idle, spent)} %.`
                         : 'В этом месяце гости покрыли все траты.' })
             ].join('') })
     ].join(''), '«Ночь в номере» — один номер занят одну ночь. В дни, когда занято больше 30 номеров, ставка делится на всех, поэтому сумма бывает чуть меньше «ставка × ночи».');
@@ -310,7 +372,7 @@ function elMonths() {
         { label: '<b>Доля ШРСК</b> = ШРСК должна Стройке', v: elV(el => el.shrsk), cls: 'font-semibold text-red-600' },
         { label: 'покрыто ретритами и гостями', v: elV(el => Number(el.guest) + Number(el.base_paid)) },
         { label: 'простой — из накоплений', v: elV(el => el.idle) },
-        { label: 'Заполненность дома', v: elV(el => Number(el.guest) / (0.4 * Number(el.bill.amount))), fmt: v => Math.round(v * 100) + '%', noTotal: true },
+        { label: 'Занятость гостевых номеров', v: elV(el => Number(el.guest) / (0.4 * Number(el.bill.amount))), fmt: v => Math.round(v * 100) + '%', noTotal: true },
         { label: 'Пени (на Стройке)', v: elV(el => el.bill.penalty) }
     ]);
 }
