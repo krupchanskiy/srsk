@@ -1,4 +1,4 @@
--- 928: трата другого департамента — «Написал» и «Провёл» отдельно (ВГ 21.12.2026, вариант В).
+-- 934 (в журнале базы записана как 928_tg_other_spend_writer_poster — номер 928 занят напоминанием о сверке): трата другого департамента — «Написал» и «Провёл» отдельно (ВГ 21.12.2026, вариант В).
 --   917 ставил в заголовок «кто платил» = держатель отдающего счёта, иначе тот, кто провёл.
 --   Держателей у отдающих счетов нет → везде «Ванамали Гопал дас («Завод»)», «… («Ашиш»)» и т.п.
 --   Теперь:
@@ -15,13 +15,13 @@ BEGIN
   FOREACH v_pair SLICE 1 IN ARRAY ARRAY[
     [$$  v_payer uuid;  -- 917: кто конкретно платил$$,
      $$  v_payer uuid;  -- 917: кто конкретно платил
-  v_poster text; -- 928: кто провёл$$],
+  v_poster text; -- 934: кто провёл$$],
     [$$      SELECT COALESCE((SELECT po.holder_person_id FROM fin_postings po
                         WHERE po.operation_id = t.id AND po.direction = 'out' AND po.holder_person_id IS NOT NULL LIMIT 1),
                       (SELECT x.id FROM vaishnavas x WHERE x.user_id = t.created_by OR x.id = t.created_by
                         ORDER BY (x.id = t.created_by) DESC LIMIT 1))
         INTO v_payer$$,
-     $$      -- 928: плательщик — только держатель на стороне «out», без подстановки того, кто провёл
+     $$      -- 934: плательщик — только держатель на стороне «out», без подстановки того, кто провёл
       SELECT (SELECT po.holder_person_id FROM fin_postings po
                WHERE po.operation_id = t.id AND po.direction = 'out' AND po.holder_person_id IS NOT NULL LIMIT 1)
         INTO v_payer$$],
@@ -43,7 +43,7 @@ BEGIN
         || CASE WHEN v_poster IS NOT NULL THEN E'\nПровёл: ' || tg_escape(v_poster) ELSE '' END,$$]
   ] LOOP
     IF (length(v_new) - length(replace(v_new, v_pair[1], ''))) / length(v_pair[1]) <> 1 THEN
-      RAISE EXCEPTION '928: замена должна найтись ровно один раз: %', v_pair[1];
+      RAISE EXCEPTION '934: замена должна найтись ровно один раз: %', v_pair[1];
     END IF;
     v_new := replace(v_new, v_pair[1], v_pair[2]);
   END LOOP;
