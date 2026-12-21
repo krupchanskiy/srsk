@@ -175,21 +175,26 @@ function monthGaps(m) {
     return [elOk(u) ? '' : 'нет счёта за свет',
         svOk(u) || monthEnd(m) < SERVICE_SINCE ? '' : 'нет отчёта задач Дины'].filter(Boolean);
 }
+// шапка: крупно месяц и статус; выбор — «Год» и «Месяц» (ВГ 21.12: полоса месяцев за год разрастётся)
 function periodHtml() {
     const m = st.month, going = m === curMonth();
-    const today = DateUtils.toISO(new Date());
-    const chip = x => {
-        const gaps = monthGaps(x), on = x === st.month;
-        const mark = !st.isSuper ? '' : gaps.length ? '<span class="text-warning">⚠</span>' : '<span class="text-success">✓</span>';
-        const tip = x === curMonth() ? 'месяц идёт' + (gaps.length ? '; ' + gaps.join(', ') : '') : gaps.length ? gaps.join(', ') : 'всё посчитано';
-        return `<button type="button" class="btn btn-sm ${on ? 'btn-primary' : 'btn-ghost bg-base-100'} gap-1 whitespace-nowrap" data-upk-month="${x}" title="${e(tip)}">
-            ${e(mShort(x))}${mark}${x === curMonth() ? '<span class="text-[10px] opacity-70">идёт</span>' : ''}</button>`;
-    };
     return `<div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <div class="text-2xl font-bold">${e(mCap(m))}</div>
-            <div class="text-sm opacity-70">${going ? `месяц идёт, данные по ${dShort(today)} — цифры ещё будут меняться` : `${dShort(m)}–${dShort(monthEnd(m))}`}</div>
-        </div>
-        <div class="flex gap-1 mt-2 overflow-x-auto pb-1">${st.months.map(chip).join('')}</div>`;
+            <div class="text-sm opacity-70">${going ? `месяц идёт, данные по ${dShort(DateUtils.toISO(new Date()))} — цифры ещё будут меняться` : `${dShort(m)}–${dShort(monthEnd(m))}, месяц закрыт`}</div>
+        </div>`;
+}
+// выпадающие «Год» и «Месяц»: месяцы вне учёта (до начала и ещё не наступившие) — недоступны
+function fillPeriodSelects() {
+    const y = DateUtils.parseDate(st.month).getFullYear();
+    const years = [...new Set(st.months.map(m => DateUtils.parseDate(m).getFullYear()))];
+    $('upkYear').innerHTML = years.map(v => `<option value="${v}" ${v === y ? 'selected' : ''}>${v}</option>`).join('');
+    $('upkMon').innerHTML = MONTHS.map((name, i) => {
+        const iso = DateUtils.toISO(new Date(y, i, 1));
+        const has = st.months.includes(iso);
+        const gaps = has ? monthGaps(iso) : [];
+        const mark = !has ? '' : iso === curMonth() ? ' — идёт' : st.isSuper ? (gaps.length ? ' — ⚠ ' + gaps.join(', ') : ' — ✓') : '';
+        return `<option value="${iso}" ${iso === st.month ? 'selected' : ''} ${has ? '' : 'disabled'}>${name.charAt(0).toUpperCase() + name.slice(1)}${mark}</option>`;
+    }).join('');
 }
 
 // ---------- итог месяца ----------
@@ -456,6 +461,7 @@ function render() {
     document.querySelectorAll('[data-upk-view]').forEach(a => a.classList.toggle('tab-active', a.dataset.upkView === st.view));
     ['electricity', 'service', 'hired'].forEach(k => { $('upk-' + k).hidden = k !== st.tab; });
     $('upkPeriod').innerHTML = periodHtml();
+    fillPeriodSelects();
     // задачи мастеров — за выбранный месяц
     window.FinMaintenance?.setPeriod(st.month, monthEnd(st.month));
     $('upkTasks').hidden = st.isSuper && st.view !== 'summary';
@@ -497,6 +503,14 @@ async function init() {
     const withData = st.months.filter(m => hasAny(st.data[m]));
     st.month = withData.at(-1) || st.months.at(-1);
     if (st.isSuper && !elOk(st.data[st.month])) st.tab = svOk(st.data[st.month]) ? 'service' : hiredTotal(st.data[st.month]) ? 'hired' : 'electricity';
+    $('upkYear').addEventListener('change', ev => {
+        // другой год: тот же месяц, если он есть, иначе последний доступный месяц года
+        const y = Number(ev.target.value), mi = DateUtils.parseDate(st.month).getMonth();
+        const inYear = st.months.filter(m => DateUtils.parseDate(m).getFullYear() === y);
+        const same = DateUtils.toISO(new Date(y, mi, 1));
+        st.month = inYear.includes(same) ? same : inYear.at(-1); st.open.clear(); render();
+    });
+    $('upkMon').addEventListener('change', ev => { st.month = ev.target.value; st.open.clear(); render(); });
     document.addEventListener('click', onClick);
     if (location.hash === '#help') $('upkHelp').showModal();
     render();
