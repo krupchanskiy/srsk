@@ -100,55 +100,52 @@ function loadRoomDays(m, kind) {
         render();
     });
 }
-const DAY = 86400000;
-// подряд идущие даты → «06.09–17.09, 20.09»
-function ranges(dates) {
-    const ds = [...new Set(dates)].sort(), out = [];
-    for (const d of ds) {
-        const last = out.at(-1);
-        if (last && DateUtils.parseDate(d) - DateUtils.parseDate(last[1]) === DAY) last[1] = d; else out.push([d, d]);
-    }
-    return out.map(([a, b]) => a === b ? dShort(a) : `${dShort(a)}–${dShort(b)}`).join(', ');
-}
 const roomsWord = n => `${num(n)} ${plural(n, 'номер', 'номера', 'номеров')}`;
-// раскрытие ретрита: сколько номеров — сколько дней, и какие номера с какого по какое
+// раскрытие ретрита: мини-шахматка — номера × дни месяца, при наведении имена (ВГ 21.12, мигр. 943)
 function retreatRoomsHtml(m, kind, rid) {
     const all = st.roomDays[m + ':' + kind];
     if (all === 'loading' || all === undefined) return '<div class="text-sm opacity-60 py-1">Загружаю номера…</div>';
     if (!all) return '<div class="text-sm text-error py-1">Не удалось загрузить номера.</div>';
     const rows = all.filter(r => r.retreat_id === rid);
     if (!rows.length) return '<div class="text-sm opacity-60 py-1">Номеров нет.</div>';
-    // по дням: целые номера + номера, которые делили с другими группами (ВГ 21.12: вместо «0,5 номера»)
     const names = new Map(((st.data[m] || {})[kind]?.retreats || []).map(x => [x.retreat_id, x.name]));
-    const frac = v => { for (let q = 2; q <= 6; q++) { const p = Math.round(v * q); if (Math.abs(p / q - v) < 0.01) return p * 2 === q ? 'пополам' : `доля ${p}/${q}`; } return `доля ${num(v)}`; };
-    const perDay = new Map();
-    rows.forEach(r => { const x = perDay.get(r.d) || perDay.set(r.d, { whole: 0, shared: [], n: 0 }).get(r.d);
-        x.n += Number(r.share);
-        if (Number(r.share) >= 1) { x.whole++; return; }
-        const with_ = [...new Set(all.filter(o => o.d === r.d && o.room === r.room && o.retreat_id !== rid).map(o => names.get(o.retreat_id) || 'другие'))];
-        x.shared.push(`${r.room} ${frac(Number(r.share))} с «${with_.join('», «')}»`); });
-    const byKind = new Map();
-    perDay.forEach((x, d) => { const label = [x.whole ? roomsWord(x.whole) : '', ...x.shared.sort()].filter(Boolean).join(' + ');
-        (byKind.get(label) || byKind.set(label, { n: x.n, ds: [] }).get(label)).ds.push(d); });
-    const counts = [...byKind.entries()].sort((a, b) => b[1].n - a[1].n);
+    const color = colorOf(rid);
+    const start = DateUtils.parseDate(m), last = DateUtils.parseDate(monthEnd(m)).getDate();
+    const days = Array.from({ length: last }, (_, i) => DateUtils.toISO(new Date(start.getFullYear(), start.getMonth(), i + 1)));
+    // номера: по первому дню, потом по названию
     const byRoom = new Map();
-    rows.forEach(r => (byRoom.get(r.room) || byRoom.set(r.room, []).get(r.room)).push(r));
-    const nights = rows.reduce((t, r) => t + Number(r.share), 0);
+    rows.forEach(r => (byRoom.get(r.room) || byRoom.set(r.room, new Map()).get(r.room)).set(r.d, r));
+    const rooms = [...byRoom.keys()].sort((x, y) => {
+        const fx = [...byRoom.get(x).keys()].sort()[0], fy = [...byRoom.get(y).keys()].sort()[0];
+        return fx < fy ? -1 : fx > fy ? 1 : x.localeCompare(y, 'ru', { numeric: true });
+    });
+    const others = (room, d) => all.filter(o => o.room === room && o.d === d && o.retreat_id !== rid);
+    const cell = (room, d) => {
+        const r = byRoom.get(room).get(d);
+        if (!r) return '<td class="p-0"><div class="min-w-4 w-full h-5 border-r border-base-200"></div></td>';
+        const half = Number(r.share) < 1;
+        const oth = half ? others(room, d) : [];
+        const tip = `${room}, ${dShort(d)}\n${(r.who || []).join(', ') || '—'} (${names.get(rid) || ''})`
+            + oth.map(o => `\nвместе с: ${(o.who || []).join(', ') || '—'} (${names.get(o.retreat_id) || 'другая группа'})`).join('')
+            + (half ? `\nНомер делили — сюда идёт ${num(Number(r.share) * 100)} % ночи` : '');
+        const bg = half ? `linear-gradient(135deg, ${color} 50%, transparent 50%)` : color;
+        return `<td class="p-0"><div class="min-w-4 w-full h-5 border-r border-base-100 cursor-help" style="background:${bg}" title="${e(tip)}"></div></td>`;
+    };
+    const perDay = days.map(d => rows.filter(r => r.d === d).reduce((t, r) => t + Number(r.share), 0));
+    const nightsOf = room => [...byRoom.get(room).values()].reduce((t, r) => t + Number(r.share), 0);
+    const total = perDay.reduce((t, n) => t + n, 0);
     const half = rows.some(r => Number(r.share) < 1);
-    return `<div class="text-sm">
-        <div class="text-xs uppercase tracking-wide opacity-60 mt-1">Сколько номеров — сколько дней</div>
-        ${counts.map(([label, x]) => `<div class="py-0.5 border-b border-base-200">
-            <div class="flex gap-2"><span class="flex-1">${e(label)}</span><span class="whitespace-nowrap">× ${x.ds.length} дн.</span>
-            <span class="font-mono whitespace-nowrap w-16 text-right">= ${num(x.n * x.ds.length)}</span></div>
-            <div class="opacity-60 text-xs">${ranges(x.ds)}</div></div>`).join('')}
-        <div class="flex gap-2 py-0.5 font-semibold"><span class="flex-1">Итого ${perDay.size} дн.</span><span class="font-mono">${nightsTxt(nights)}</span></div>
-        <div class="text-xs uppercase tracking-wide opacity-60 mt-3">По номерам</div>
-        ${[...byRoom.entries()].map(([room, rs]) => { const n = rs.reduce((t, r) => t + Number(r.share), 0);
-            return `<div class="flex gap-2 py-0.5 border-b border-base-200 last:border-0">
-            <span class="w-48 whitespace-nowrap">${e(room)}</span><span class="flex-1 opacity-70 text-xs pt-0.5">${ranges(rs.map(r => r.d))}${rs.some(r => Number(r.share) < 1) ? ' · делили с другими' : ''}</span>
-            <span class="font-mono whitespace-nowrap">${num(n)} ${plural(n, 'ночь', 'ночи', 'ночей')}</span></div>`; }).join('')}
-        <div class="text-xs opacity-60 mt-1">Итого ${byRoom.size} ${plural(byRoom.size, 'номер', 'номера', 'номеров')}.${half ? ' «Пополам с …» / «делили с другими» — в номере жили люди разных групп: ночь и свет номера делятся между группами по числу людей, чтобы номер не посчитался дважды.' : ''}</div>
-    </div>`;
+    return `<div class="overflow-x-auto mt-1"><table class="text-xs border-collapse">
+        <thead><tr><th class="sticky left-0 bg-base-100 text-left font-normal opacity-60 pr-2">Номер</th>
+            ${days.map((d, i) => `<th class="font-normal opacity-60 w-4 text-center">${i + 1}</th>`).join('')}
+            <th class="font-normal opacity-60 pl-2 text-right">ночей</th></tr></thead>
+        <tbody>${rooms.map(room => `<tr class="border-b border-base-200 hover:bg-base-200">
+            <td class="sticky left-0 bg-base-100 whitespace-nowrap pr-2">${e(room)}</td>${days.map(d => cell(room, d)).join('')}
+            <td class="pl-2 text-right font-mono">${num(nightsOf(room))}</td></tr>`).join('')}
+        <tr class="font-semibold"><td class="sticky left-0 bg-base-100 pr-2 pt-1">номеров в день</td>
+            ${perDay.map(n => `<td class="text-center pt-1 font-mono text-[10px]">${n ? num(n) : ''}</td>`).join('')}
+            <td class="pl-2 text-right font-mono pt-1">${num(total)}</td></tr></tbody></table></div>
+        <div class="text-xs opacity-60 mt-1">${rooms.length} ${plural(rooms.length, 'номер', 'номера', 'номеров')}, ${nightsTxt(total)}. Наведите на клетку — кто жил.${half ? ' Клетка наполовину — номер делили с другой группой, ночь делится по числу людей.' : ''}</div>`;
 }
 // строка ретрита в «Платят ретриты и гости»: дни и ночи, раскрывается до номеров
 function retreatRow(u, kind, r, amount, total) {

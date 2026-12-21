@@ -1,0 +1,41 @@
+-- 943: мини-шахматка ретрита в «Поддержании ШРСК» — к дню × номеру × ретриту добавлены имена жильцов (ВГ 21.12:
+-- «кто жил в Вайрагья-ашраме № 24 — вдруг ошибка»). Те же правила отбора, что в fin_upkeep_rooms.
+CREATE OR REPLACE FUNCTION public.fin_upkeep_room_days(p_month date, p_kind text)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public'
+AS $$
+DECLARE
+  v_m date := date_trunc('month', p_month)::date;
+  v_end date := (date_trunc('month', p_month) + interval '1 month - 1 day')::date;
+  v_from date := v_m;
+BEGIN
+  IF NOT public.is_superuser(auth.uid()) THEN
+    RAISE EXCEPTION 'forbidden' USING DETAIL = 'Поддержание ШРСК видят только суперпользователи';
+  END IF;
+  IF p_kind NOT IN ('electricity', 'service') THEN
+    RAISE EXCEPTION 'bad kind %', p_kind;
+  END IF;
+  IF p_kind = 'service' THEN
+    v_from := greatest(v_m, fin_private_upkeep_cfg('service_since')::date);
+    IF v_from > v_end THEN RETURN '[]'::jsonb; END IF;
+  END IF;
+  RETURN coalesce((
+    WITH ppl AS (
+      SELECT dd::date AS d, r.room_id,
+             CASE WHEN rt.id IS NULL OR rt.is_system THEN fin_private_no_event_retreat() ELSE rt.id END AS rid,
+             coalesce(nullif(v.spiritual_name, ''), trim(coalesce(v.first_name, '') || ' ' || coalesce(v.last_name, ''))) AS name
+      FROM generate_series(v_from, v_end, interval '1 day') dd
+      JOIN residents r ON r.check_in <= dd::date AND r.check_out > dd::date
+      JOIN resident_categories c ON c.id = r.category_id AND c.slug IN ('guest', 'vip', 'group', 'retreat')
+      LEFT JOIN retreats rt ON rt.id = r.retreat_id
+      LEFT JOIN vaishnavas v ON v.id = r.vaishnava_id
+      WHERE coalesce(r.status, '') <> 'cancelled' AND coalesce(r.has_housing, true)
+    )
+    SELECT jsonb_agg(jsonb_build_object('d', rm.d, 'retreat_id', rm.retreat_id, 'share', round(rm.share, 4),
+             'room', coalesce(b.name_ru || ', ', '') || '№ ' || ro.number,
+             'who', (SELECT jsonb_agg(DISTINCT p.name) FROM ppl p
+                     WHERE p.d = rm.d AND p.room_id = rm.room_id AND p.rid = rm.retreat_id AND p.name <> '')
+           ) ORDER BY b.name_ru, ro.number, rm.d)
+    FROM fin_upkeep_rooms(v_from, v_end, p_kind) rm
+    JOIN rooms ro ON ro.id = rm.room_id
+    LEFT JOIN buildings b ON b.id = ro.building_id), '[]'::jsonb);
+END $$;
