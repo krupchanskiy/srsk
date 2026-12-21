@@ -95,6 +95,31 @@ function opsHtml(u, kind) {
     <div class="text-xs opacity-60 mt-1">Проведено само, дата — последний день месяца. Гасится вручную переводом «Касса (₹)» → «Стройка (₹)».</div>`;
 }
 
+// ---------- период: крупно месяц + полоса месяцев (ВГ 21.12) ----------
+function monthGaps(m) {
+    const u = st.data[m];
+    if (!st.isSuper) return [];
+    if (!u) return ['не загрузился'];
+    return [elOk(u) ? '' : 'нет счёта за свет',
+        svOk(u) || monthEnd(m) < SERVICE_SINCE ? '' : 'нет отчёта задач Дины'].filter(Boolean);
+}
+function periodHtml() {
+    const m = st.month, going = m === curMonth();
+    const today = DateUtils.toISO(new Date());
+    const chip = x => {
+        const gaps = monthGaps(x), on = x === st.month;
+        const mark = !st.isSuper ? '' : gaps.length ? '<span class="text-warning">⚠</span>' : '<span class="text-success">✓</span>';
+        const tip = x === curMonth() ? 'месяц идёт' + (gaps.length ? '; ' + gaps.join(', ') : '') : gaps.length ? gaps.join(', ') : 'всё посчитано';
+        return `<button type="button" class="btn btn-sm ${on ? 'btn-primary' : 'btn-ghost bg-base-100'} gap-1 whitespace-nowrap" data-upk-month="${x}" title="${e(tip)}">
+            ${e(mShort(x))}${mark}${x === curMonth() ? '<span class="text-[10px] opacity-70">идёт</span>' : ''}</button>`;
+    };
+    return `<div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <div class="text-2xl font-bold">${e(mCap(m))}</div>
+            <div class="text-sm opacity-70">${going ? `месяц идёт, данные по ${dShort(today)} — цифры ещё будут меняться` : `${dShort(m)}–${dShort(monthEnd(m))}`}</div>
+        </div>
+        <div class="flex gap-1 mt-2 overflow-x-auto pb-1">${st.months.map(chip).join('')}</div>`;
+}
+
 // ---------- итог месяца ----------
 function totalHtml(u) {
     const el = u.electricity || {}, sv = u.service || {};
@@ -332,7 +357,7 @@ function render() {
     document.querySelectorAll('#upkTabs [data-upk-tab]').forEach(a => a.classList.toggle('tab-active', a.dataset.upkTab === st.tab));
     document.querySelectorAll('[data-upk-view]').forEach(a => a.classList.toggle('tab-active', a.dataset.upkView === st.view));
     ['electricity', 'service', 'hired'].forEach(k => { $('upk-' + k).hidden = k !== st.tab; });
-    $('upkMonth').value = st.month;
+    $('upkPeriod').innerHTML = periodHtml();
     // задачи мастеров — за выбранный месяц
     window.FinMaintenance?.setPeriod(st.month, monthEnd(st.month));
     $('upkTasks').hidden = st.isSuper && st.view !== 'summary';
@@ -374,12 +399,6 @@ async function init() {
     const withData = st.months.filter(m => hasAny(st.data[m]));
     st.month = withData.at(-1) || st.months.at(-1);
     if (st.isSuper && !elOk(st.data[st.month])) st.tab = svOk(st.data[st.month]) ? 'service' : hiredTotal(st.data[st.month]) ? 'hired' : 'electricity';
-    const sel = $('upkMonth');
-    sel.innerHTML = st.months.slice().reverse().map(m => {
-        const mark = st.isSuper && !hasAny(st.data[m]) ? ' — нет данных' : '';
-        return `<option value="${m}">${mCap(m)}${m === curMonth() ? ' (идёт)' : ''}${mark}</option>`;
-    }).join('');
-    sel.addEventListener('change', () => { st.month = sel.value; st.open.clear(); render(); });
     document.addEventListener('click', onClick);
     if (location.hash === '#help') $('upkHelp').showModal();
     render();
