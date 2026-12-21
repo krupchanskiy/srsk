@@ -27,39 +27,39 @@
                 <button type="button" class="btn btn-ghost btn-sm btn-circle" data-upk-help title="Как считается">?</button></h1>
             <p class="text-sm opacity-60">Свет, обслуживание территории и наёмные рабочие. Платит строительная касса, ШРСК возмещает свою долю</p>
         </div>
-        <select id="upkMonth" class="select select-bordered select-sm font-semibold" data-upk-super></select>
+        <select id="upkMonth" class="select select-bordered select-sm font-semibold"></select>
     </div>
 
     <div id="upkTotal" data-upk-super></div>
 
-    <div role="tablist" class="tabs tabs-boxed w-fit mb-4 flex-wrap">
+    <div role="tablist" class="tabs tabs-boxed w-fit mb-4 flex-wrap" id="upkTabs">
         <a role="tab" class="tab" data-upk-tab="electricity" data-upk-super>Электричество</a>
         <a role="tab" class="tab" data-upk-tab="service">Обслуживание</a>
         <a role="tab" class="tab" data-upk-tab="hired" data-upk-super>Наёмные рабочие</a>
     </div>
 
-    <section id="upk-electricity" class="card bg-base-100 shadow-sm"><div class="card-body p-4" id="upkElectricity"></div></section>
+    <!-- Сводка / По месяцам / Графики — как на странице счёта департамента -->
+    <div class="flex flex-wrap items-center gap-2 mb-4">
+        <div role="tablist" class="tabs tabs-boxed w-fit" id="upkViews" data-upk-super>
+            <a role="tab" class="tab" data-upk-view="summary">Сводка</a>
+            <a role="tab" class="tab" data-upk-view="months">По месяцам</a>
+            <a role="tab" class="tab" data-upk-view="charts">Графики</a>
+        </div>
+    </div>
+
+    <section id="upk-electricity"><div id="upkElectricity"></div></section>
 
     <section id="upk-service" hidden>
-        <div id="upkServiceSummary" class="mb-2" data-upk-super></div>
-        <div class="flex flex-wrap items-end gap-2 mb-4">
-            <div class="flex items-center gap-1">
-                <input type="date" id="mntFrom" class="input input-bordered input-sm w-40">
-                <span>—</span>
-                <input type="date" id="mntTo" class="input input-bordered input-sm w-40">
-            </div>
-            <div class="join">
-                <button class="btn btn-sm join-item" data-mnt-preset="month" data-i18n="dacc_p_month">Этот месяц</button>
-                <button class="btn btn-sm join-item" data-mnt-preset="prev" data-i18n="dacc_p_prev">Прошлый месяц</button>
-                <button class="btn btn-sm join-item" data-mnt-preset="year" data-i18n="dacc_p_year">Этот год</button>
-                <button class="btn btn-sm join-item" data-mnt-preset="all" data-i18n="dacc_p_all">Всё время</button>
-            </div>
+        <div id="upkServiceSummary" data-upk-super></div>
+        <div id="upkTasks" class="mt-4">
+            <h3 class="font-semibold mb-2">Задачи мастеров за месяц <span class="text-sm font-normal opacity-60">— отчёт Дины Харидаса: места и мастера → задачи → покупки</span></h3>
+            <div class="hidden"><input type="date" id="mntFrom"><input type="date" id="mntTo"></div>
+            <div id="mntState" class="text-center py-10 opacity-60"><span class="loading loading-spinner"></span></div>
+            <div id="mntContent" class="hidden"></div>
         </div>
-        <div id="mntState" class="text-center py-10 opacity-60"><span class="loading loading-spinner"></span></div>
-        <div id="mntContent" class="hidden"></div>
     </section>
 
-    <section id="upk-hired" class="card bg-base-100 shadow-sm" hidden><div class="card-body p-4" id="upkHired"></div></section>
+    <section id="upk-hired" hidden><div id="upkHired"></div></section>
 </main>
 
 <!-- Как считается (текст согласован ВГ 21.12; копия — docs/modules/electricity.md) -->
@@ -147,8 +147,8 @@
 <script src="../js/layout.js?v=139"></script>
 <script src="../js/date-utils.js?v=5"></script>
 <script src="../js/fin-utils.js?v=27"></script>
-<script src="../js/pages/fin-upkeep.js?v=1"></script>
-<script src="../js/pages/fin-maintenance.js?v=2"></script>
+<script src="../js/pages/fin-upkeep.js?v=2"></script>
+<script src="../js/pages/fin-maintenance.js?v=3"></script>
 
 </body>
 </html>

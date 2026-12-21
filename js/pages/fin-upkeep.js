@@ -1,10 +1,11 @@
 // ==================== ФИНАНСЫ: ПОДДЕРЖАНИЕ ШРСК ====================
-// Корневая страница (ВГ 21.12.2026, мигр. 935–936): вкладки Электричество / Обслуживание / Наёмные рабочие.
-// Итог месяца сверху. Электричество и обслуживание раскладываются на ретриты (расчёт, не проводка);
-// долг Стройке проводится сам: перевод «Стройка (₹)» → «Касса (₹)» + расход по статье.
-// Наёмные рабочие — только показ листов проходной (расходы уже в департаментах).
-// Вкладка «Обслуживание» ниже своей сводки показывает живой отчёт задач Дины (fin-maintenance.js).
-// Видят суперпользователи; остальным финансистам — только отчёт задач.
+// Корневая страница (ВГ 21.12.2026, мигр. 935–941). Устроена как счёт департамента:
+// сверху итог месяца и «Из чего сложилось», вкладки Электричество / Обслуживание / Наёмные рабочие,
+// в каждой — Сводка / По месяцам / Графики; любая сумма раскрывается до операций.
+// Свет и обслуживание раскладываются на ретриты (расчёт, не проводка); долг Стройке проводится сам:
+// перевод «Стройка (₹)» → «Касса (₹)» + расход по статье. Наёмные рабочие — только показ листов проходной.
+// Вкладка «Обслуживание» ниже сводки показывает задачи мастеров (fin-maintenance.js) за выбранный месяц.
+// Видят суперпользователи; остальным финансистам — только задачи мастеров.
 window.FinUpkeep = (function() {
 'use strict';
 
@@ -13,206 +14,374 @@ const $ = id => document.getElementById(id);
 // суммы полностью, с ₹ (ВГ 26.11)
 const inr = v => v == null || Number.isNaN(Number(v)) ? '—' : Math.round(Number(v)).toLocaleString('ru-RU') + ' ₹';
 const inr2 = v => Number(v).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ₹';
-const pct = v => (Math.round(Number(v) * 1000) / 10).toString().replace('.', ',') + ' %';
+const num = v => String(Math.round(Number(v) * 10) / 10).replace('.', ',');
+const pctOf = (a, b) => b ? Math.round(Number(a) / Number(b) * 100) : 0;
 const FIRST_MONTH = '2026-08-01';
+const SERVICE_SINCE = '2026-11-27';
 const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
+const MONTHS_SHORT = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 const mLabel = iso => { const d = DateUtils.parseDate(iso); return `${MONTHS[d.getMonth()]} ${d.getFullYear()}`; };
 const mCap = iso => { const s = mLabel(iso); return s.charAt(0).toUpperCase() + s.slice(1); };
+const mShort = iso => { const d = DateUtils.parseDate(iso); return `${MONTHS_SHORT[d.getMonth()]} ${String(d.getFullYear()).slice(2)}`; };
 const dShort = iso => { const d = DateUtils.parseDate(iso); return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`; };
 const curMonth = () => { const n = new Date(); return DateUtils.toISO(new Date(n.getFullYear(), n.getMonth(), 1)); };
+const monthEnd = iso => { const d = DateUtils.parseDate(iso); return DateUtils.toISO(new Date(d.getFullYear(), d.getMonth() + 1, 0)); };
+const PAL = ['#8b5cf6', '#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#06b6d4', '#ec4899', '#84cc16', '#a16207', '#6366f1'];
+const C_CONSTR = '#9ca3af', C_COVER = '#10b981', C_IDLE = '#f59e0b';
+const CHART_JS = 'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js';
 
-let month = null;
-let tab = 'electricity';
-const cache = {};
-let isSuper = false;
+const st = { months: [], data: {}, month: null, tab: 'electricity', view: 'summary', open: new Set(), isSuper: false };
+const charts = [];
 
+// ---------- данные ----------
 async function loadMonth(m) {
-    if (cache[m] !== undefined) return cache[m];
+    if (st.data[m] !== undefined) return st.data[m];
     const { data, error } = await Layout.db.rpc('fin_upkeep_month', { p_month: m });
-    if (error) { Layout.handleError(error, 'Поддержание ШРСК'); cache[m] = null; return null; }
-    return (cache[m] = data);
+    if (error) { console.error('fin_upkeep_month', m, error); st.data[m] = null; return null; }
+    return (st.data[m] = data);
+}
+const elOk = u => !!u?.electricity?.has_bill;
+const svOk = u => !!(u?.service?.has_data && u.service.synced_at);
+const hiredTotal = u => (u?.hired || []).reduce((s, h) => s + Number(h.amount), 0);
+const hasAny = u => elOk(u) || svOk(u) || hiredTotal(u) > 0;
+// цвет ретрита — постоянный на всей странице
+const colorOf = (() => { const map = new Map(); return id => { if (!map.has(id)) map.set(id, PAL[map.size % PAL.length]); return map.get(id); }; })();
+const guestName = r => r.no_event ? 'Гости без события → Гест-хаус' : r.name;
+const dot = id => `<span class="inline-block w-2 h-2 rounded-full mr-1" style="background:${colorOf(id)}"></span>`;
+
+// ---------- общие куски ----------
+const arrow = on => `<span class="opacity-50 w-3 inline-block">${on ? '▾' : '▸'}</span>`;
+const sentence = html => `<div class="bg-base-100 rounded-xl shadow-sm p-4 mb-3 text-[15px] leading-relaxed">${html}</div>`;
+const card = (title, inner, note) => `<div class="bg-base-100 rounded-xl shadow-sm p-3 mb-3">
+    ${title ? `<div class="text-xs uppercase tracking-wide opacity-60 px-2 mb-1">${title}</div>` : ''}${inner}
+    ${note ? `<div class="text-xs opacity-60 px-2 mt-1">${note}</div>` : ''}</div>`;
+const noData = text => `<div class="bg-base-100 rounded-xl shadow-sm p-6 text-center"><div class="text-lg opacity-70">Нет данных</div><div class="text-sm opacity-60 mt-1">${text}</div></div>`;
+
+// строка-полоска как «Пришло — откуда / Ушло — на что»; key — раскрытие
+function barRow({ key, label, sub, amount, total, color, detail }) {
+    const on = key && st.open.has(key);
+    const share = total ? Number(amount) / total : 0;
+    return `<div class="px-2 py-1.5 rounded-lg ${key ? 'cursor-pointer hover:bg-base-200' : ''} ${on ? 'bg-base-200' : ''}" ${key ? `data-upk-open="${e(key)}"` : ''}>
+        <div class="flex items-baseline gap-2 text-sm">
+            ${key ? arrow(on) : '<span class="w-3 inline-block"></span>'}
+            <span class="flex-1 min-w-0 ${on ? 'font-semibold' : ''}">${label}${sub ? ` <span class="opacity-60 text-xs font-normal">${sub}</span>` : ''}</span>
+            <span class="opacity-50 text-xs">${Math.round(share * 100)}%</span>
+            <span class="font-mono whitespace-nowrap font-semibold">${inr(amount)}</span>
+        </div>
+        <div class="h-1.5 rounded-full bg-base-200 mt-1 ml-5"><div class="h-1.5 rounded-full" style="width:${Math.max(share * 100, 0.8).toFixed(1)}%;background:${color}"></div></div>
+    </div>${on && detail ? `<div class="ml-7 mb-2">${detail}</div>` : ''}`;
+}
+
+// операции долга Стройке (и сторно) — раскрытие суммы
+function opsHtml(u, kind) {
+    const ops = (u.ops || []).filter(o => o.kind === kind);
+    if (!ops.length) return '<div class="text-sm opacity-60 py-1">Долг Стройке за этот месяц ещё не проведён.</div>';
+    const typeRu = { transfer: 'Перевод', expense: 'Расход', reversal: 'Сторно' };
+    return `<div class="text-sm">${ops.map(o => {
+        const lines = o.lines || [];
+        const out = lines.find(l => l.direction === 'out'), inn = lines.find(l => l.direction === 'in');
+        const what = o.type === 'transfer' ? `${e(out?.account)} → ${e(inn?.account)}`
+            : o.type === 'expense' ? `${e(out?.account)} · статья «${e(out?.category)}»`
+            : e([...new Set(lines.map(l => l.account))].join(', '));
+        const amt = (out || inn || lines[0])?.amount;
+        const dead = o.is_reversed || o.type === 'reversal';
+        return `<div class="flex gap-2 py-1 border-b border-base-200 last:border-0 ${dead ? 'opacity-50' : ''}">
+            <span class="whitespace-nowrap text-xs opacity-70 w-12">${dShort(o.occurred_on)}</span>
+            <span class="flex-1 min-w-0"><b class="font-medium">${typeRu[o.type] || e(o.type)}</b> · ${what}
+                <div class="text-xs opacity-70">${e(o.comment || '')}${o.is_reversed ? ' · отменена сторно' : ''}</div></span>
+            <span class="font-mono whitespace-nowrap ${dead ? 'line-through' : ''}">${inr2(amt)}</span>
+        </div>`;
+    }).join('')}</div>
+    <div class="text-xs opacity-60 mt-1">Проведено само, дата — последний день месяца. Гасится вручную переводом «Касса (₹)» → «Стройка (₹)».</div>`;
 }
 
 // ---------- итог месяца ----------
 function totalHtml(u) {
     const el = u.electricity || {}, sv = u.service || {};
-    const hired = (u.hired || []).reduce((s, h) => s + Number(h.amount), 0);
-    const elAmt = el.has_bill ? Number(el.shrsk) : null;
-    const svAmt = sv.has_data && sv.synced_at ? Number(sv.spent) : null;
+    const elAmt = elOk(u) ? Number(el.shrsk) : null;
+    const svAmt = svOk(u) ? Number(sv.spent) : null;
+    const hired = hiredTotal(u);
     const total = (elAmt || 0) + (svAmt || 0);
-    const part = (label, v, note) => `<div class="rounded-lg bg-base-200 p-3">
+    const svBefore = monthEnd(u.month) < SERVICE_SINCE;   // до 27.11 обслуживание не считалось — это не пропуск
+    const missing = [elAmt == null ? 'нет счёта за свет' : '', svAmt == null && !svBefore ? 'отчёт задач Дины не загружен' : ''].filter(Boolean);
+    const part = (tab, label, v, note) => `<button type="button" class="text-left rounded-lg bg-base-200 hover:bg-base-300 p-3 ${st.tab === tab ? 'ring-2 ring-primary/40' : ''}" data-upk-tab="${tab}">
         <div class="text-sm opacity-70">${label}</div>
         <div class="text-lg font-semibold font-mono">${v == null ? '<span class="text-base font-normal opacity-60">нет данных</span>' : inr(v)}</div>
-        ${note ? `<div class="text-xs opacity-60">${note}</div>` : ''}</div>`;
-    return `<div class="card bg-base-100 shadow-sm mb-4"><div class="card-body p-4">
-        <div class="text-sm opacity-70">Поддержание ШРСК за ${e(mLabel(u.month))} — доля ШРСК, долг Стройке</div>
-        <div class="text-3xl font-bold font-mono">${inr(total)}</div>
-        ${elAmt == null || svAmt == null ? `<div class="text-xs text-warning">⚠ Не все данные: ${[elAmt == null ? 'нет счёта за свет' : '', svAmt == null ? (sv.has_data ? 'отчёт задач Дины не загружен' : 'обслуживание считается с 27.11.2026') : ''].filter(Boolean).join(', ')} — это не ноль</div>` : ''}
-        <div class="text-sm opacity-70 mt-3 mb-1">Из чего сложилось</div>
+        ${note ? `<div class="text-xs opacity-60">${note}</div>` : ''}</button>`;
+    return `<div class="bg-base-100 rounded-xl shadow-sm p-5 mb-4 border-l-4 border-red-500">
+        <div class="text-xs uppercase tracking-wide opacity-60">Поддержание ШРСК за ${e(mLabel(u.month))} — доля ШРСК, долг Стройке</div>
+        <div class="text-3xl font-bold mt-1 text-red-600">${elAmt == null && svAmt == null ? '<span class="opacity-60 text-2xl">нет данных</span>' : inr(total)}</div>
+        ${missing.length ? `<div class="text-xs text-warning mt-1">⚠ Не всё посчитано: ${missing.join(', ')} — это не ноль</div>` : ''}
+        <div class="text-xs uppercase tracking-wide opacity-60 mt-4 mb-1">Из чего сложилось</div>
         <div class="grid sm:grid-cols-3 gap-2">
-            ${part('Электричество', elAmt, el.has_bill ? `из счёта ${inr(el.bill.amount)}` : 'счёта за месяц ещё нет')}
-            ${part('Обслуживание', svAmt, sv.has_data && !sv.complete ? 'месяц идёт — проводится 1-го числа' : '')}
-            ${part('в т.ч. наёмные рабочие', hired || null, 'уже в департаментах — в итог не входят')}
+            ${part('electricity', 'Электричество', elAmt, elAmt == null ? 'счёта за месяц ещё нет' : `из счёта ${inr(el.bill.amount)}`)}
+            ${part('service', 'Обслуживание', svAmt, svBefore ? 'считается с 27.11.2026' : sv.has_data && !sv.complete ? 'месяц идёт — проводится 1-го числа' : '')}
+            ${part('hired', 'в т.ч. наёмные рабочие', hired || null, 'уже в департаментах — в итог не входят')}
         </div>
-    </div></div>`;
+    </div>`;
 }
 
-// ---------- проведено ----------
-function postingsHtml(u, kind) {
-    const list = (u.postings || []).filter(p => p.kind === kind);
-    const act = list.find(p => p.is_active);
-    const label = kind === 'electricity' ? 'Электричество' : 'Обслуживание';
-    const hist = list.filter(p => p.prev_amount != null).map(p =>
-        `<li>${new Date(p.created_at).toLocaleDateString('ru-RU')}: было ${inr2(p.prev_amount)} → стало ${inr2(p.amount)}</li>`).join('');
-    if (!act) return `<div class="text-sm opacity-70 mt-3">Долг Стройке за месяц ещё не проведён.</div>`;
-    return `<div class="alert mt-3 text-sm items-start"><div>
-        <div><b>Проведено само:</b> перевод «Стройка (₹)» → «Касса (₹)» и расход «${label}» на ${inr2(act.amount)} (дата — последний день месяца).
-        Гасится вручную переводом «Касса (₹)» → «Стройка (₹)».</div>
-        ${hist ? `<div class="mt-1 opacity-80">Пересчёты:</div><ul class="list-disc ml-5 opacity-80">${hist}</ul>` : ''}
-    </div></div>`;
-}
-
-// ---------- электричество ----------
-function retreatTable(rows, cols) {
-    if (!rows.length) return '<div class="text-sm opacity-60 py-2">Гостевых номеров не было</div>';
-    return `<div class="overflow-x-auto"><table class="table table-sm">
-        <thead><tr><th>Ретрит / гости</th><th class="text-right">Номеро-ночи</th>${cols.map(c => `<th class="text-right">${c.h}</th>`).join('')}</tr></thead>
-        <tbody>${rows.map(r => `<tr>
-            <td>${r.no_event ? 'Гости без события <span class="opacity-60 text-xs">→ Гест-хаус</span>' : e(r.name)}</td>
-            <td class="text-right font-mono">${String(Number(r.room_nights)).replace('.', ',')}</td>
-            ${cols.map(c => `<td class="text-right font-mono ${c.bold ? 'font-semibold' : ''}">${inr(c.v(r))}</td>`).join('')}
-        </tr>`).join('')}</tbody></table></div>`;
-}
-
-function dayBars(days) {
-    const max = 30;
-    return `<div class="flex items-end gap-px h-24 mt-2" aria-label="Гостевые номера по дням">
-        ${days.map(d => {
-            const h = Math.max(2, Math.round(Math.min(Number(d.n), max) / max * 100));
-            return `<div class="flex-1 rounded-t ${Number(d.n) >= max ? 'bg-primary' : 'bg-primary/50'}" style="height:${h}%"
-                title="${dShort(d.d)}: ${String(d.n).replace('.', ',')} гостевых номеров, f = ${pct(d.f)}"></div>`;
-        }).join('')}
-    </div>
-    <div class="flex justify-between text-xs opacity-60"><span>${dShort(days[0].d)}</span><span>полный дом = 30 номеров</span><span>${dShort(days.at(-1).d)}</span></div>`;
-}
-
-function electricityHtml(u) {
+// ==================== ЭЛЕКТРИЧЕСТВО ====================
+function elSummary(u) {
     const el = u.electricity || {};
-    if (!el.has_bill) {
-        return `<div class="alert alert-warning text-sm"><div>Счёта DVVNL за ${e(mLabel(u.month))} ещё нет — <b>нет данных</b> (это не ноль).
-            ${u.month < FIRST_MONTH ? 'Учёт света — с августа 2026.' : 'Как только счёт будет внесён, доля посчитается и долг Стройке проведётся сам.'}</div></div>`;
-    }
-    const b = el.bill;
-    const fAvg = Number(el.guest) / (0.4 * Number(el.bill.amount));
-    const row = (label, v, note, cls = '') => `<tr class="${cls}"><td>${label}${note ? `<div class="text-xs opacity-60">${note}</div>` : ''}</td><td class="text-right font-mono">${inr(v)}</td><td class="text-right text-xs opacity-60">${pct(Number(v) / Number(b.amount))}</td></tr>`;
-    return `
-        <div class="grid sm:grid-cols-4 gap-2 mb-3 text-sm">
-            <div class="rounded-lg bg-base-200 p-2"><div class="opacity-70">Начислено за месяц</div><div class="font-mono font-semibold">${inr2(b.amount)}</div></div>
-            <div class="rounded-lg bg-base-200 p-2"><div class="opacity-70">Пени</div><div class="font-mono">${inr2(b.penalty)}</div><div class="text-xs opacity-60">на Стройке, не делятся</div></div>
-            <div class="rounded-lg bg-base-200 p-2"><div class="opacity-70">Дней · в день</div><div class="font-mono">${el.days} · ${inr2(el.daily)}</div></div>
-            <div class="rounded-lg bg-base-200 p-2"><div class="opacity-70">Средняя заполненность</div><div class="font-mono">${pct(fAvg)}</div><div class="text-xs opacity-60">гостевые номера ÷ 30</div></div>
-        </div>
-        <div class="overflow-x-auto"><table class="table table-sm">
-            <tbody>
-                ${row('Стройка и Завод', el.construction, '70 % − 40 % × f — свою часть платит сама')}
-                ${row('База ШРСК — всегда 30 %', el.base, 'кухня, храм, команда, волонтёры')}
-                ${row('&nbsp;&nbsp;из неё оплачено ретритами и гостями', el.base_paid, '30 % ÷ 30 за каждый гостевой номер', 'opacity-80')}
-                ${row('&nbsp;&nbsp;простой — из накоплений', el.idle, 'за пустые номера', 'opacity-80')}
-                ${row('Гости — 40 % × f', el.guest, 'прямой расход ретритов и гостей')}
-                <tr class="font-semibold border-t-2 border-base-300"><td>Доля ШРСК = долг Стройке<div class="text-xs font-normal opacity-60">база + гости</div></td><td class="text-right font-mono">${inr2(el.shrsk)}</td><td class="text-right text-xs opacity-60">${pct(Number(el.shrsk) / Number(b.amount))}</td></tr>
-            </tbody>
-        </table></div>
-        ${postingsHtml(u, 'electricity')}
-        <h3 class="font-semibold mt-5">Кто из гостей сколько</h3>
-        ${retreatTable(el.retreats || [], [
-            { h: 'Прямой расход (40 %)', v: r => r.direct },
-            { h: 'База, оплачено (30 %)', v: r => r.base_paid },
-            { h: 'Всего', v: r => Number(r.direct) + Number(r.base_paid), bold: true }
-        ])}
-        <details class="mt-4"><summary class="cursor-pointer font-semibold">Гостевые номера по дням</summary>${dayBars(el.by_day || [])}</details>
-        <div class="text-xs opacity-60 mt-3">${b.bill_no ? 'Счёт ' + e(b.bill_no) + ' · ' : ''}Период ${dShort(b.period_from)}–${dShort(b.period_to)} · ${b.source === 'dina' ? 'из системы Дины' : 'внесён вручную'}</div>`;
+    if (!el.has_bill) return noData(u.month < FIRST_MONTH ? 'Учёт света — с августа 2026.'
+        : `Счёта DVVNL за ${e(mLabel(u.month))} ещё нет. Как только он придёт, доля посчитается и долг Стройке проведётся сам.`);
+    const bill = Number(el.bill.amount), cov = Number(el.guest) + Number(el.base_paid);
+    const fAvg = Number(el.guest) / (0.4 * bill);
+    const rets = el.retreats || [];
+    const top = sentence(`Счёт за ${e(mLabel(u.month))} — <b>${inr(bill)}</b>.
+        Стройка и Завод платят <b>${inr(el.construction)}</b> (${pctOf(el.construction, bill)}%), ШРСК — <b>${inr(el.shrsk)}</b> (${pctOf(el.shrsk, bill)}%).
+        Из доли ШРСК ретриты и гости покрыли <b>${inr(cov)}</b>, остальные <b>${inr(el.idle)}</b> — простой, из накоплений.
+        <div class="text-sm opacity-70 mt-1">Дом был заполнен в среднем на ${Math.round(fAvg * 100)}% (гостевые номера ÷ 30). Чем полнее дом, тем больше доля ШРСК и тем больше её покрывают гости.</div>`);
+    const split = card('Куда ушёл счёт', [
+        barRow({ label: 'Стройка и Завод', sub: '70 % − 40 % × заполненность, платят сами', amount: el.construction, total: bill, color: C_CONSTR }),
+        barRow({ key: 'el-cov', label: 'ШРСК — покрыто ретритами и гостями', sub: 'гости 40 % × заполненность + их часть базы 30 %', amount: cov, total: bill, color: C_COVER,
+            detail: rets.map(r => barRow({ label: dot(r.retreat_id) + e(guestName(r)),
+                sub: `${num(r.room_nights)} номеро-ночей`, amount: Number(r.direct) + Number(r.base_paid), total: cov, color: colorOf(r.retreat_id) })).join('') }),
+        barRow({ key: 'el-idle', label: 'ШРСК — простой, из накоплений', sub: 'база 30 % за пустые номера', amount: el.idle, total: bill, color: C_IDLE,
+            detail: '<div class="text-sm opacity-70 py-1">База (кухня, храм, команда, волонтёры) идёт всегда. Когда номера пустуют, её часть некому покрыть — она оплачивается из накоплений.</div>' }),
+        `<div class="border-t border-base-200 mt-2 pt-2">${barRow({ key: 'el-ops', label: '<b>Долг Стройке</b> = доля ШРСК', sub: 'нажмите — операции', amount: el.shrsk, total: bill, color: '#ef4444', detail: opsHtml(u, 'electricity') })}</div>`
+    ].join(''), `Пени ${inr2(el.bill.penalty)} — на Стройке, не делятся. Период счёта ${dShort(el.bill.period_from)}–${dShort(el.bill.period_to)}, ${el.days} дн., в день ${inr2(el.daily)}.`);
+    const who = rets.length ? card('Кто из гостей сколько', `<div class="overflow-x-auto"><table class="table table-sm">
+        <thead><tr>${th('Ретрит / гости', 'name')}${th('Номеро-ночи', 'room_nights', true)}${th('Прямой расход (40 %)', 'direct', true)}${th('База, оплачено (30 %)', 'base_paid', true)}${th('Всего', 'total', true)}</tr></thead>
+        <tbody>${sorted(rets.map(r => ({ ...r, name: guestName(r), total: Number(r.direct) + Number(r.base_paid) }))).map(r => `<tr class="${r.no_event ? '' : 'hover cursor-pointer'}" ${r.no_event ? '' : `data-upk-retreat="${e(r.retreat_id)}"`}>
+            <td>${dot(r.retreat_id)}${e(r.name)}${r.no_event ? '' : ' <span class="opacity-40 text-xs">→ отчёт</span>'}</td>
+            <td class="text-right font-mono">${num(r.room_nights)}</td><td class="text-right font-mono">${inr(r.direct)}</td>
+            <td class="text-right font-mono">${inr(r.base_paid)}</td><td class="text-right font-mono font-semibold">${inr(r.total)}</td></tr>`).join('')}</tbody>
+        </table></div>`, 'Нажмите заголовок — сортировка; ретрит — его отчёт с этой долей.') : '';
+    return top + split + calendarHtml(el) + who;
 }
 
-// ---------- обслуживание (сводка; ниже — отчёт задач) ----------
-function serviceHtml(u) {
+// календарь заполненности: день = столбик, разделённый цветами ретритов; линия «полный дом»
+function calendarHtml(el) {
+    const days = el.by_day || [];
+    if (!days.length) return '';
+    const names = new Map((el.retreats || []).map(r => [r.retreat_id, guestName(r)]));
+    const maxN = Math.max(30, ...days.map(d => Number(d.n)));
+    const cols = days.map(d => {
+        const parts = Object.entries(d.parts || {}).sort((a, b) => b[1] - a[1]);
+        const tip = `${dShort(d.d)}: ${num(d.n)} гостевых номеров из 30` + (parts.length ? '\n' + parts.map(([id, n]) => `${names.get(id) || '—'}: ${num(n)}`).join('\n') : '');
+        return `<div class="flex-1 flex flex-col-reverse h-full hover:opacity-80" title="${e(tip)}">
+            ${parts.map(([id, n]) => `<div style="height:${(n / maxN * 100).toFixed(2)}%;background:${colorOf(id)}"></div>`).join('')}
+        </div>`;
+    }).join('');
+    const line = (30 / maxN * 100).toFixed(2);
+    const legend = (el.retreats || []).map(r => `<span class="inline-flex items-center gap-1 mr-3">${dot(r.retreat_id)}${e(guestName(r))}</span>`).join('');
+    return card('Заполненность по дням', `
+        <div class="relative mx-2 mt-5 border-b border-base-300" style="height:140px">
+            <div class="absolute left-0 right-0 border-t-2 border-dashed border-red-400 z-10" style="bottom:${line}%"></div>
+            <div class="flex items-end gap-px h-full">${cols}</div>
+        </div>
+        <div class="flex justify-between text-xs opacity-60 px-2 mt-1"><span>${dShort(days[0].d)}</span><span>${dShort(days[Math.floor(days.length / 2)].d)}</span><span>${dShort(days.at(-1).d)}</span></div>
+        <div class="text-xs px-2 mt-2">${legend}<span class="inline-flex items-center gap-1 text-red-500"><span class="w-4 border-t-2 border-dashed border-red-400"></span>полный дом — 30 номеров</span></div>`,
+        'Каждый столбик — день, цвет — чьи гости в номерах. До красной линии доля ШРСК растёт с каждым номером; выше — уже 70 %, больше не бывает. Наведите на день — подробности.');
+}
+
+// сортировка таблицы «Кто из гостей сколько»
+let sortKey = 'total', sortDir = -1;
+const th = (label, key, right) => `<th class="${right ? 'text-right' : ''} cursor-pointer select-none" data-upk-sort="${key}">${label}${sortKey === key ? (sortDir < 0 ? ' ↓' : ' ↑') : ''}</th>`;
+const sorted = list => [...list].sort((a, b) => {
+    const x = a[sortKey], y = b[sortKey];
+    return (typeof x === 'string' ? String(x).localeCompare(String(y), 'ru') : Number(x) - Number(y)) * sortDir;
+});
+
+// ==================== ОБСЛУЖИВАНИЕ ====================
+function svSummary(u) {
     const sv = u.service || {};
-    if (!sv.has_data) {
-        return `<div class="alert text-sm"><div>Обслуживание считается с 27.11.2026 (запуск системы Дины Харидаса) — за ${e(mLabel(u.month))} <b>нет данных</b>.</div></div>`;
-    }
-    if (!sv.synced_at) {
-        return `<div class="alert alert-warning text-sm"><div>Отчёт задач Дины ещё ни разу не загружен в учёт — <b>нет данных</b> (это не ноль).
-            Обслуживание посчитается само, как только отчёт подключится.</div></div>`;
-    }
+    if (!sv.has_data) return noData('Обслуживание считается с 27.11.2026 — с запуска системы задач Дины Харидаса.');
+    if (!sv.synced_at) return noData('Отчёт задач Дины ещё ни разу не загружен в учёт. Обслуживание посчитается само, как только отчёт подключится.');
     const r = sv.rate || {};
-    const spent = Number(sv.spent) || 0, cov = Number(sv.covered) || 0;
-    return `
-        <div class="grid sm:grid-cols-4 gap-2 mb-3 text-sm">
-            <div class="rounded-lg bg-base-200 p-2"><div class="opacity-70">Потрачено за месяц</div><div class="font-mono font-semibold">${inr(spent)}</div>
-                <div class="text-xs opacity-60">труд ${inr(sv.labor)} · расходники ${inr(sv.mat)}</div></div>
-            <div class="rounded-lg bg-base-200 p-2"><div class="opacity-70">Ставка за номер в сутки</div><div class="font-mono font-semibold">${r.rate == null ? '—' : inr2(r.rate)}</div>
-                <div class="text-xs opacity-60">${r.final ? 'окончательная за ' + r.year : `предварительная: ${inr(r.spent)} ÷ (30 × ${r.days || 0} дн.) по ${r.asof ? dShort(r.asof) : '—'}`}</div></div>
-            <div class="rounded-lg bg-base-200 p-2"><div class="opacity-70">Покрыто ретритами и гостями</div><div class="font-mono">${inr(cov)}</div>
-                <div class="text-xs opacity-60">${String(Number(sv.room_nights)).replace('.', ',')} номеро-ночей</div></div>
-            <div class="rounded-lg bg-base-200 p-2"><div class="opacity-70">Из накоплений (простой)</div><div class="font-mono">${inr(spent - cov)}</div></div>
-        </div>
-        ${!sv.complete ? '<div class="text-sm opacity-70">Месяц ещё идёт — долг Стройке за обслуживание проведётся сам 1-го числа следующего месяца.</div>' : postingsHtml(u, 'service')}
-        <h3 class="font-semibold mt-5">Кто из гостей сколько</h3>
-        ${retreatTable(sv.retreats || [], [{ h: 'Оплачено ретритом', v: x => x.paid, bold: true }])}
-        <div class="divider">Задачи мастеров (отчёт Дины Харидаса)</div>`;
+    const spent = Number(sv.spent) || 0, cov = Number(sv.covered) || 0, idle = spent - cov;
+    const rets = sv.retreats || [];
+    const top = sentence(`За ${e(mLabel(u.month))} мастера стройки сделали работ по обслуживанию ШРСК на <b>${inr(spent)}</b>
+        (труд ${inr(sv.labor)}, расходники ${inr(sv.mat)}).
+        Ставка — <b>${r.rate == null ? '—' : inr2(r.rate)}</b> за номер в сутки; по ней ретриты и гости покрыли <b>${inr(cov)}</b>,
+        ${idle >= 0 ? `остальные <b>${inr(idle)}</b> — из накоплений` : `это на <b>${inr(-idle)}</b> больше трат месяца — покрыли траты других месяцев года`}.
+        <div class="text-sm opacity-70 mt-1">Ставка ${r.final ? `окончательная за ${r.year} год` : `предварительная: ${inr(r.spent)} трат ÷ (30 номеров × ${r.days || 0} дн.) по ${r.asof ? dShort(r.asof) : '—'}, после 31 декабря станет окончательной`}.</div>`);
+    const base = Math.max(spent, cov);
+    const split = card('Чем покрыто', [
+        barRow({ key: 'sv-cov', label: 'Покрыто ретритами и гостями', sub: `ставка × ${num(sv.room_nights)} номеро-ночей`, amount: Math.max(cov, 0), total: base, color: C_COVER,
+            detail: rets.map(x => barRow({ label: dot(x.retreat_id) + e(guestName(x)),
+                sub: `${num(x.room_nights)} номеро-ночей`, amount: x.paid, total: cov, color: colorOf(x.retreat_id) })).join('') }),
+        barRow({ label: 'Простой — из накоплений', sub: 'за пустые номера', amount: Math.max(idle, 0), total: base, color: C_IDLE }),
+        `<div class="border-t border-base-200 mt-2 pt-2">${barRow({ key: 'sv-ops', label: '<b>Долг Стройке</b> = все траты месяца', sub: sv.complete ? 'нажмите — операции' : 'проведётся 1-го числа следующего месяца', amount: spent, total: base, color: '#ef4444', detail: opsHtml(u, 'service') })}</div>`
+    ].join(''));
+    return top + split;
 }
 
-// ---------- наёмные рабочие ----------
-function hiredHtml(u) {
+// ==================== НАЁМНЫЕ РАБОЧИЕ ====================
+function hiredSummary(u) {
     const list = u.hired || [];
-    if (!list.length) return `<div class="alert text-sm">Листа проходной за ${e(mLabel(u.month))} нет.</div>`;
-    const total = list.reduce((s, h) => s + Number(h.amount), 0);
-    return `<p class="text-sm opacity-70 mb-2">Приходящие рабочие по листам проходной — по департаментам. Здесь только показ:
-        проводка — на странице «Оплаты с проходной», расходы уже в своих департаментах (кухня — в цене порции, уборка — в цене проживания).
-        На ретриты отдельно не раскладываются.</p>
-        <div class="overflow-x-auto"><table class="table table-sm">
-            <thead><tr><th>Департамент</th><th class="text-right">Строк</th><th class="text-right">Сумма</th></tr></thead>
-            <tbody>${list.map(h => `<tr><td>${e(h.department)}${h.posted ? '' : ' <span class="badge badge-warning badge-sm">не проведён</span>'}</td>
-                <td class="text-right">${h.people}</td><td class="text-right font-mono">${inr(h.amount)}</td></tr>`).join('')}
-                <tr class="font-semibold border-t-2 border-base-300"><td>Всего</td><td></td><td class="text-right font-mono">${inr(total)}</td></tr>
-            </tbody></table></div>
-        <a class="link link-primary text-sm" href="gate.html">Оплаты с проходной →</a>`;
+    if (!list.length) return noData(`Листа проходной за ${e(mLabel(u.month))} нет.`);
+    const total = hiredTotal(u);
+    const people = u.hired_rows || [];
+    const top = sentence(`За ${e(mLabel(u.month))} по листам проходной приходящим рабочим заплачено <b>${inr(total)}</b>, ${people.length} чел.
+        <div class="text-sm opacity-70 mt-1">Здесь только показ: деньги уже в расходах своих департаментов (кухня — в цене порции, уборка — в цене проживания), второй раз в «Поддержание» не складываются. Проводка — на странице <a class="link" href="gate.html">«Оплаты с проходной»</a>.</div>`);
+    const rows = list.map((h, i) => barRow({ key: 'h:' + h.department, label: e(h.department) + (h.posted ? '' : ' <span class="badge badge-warning badge-sm">не проведён</span>'),
+        sub: `${h.people} чел.`, amount: h.amount, total, color: PAL[i % PAL.length],
+        detail: `<div class="text-sm">${people.filter(p => p.department === h.department).map(p => `<div class="flex gap-2 py-0.5 border-b border-base-200 last:border-0">
+            <span class="flex-1">${e(p.name)}</span><span class="opacity-60 text-xs whitespace-nowrap">${p.days ? num(p.days) + ' дн.' : ''}${p.hours ? ' · ' + num(p.hours) + ' ч' : ''}${Number(p.advance) ? ' · аванс ' + inr(p.advance) : ''}</span>
+            <span class="font-mono whitespace-nowrap">${inr(p.amount)}</span></div>`).join('')}</div>` })).join('');
+    return top + card('По департаментам', rows, 'Нажмите департамент — люди, дни и суммы.');
 }
 
-// ---------- отрисовка ----------
-async function render() {
-    document.querySelectorAll('[data-upk-tab]').forEach(a => a.classList.toggle('tab-active', a.dataset.upkTab === tab));
-    ['electricity', 'service', 'hired'].forEach(k => { $('upk-' + k).hidden = k !== tab; });
-    if (!isSuper) return;
-    const m = month;
-    $('upkTotal').innerHTML = '<div class="text-center py-6"><span class="loading loading-spinner"></span></div>';
-    const u = await loadMonth(m);
-    if (m !== month) return;
-    if (!u) { $('upkTotal').innerHTML = ''; return; }
+// ==================== ПО МЕСЯЦАМ ====================
+function monthsTable(rows) {
+    const ms = st.months;
+    const head = `<tr><th class="sticky left-0 bg-base-100"></th>${ms.map(m => `<th class="text-right whitespace-nowrap cursor-pointer hover:text-primary ${m === st.month ? 'text-primary' : ''}" data-upk-month="${m}">${mShort(m)}</th>`).join('')}<th class="text-right">Всего</th></tr>`;
+    const body = rows.map(r => {
+        if (r.section) return `<tr class="bg-base-200/60"><td colspan="${ms.length + 2}" class="text-xs uppercase tracking-wide opacity-60">${r.section}</td></tr>`;
+        const vals = ms.map(m => r.v(st.data[m]));
+        const tot = r.noTotal ? null : vals.reduce((s, v) => s + (v == null ? 0 : Number(v)), 0);
+        return `<tr class="${r.cls || ''}"><td class="sticky left-0 bg-base-100 whitespace-nowrap">${r.label}</td>
+            ${vals.map((v, i) => `<td class="text-right font-mono whitespace-nowrap cursor-pointer hover:bg-base-200" data-upk-month="${ms[i]}">${v == null ? '<span class="opacity-40">—</span>' : (r.fmt || inr)(v)}</td>`).join('')}
+            <td class="text-right font-mono whitespace-nowrap font-semibold">${tot == null ? '' : inr(tot)}</td></tr>`;
+    }).join('');
+    return `<div class="bg-base-100 rounded-xl shadow-sm p-3 overflow-x-auto"><table class="table table-sm"><thead>${head}</thead><tbody>${body}</tbody></table></div>
+        <div class="text-xs opacity-60 mt-2">«—» — нет данных (счёта ещё нет или до начала учёта), это не ноль. Нажмите месяц — откроется его сводка.</div>`;
+}
+const elV = f => u => elOk(u) ? f(u.electricity) : null;
+const svV = f => u => svOk(u) ? f(u.service) : null;
+function elMonths() {
+    return monthsTable([
+        { label: '<b>Счёт DVVNL</b>', v: elV(el => el.bill.amount), cls: 'font-semibold' },
+        { label: 'Стройка и Завод', v: elV(el => el.construction) },
+        { label: '<b>Доля ШРСК</b> = долг Стройке', v: elV(el => el.shrsk), cls: 'font-semibold text-red-600' },
+        { label: 'покрыто ретритами и гостями', v: elV(el => Number(el.guest) + Number(el.base_paid)) },
+        { label: 'простой — из накоплений', v: elV(el => el.idle) },
+        { label: 'Заполненность дома', v: elV(el => Number(el.guest) / (0.4 * Number(el.bill.amount))), fmt: v => Math.round(v * 100) + '%', noTotal: true },
+        { label: 'Пени (на Стройке)', v: elV(el => el.bill.penalty) }
+    ]);
+}
+function svMonths() {
+    return monthsTable([
+        { label: '<b>Потрачено</b> = долг Стройке', v: svV(sv => sv.spent), cls: 'font-semibold text-red-600' },
+        { label: 'труд', v: svV(sv => sv.labor) },
+        { label: 'расходники', v: svV(sv => sv.mat) },
+        { label: 'покрыто ретритами и гостями', v: svV(sv => sv.covered) },
+        { label: 'из накоплений', v: svV(sv => Number(sv.spent) - Number(sv.covered)) },
+        { label: 'Ставка за номер в сутки', v: svV(sv => sv.rate?.rate), fmt: inr2, noTotal: true }
+    ]);
+}
+const deptsAll = () => [...new Set(st.months.flatMap(m => (st.data[m]?.hired || []).map(h => h.department)))];
+const deptAmt = d => u => { const h = (u?.hired || []).find(x => x.department === d); return h ? h.amount : null; };
+function hiredMonths() {
+    return monthsTable([
+        { label: '<b>Всего</b>', v: u => hiredTotal(u) || null, cls: 'font-semibold' },
+        { section: 'По департаментам' },
+        ...deptsAll().map(d => ({ label: e(d), v: deptAmt(d) }))
+    ]);
+}
+
+// ==================== ГРАФИКИ ====================
+function loadChartLib() {
+    if (window.Chart) return Promise.resolve(window.Chart);
+    return new Promise((res, rej) => {
+        const sc = document.createElement('script');
+        sc.src = CHART_JS; sc.onload = () => res(window.Chart); sc.onerror = rej;
+        document.head.appendChild(sc);
+    });
+}
+const chartBox = (id, title, note) => `<div class="bg-base-100 rounded-xl shadow-sm p-3">
+    <div class="text-xs uppercase tracking-wide opacity-60 mb-2">${title}</div>
+    <div style="height:280px"><canvas id="${id}"></canvas></div>${note ? `<div class="text-xs opacity-60 mt-1">${note}</div>` : ''}</div>`;
+function chartsHtml() {
+    if (st.tab === 'electricity') return `<div class="grid xl:grid-cols-2 gap-3">
+        ${chartBox('upkCh1', 'Счёт по месяцам: кто платит', 'Серое — Стройка и Завод, зелёное — покрыто гостями, жёлтое — простой ШРСК.')}
+        ${chartBox('upkCh2', 'Доля ретритов и гостей', 'Сколько света несёт каждый ретрит (прямой расход + оплаченная база).')}</div>`;
+    if (st.tab === 'service') return `<div class="grid xl:grid-cols-2 gap-3">
+        ${chartBox('upkCh1', 'Потрачено: чем покрыто')}${chartBox('upkCh2', 'Труд и расходники')}</div>`;
+    return `<div class="grid gap-3">${chartBox('upkCh1', 'Наёмные рабочие по департаментам')}</div>`;
+}
+async function drawCharts() {
+    let Chart;
+    try { Chart = await loadChartLib(); } catch { $('upkCh1')?.replaceWith(Object.assign(document.createElement('div'), { className: 'text-sm text-error', textContent: 'Не удалось загрузить графики' })); return; }
+    if (!$('upkCh1')) return;
+    charts.splice(0).forEach(c => c.destroy());
+    const ms = st.months, labels = ms.map(mShort);
+    const opts = { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { position: 'bottom', labels: { boxWidth: 12 } }, tooltip: { callbacks: { label: c => c.raw ? `${c.dataset.label}: ${inr(c.raw)}` : null } } },
+        scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true, ticks: { callback: v => Number(v).toLocaleString('ru-RU') } } } };
+    const ds = (label, color, f) => ({ label, backgroundColor: color, data: ms.map(m => { const v = f(st.data[m]); return v == null ? null : Math.round(v); }) });
+    const byRetreat = (key, val) => {
+        const ids = new Map();
+        ms.forEach(m => (st.data[m]?.[key]?.retreats || []).forEach(r => ids.set(r.retreat_id, guestName(r))));
+        return [...ids].map(([id, name]) => ({ label: name, backgroundColor: colorOf(id),
+            data: ms.map(m => { const r = (st.data[m]?.[key]?.retreats || []).find(x => x.retreat_id === id); return r ? Math.round(val(r)) : null; }) }));
+    };
+    if (st.tab === 'electricity') {
+        charts.push(new Chart($('upkCh1'), { type: 'bar', options: opts, data: { labels, datasets: [
+            ds('Стройка и Завод', C_CONSTR, elV(el => el.construction)),
+            ds('Покрыто гостями', C_COVER, elV(el => Number(el.guest) + Number(el.base_paid))),
+            ds('Простой ШРСК', C_IDLE, elV(el => el.idle))] } }));
+        charts.push(new Chart($('upkCh2'), { type: 'bar', options: opts, data: { labels, datasets: byRetreat('electricity', r => Number(r.direct) + Number(r.base_paid)) } }));
+    } else if (st.tab === 'service') {
+        charts.push(new Chart($('upkCh1'), { type: 'bar', options: opts, data: { labels, datasets: [
+            ds('Покрыто гостями', C_COVER, svV(sv => Math.min(Number(sv.covered), Number(sv.spent)))),
+            ds('Из накоплений', C_IDLE, svV(sv => Math.max(Number(sv.spent) - Number(sv.covered), 0)))] } }));
+        charts.push(new Chart($('upkCh2'), { type: 'bar', options: opts, data: { labels, datasets: [
+            ds('Труд', '#3b82f6', svV(sv => sv.labor)), ds('Расходники', '#f59e0b', svV(sv => sv.mat))] } }));
+    } else {
+        charts.push(new Chart($('upkCh1'), { type: 'bar', options: opts, data: { labels,
+            datasets: deptsAll().map((d, i) => ds(d, PAL[i % PAL.length], deptAmt(d))) } }));
+    }
+}
+
+// ==================== ОТРИСОВКА ====================
+function render() {
+    document.querySelectorAll('#upkTabs [data-upk-tab]').forEach(a => a.classList.toggle('tab-active', a.dataset.upkTab === st.tab));
+    document.querySelectorAll('[data-upk-view]').forEach(a => a.classList.toggle('tab-active', a.dataset.upkView === st.view));
+    ['electricity', 'service', 'hired'].forEach(k => { $('upk-' + k).hidden = k !== st.tab; });
+    $('upkMonth').value = st.month;
+    // задачи мастеров — за выбранный месяц
+    window.FinMaintenance?.setPeriod(st.month, monthEnd(st.month));
+    $('upkTasks').hidden = st.isSuper && st.view !== 'summary';
+    if (!st.isSuper) return;
+    const u = st.data[st.month];
+    if (!u) { $('upkTotal').innerHTML = noData('Не удалось загрузить месяц.'); return; }
     $('upkTotal').innerHTML = totalHtml(u);
-    $('upkElectricity').innerHTML = electricityHtml(u);
-    $('upkServiceSummary').innerHTML = serviceHtml(u);
-    $('upkHired').innerHTML = hiredHtml(u);
+    const box = { electricity: 'upkElectricity', service: 'upkServiceSummary', hired: 'upkHired' }[st.tab];
+    if (st.view === 'summary') $(box).innerHTML = ({ electricity: elSummary, service: svSummary, hired: hiredSummary })[st.tab](u);
+    else if (st.view === 'months') $(box).innerHTML = ({ electricity: elMonths, service: svMonths, hired: hiredMonths })[st.tab]();
+    else { $(box).innerHTML = chartsHtml(); drawCharts(); }
 }
 
-function openHelp() { $('upkHelp').showModal(); }
+function onClick(ev) {
+    const el = ev.target.closest('[data-upk-tab],[data-upk-view],[data-upk-open],[data-upk-month],[data-upk-sort],[data-upk-retreat],[data-upk-help]');
+    if (!el) return;
+    if (el.dataset.upkHelp !== undefined) { ev.preventDefault(); $('upkHelp').showModal(); return; }
+    if (el.dataset.upkTab) { st.tab = el.dataset.upkTab; st.open.clear(); }
+    else if (el.dataset.upkView) st.view = el.dataset.upkView;
+    else if (el.dataset.upkOpen) { const k = el.dataset.upkOpen; st.open.has(k) ? st.open.delete(k) : st.open.add(k); }
+    else if (el.dataset.upkMonth) { st.month = el.dataset.upkMonth; st.view = 'summary'; st.open.clear(); }
+    else if (el.dataset.upkSort) { const k = el.dataset.upkSort; sortDir = sortKey === k ? -sortDir : (k === 'name' ? 1 : -1); sortKey = k; }
+    else if (el.dataset.upkRetreat) { location.href = `retreat-report.html?id=${encodeURIComponent(el.dataset.upkRetreat)}`; return; }
+    render();
+}
 
 async function init() {
-    isSuper = !!window.currentUser?.is_superuser;
-    if (!isSuper) {
-        // финансистам без суперправ — только отчёт задач мастеров
-        tab = 'service';
+    st.isSuper = !!window.currentUser?.is_superuser;
+    for (let d = DateUtils.parseDate(FIRST_MONTH); DateUtils.toISO(d) <= curMonth(); d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) st.months.push(DateUtils.toISO(d));
+    if (!st.isSuper) {
+        // финансистам без суперправ — только задачи мастеров (с 27.11)
+        st.tab = 'service';
+        st.months = st.months.filter(m => monthEnd(m) >= SERVICE_SINCE);
         document.querySelectorAll('[data-upk-super]').forEach(x => x.classList.add('hidden'));
+    } else {
+        await Promise.all(st.months.map(loadMonth));
     }
-    const months = [];
-    for (let d = DateUtils.parseDate(FIRST_MONTH); DateUtils.toISO(d) <= curMonth(); d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) months.push(DateUtils.toISO(d));
-    // по умолчанию — прошлый, законченный месяц
-    month = months.length > 1 ? months.at(-2) : months.at(-1);
+    // по умолчанию — последний месяц, где что-то посчитано (не пустой «0 ₹»)
+    const withData = st.months.filter(m => hasAny(st.data[m]));
+    st.month = withData.at(-1) || st.months.at(-1);
+    if (st.isSuper && !elOk(st.data[st.month])) st.tab = svOk(st.data[st.month]) ? 'service' : hiredTotal(st.data[st.month]) ? 'hired' : 'electricity';
     const sel = $('upkMonth');
-    sel.innerHTML = months.slice().reverse().map(m => `<option value="${m}" ${m === month ? 'selected' : ''}>${mCap(m)}${m === curMonth() ? ' (идёт)' : ''}</option>`).join('');
-    sel.addEventListener('change', () => { month = sel.value; render(); });
-    document.querySelectorAll('[data-upk-tab]').forEach(a => a.addEventListener('click', () => { tab = a.dataset.upkTab; render(); }));
-    document.querySelectorAll('[data-upk-help]').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); openHelp(); }));
-    if (location.hash === '#help') openHelp();
+    sel.innerHTML = st.months.slice().reverse().map(m => {
+        const mark = st.isSuper && !hasAny(st.data[m]) ? ' — нет данных' : '';
+        return `<option value="${m}">${mCap(m)}${m === curMonth() ? ' (идёт)' : ''}${mark}</option>`;
+    }).join('');
+    sel.addEventListener('change', () => { st.month = sel.value; st.open.clear(); render(); });
+    document.addEventListener('click', onClick);
+    if (location.hash === '#help') $('upkHelp').showModal();
     render();
 }
 

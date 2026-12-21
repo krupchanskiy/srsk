@@ -42,6 +42,9 @@ const areaLabel = code => {
     return DateUtils.getLang() === 'ru' ? a[0] : a[1];
 };
 
+// встроен во вкладку «Обслуживание» страницы «Поддержание ШРСК»: период задаёт месяц страницы,
+// свои итоги и переключатели не показываем (они — в fin-upkeep.js)
+const EMBED = !!document.getElementById('upkServiceSummary');
 let tasks = [];             // все задачи с 27.11
 let section = 'summary';
 let step = 'month';
@@ -159,6 +162,7 @@ function taskRow(x) {
 const taskList = rows => `<div class="ml-4 mb-2">${[...rows].sort((a, b) => (b.day || '').localeCompare(a.day || '')).map(taskRow).join('')}</div>`;
 
 function render() {
+    if (EMBED) section = 'summary';
     const d = compute();
     const box = $('mntContent');
     const avg = d.months > 1 ? ` · ${e(tr('mnt_avg_month', 'в среднем за месяц'))}: ${inr(d.total / d.months)}` : '';
@@ -264,6 +268,10 @@ function render() {
         </div>`;
     }
 
+    if (EMBED) {
+        box.innerHTML = `<div class="text-sm opacity-70 mb-2">${d.ours.length} ${e(tr('mnt_tasks', 'задач'))} · ${inr(d.total)} · ${e(tr('mnt_base_hint', 'Труд — по расчёту системы Дины (средняя ставка), расходники — реальные покупки. Месяц — по дате выполнения задачи. Считается с 27.11.2026'))}</div>${factoryCard}${body}`;
+        return;
+    }
     box.innerHTML = `${kpis}
         <div class="text-xs opacity-60 mb-3">${e(fmtDay(d.from))} — ${e(fmtDay(d.to))} · ${e(tr('mnt_base_hint', 'Труд — по расчёту системы Дины (средняя ставка), расходники — реальные покупки. Месяц — по дате выполнения задачи. Считается с 27.11.2026'))}</div>
         <div class="flex flex-wrap items-center gap-3 mb-4">
@@ -346,7 +354,7 @@ async function load() {
 async function init() {
     await Layout.init({ module: 'finance', menuId: 'fin_maintenance', itemId: 'fin_maintenance' });
     window.FinUpkeep?.init();   // «Поддержание ШРСК»: вкладки и итог месяца (fin-upkeep.js)
-    preset('all');
+    if (!EMBED) preset('all');
     document.querySelectorAll('[data-mnt-preset]').forEach(b => b.addEventListener('click', () => { preset(b.dataset.mntPreset); render(); }));
     ['mntFrom', 'mntTo'].forEach(id => $(id).addEventListener('change', () => {
         document.querySelectorAll('[data-mnt-preset]').forEach(b => b.classList.remove('btn-active'));
@@ -370,6 +378,15 @@ async function init() {
     });
     await load();
 }
+
+window.FinMaintenance = {
+    // период от «Поддержания ШРСК»: задачи выбранного месяца
+    setPeriod(from, to) {
+        $('mntFrom').value = from < SINCE ? SINCE : from;
+        $('mntTo').value = to;
+        if (tasks.length || !$('mntContent').classList.contains('hidden')) render();
+    }
+};
 
 init();
 })();
