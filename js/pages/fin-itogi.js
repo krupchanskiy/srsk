@@ -227,7 +227,7 @@ function upkeepHtml(m, u) {
                         elOk ? `счёт ${fmt(el.bill.amount)}, Стройка и Завод — ${fmt(el.construction)}` : '')}
                     ${line('Обслуживание', svOk, svSpent, svCov, null,
                         sv.has_data && !sv.complete ? 'месяц ещё идёт — встанет 1-го числа'
-                            : svOk ? `${svSpent >= svCov ? `ещё ${fmt(svSpent - svCov)} закроют` : `излишек ${fmt(svCov - svSpent)} закрывает`} другие месяцы года${sv.rate?.final ? '' : '; ставка предварительная до 31 декабря'}` : '')}
+                            : svOk ? `${svSpent >= svCov ? `ещё ${fmt(svSpent - svCov)} закроют` : `излишек ${fmt(svCov - svSpent)} закрывает`} другие месяцы года${sv.rate?.final ? '' : '; ставка корректируется до 31 декабря'}` : '')}
                     <tr class="opacity-70"><td>в т.ч. наёмные рабочие (уже в департаментах)<div class="note">листы проходной; в итог второй раз не складываются</div></td>
                         <td class="num text-right">${hired ? fmt(hired) : '—'}</td><td></td><td></td></tr>
                 </tbody>

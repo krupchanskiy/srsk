@@ -395,13 +395,17 @@ function svSummary(u) {
     const how = `<div class="font-semibold mb-1">Ставка — одна на год</div>
         <div>Поломка не привязана к ретриту: раковина забивается за полгода, а чинят её в один день. Поэтому все ремонты года на всей территории
         складываем в одну сумму и делим на все ночи, когда в номерах жили ретриты и гости.</div>
-        <div class="mt-2">Ставка = все ремонты года ÷ занятые ночи${r.rate == null ? '' : ` = ${inr(r.spent)} ÷ ${num(r.nights)} = <b>${rateTxt}</b> за номер в сутки`}.</div>
+        ${r.start_rate == null
+            ? `<div class="mt-2">Ставка = все ремонты года ÷ занятые ночи${r.rate == null ? '' : ` = ${inr(r.spent)} ÷ ${num(r.nights)} = <b>${rateTxt}</b> за номер в сутки`}.</div>`
+            : `<div class="mt-2">Год начали со средней ставки прошлого года — <b>${inr2(r.start_rate)}</b>. ${r.final ? 'За год вышло' : 'Сегодня'} — <b>${rateTxt}</b> за номер в сутки.</div>
+        <div class="mt-1">${r.final ? `Все ремонты года ${inr(r.spent)} ÷ ${num(r.nights)} занятых ночей.`
+            : `(ремонты с начала года ${inr(r.spent)} + ожидаем до конца года ${inr(r.plan_spent_left)}) ÷ (занято ночей ${num(r.nights)} + ожидаем ${inr(r.plan_nights_left).replace(' ₹', '')}).`}</div>`}
         <div class="mt-2">Каждый ретрит и гость берёт на себя ставку × свои ночи — когда бы ни случилась поломка. Пустые ночи не считаем. Больше занятых ночей — ставка ниже, больше ремонтов — выше.</div>
         <div class="font-semibold mt-3 mb-1">Почему в месяце не сходится ровно</div>
         <div>${otherMonths}</div>
         <div class="font-semibold mt-3 mb-1">Почему «ШРСК должна Стройке»</div>
         <div>Работы делают мастера Стройки, Стройка выставляет их ШРСК — ШРСК возмещает все работы месяца.</div>
-        <div class="text-xs opacity-70 mt-2">${r.final ? `Ставка окончательная за ${r.year} год.` : `Ставка предварительная${r.asof ? `, посчитана по ${dShort(r.asof)}` : ''}; после 31 декабря станет окончательной.`}</div>`;
+        <div class="text-xs opacity-70 mt-2">${r.final ? `Ставка окончательная за ${r.year} год.` : `Посчитано по ${dShort(r.asof)}. Ставка и доли ретритов корректируются до 31 декабря, потом становятся окончательными.`}</div>`;
     const over = idle < 0;
     const tot = Math.max(spent, cov);
     // дерево строками (ВГ 22.12): работы → ШРСК должна Стройке → за счёт ретритов и гостей / другие месяцы года (ВГ 22.12, мигр. 946)
@@ -415,7 +419,7 @@ function svSummary(u) {
             note: sv.complete ? '' : 'Проведётся 1-го числа следующего месяца.',
             detail: opsHtml(u, 'service') })}
         ${treeRow({ level: 2, key: 'sv-cov', label: 'За счёт ретритов и гостей', amount: cov, last: false, total: tot, color: C_COVER,
-            note: r.rate == null ? 'Занятых ночей в этом году ещё не было — ремонты ждут первых гостей.' : `= ${rateTxt} за номер в сутки × ${num(sv.room_nights)} ${plural(sv.room_nights, 'ночь', 'ночи', 'ночей')}. Ставка = все ремонты года ÷ занятые ночи.`,
+            note: r.rate == null ? 'Занятых ночей в этом году ещё не было — ремонты ждут первых гостей.' : `= ${rateTxt} за номер в сутки × ${num(sv.room_nights)} ${plural(sv.room_nights, 'ночь', 'ночи', 'ночей')}. ${r.final ? `Ставка окончательная за ${r.year} год.` : 'Ставка корректируется до 31 декабря, доли ретритов — вместе с ней.'}`,
             detail: rets.map(x => retreatRow(u, 'service', x, x.paid, cov)).join('')
                 + '<div class="text-xs opacity-60 px-2 mt-1">Здесь доли — от суммы ретритов и гостей.</div>' })}
         ${over ? treeRow({ level: 2, label: 'Излишек месяца', amount: -idle, last: true, total: tot, start: spent / tot * 100, color: C_IDLE,
