@@ -275,12 +275,17 @@ const Visas = (() => {
     // ==================== СРОКИ (952) ====================
     const day = v => v ? v.split('-').reverse().join('.') : '—';
     const left = v => Math.round((DateUtils.parseDate(v) - DateUtils.parseDate(today())) / 86400000);
+    const UNKNOWN = ['no_entry', 'no_type', 'no_visa', 'no_passport'];
     const DATE_GROUPS = [
         ['Срочно', r => r.issues.some(i => ISSUES[i][1])],
-        ['Скоро менять паспорт или сверить даты', r => r.issues.some(i => i === 'passport_year' || i === 'dates_differ')],
-        ['Сроки неизвестны', r => r.issues.some(i => i === 'no_visa' || i === 'no_passport')],
+        ['Нет обратного билета, скоро менять паспорт или сверить даты', r => r.issues.some(i => ['no_ticket', 'passport_year', 'dates_differ'].includes(i))],
+        ['Сроки неизвестны', r => r.issues.some(i => UNKNOWN.includes(i))],
         ['Всё в порядке', () => true]
     ];
+    const WHY = { visa: 'конец визы', 90: '90-й день', 180: '180 дней за год' };
+    const dayBefore = v => { const x = DateUtils.parseDate(v); x.setDate(x.getDate() - 1); return DateUtils.toISO(x); };
+    // Въезд не записан — считаем от заезда к нам, настоящий предел может быть только раньше
+    const guess = r => r.tourist && !r.entry_exact && r.limit_why !== 'visa';
 
     function datesHtml() {
         const rest = new Set(S.dates);
@@ -289,34 +294,98 @@ const Visas = (() => {
             return list.length ? `<h2 class="font-semibold mt-5 mb-2">${title} <span class="opacity-60">${list.length}</span></h2>
                 <div class="bg-base-100 rounded-lg divide-y divide-base-200">${list.map(dateRow).join('')}</div>` : '';
         }).join('');
-        return `<p class="text-sm opacity-80">Команда и волонтёры, кто живёт сейчас или заезжает в ближайшие 30 дней. Виза и регистрация — предупреждение за месяц, паспорт — за год.</p>${blocks || '<div class="bg-base-100 rounded-lg p-6 mt-4">Сейчас никого нет.</div>'}`;
+        return `<p class="text-sm opacity-80">Команда и волонтёры, кто живёт сейчас или заезжает в ближайшие 30 дней. О конце срока предупреждаем за месяц и ещё раз за 2 недели, о паспорте — за год. Есть обратный билет в пределах срока — предупреждения нет.</p>
+            <p class="text-sm opacity-80 mt-1">Туристическая виза: до 90 дней за въезд (день въезда — первый, выезжать лучше на 89-й) и до 180 дней за календарный год.</p>${blocks || '<div class="bg-base-100 rounded-lg p-6 mt-4">Сейчас никого нет.</div>'}`;
     }
 
     function dateRow(r) {
-        const n = r.visa_expiry ? left(r.visa_expiry) : null;
+        const n = r.limit_on ? left(r.limit_on) : null, has = i => r.issues.includes(i);
         const href = r.person_id ? `?id=${r.person_id}` : `../vaishnavas/person.html?id=${r.vaishnava_id}`;
-        const unknown = r.issues.includes('no_visa') || r.issues.includes('no_passport');
+        const label = i => i === 'visa_soon' ? (n <= 14 ? 'Осталось 2 недели или меньше' : 'Осталось меньше месяца') : ISSUES[i][0];
+        const line = r.issues.map(i => `<span class="${ISSUES[i][1] ? 'text-error font-medium' : ''}">⚠ ${label(i)}</span>`);
+        if (r.limit_why === '90' && r.flight_on === r.limit_on) line.push('<span>⚠ Билет на 90-й день, лучше на 89-й</span>');
         return `<div class="p-3 flex flex-wrap items-center gap-x-4 gap-y-1">
-            <div class="flex-1 min-w-[180px]"><a class="link font-medium" href="${href}">${e(r.who)}</a><div class="text-sm opacity-70">${e(r.category || '')}</div></div>
-            <div class="text-sm min-w-[150px]">Виза до ${day(r.visa_expiry)}${n === null ? '' : `<br><span class="opacity-70">${n >= 0 ? `осталось дней: ${n}` : `прошло дней: ${-n}`}</span>`}</div>
-            <div class="text-sm min-w-[150px]">Выезд ${day(r.check_out)}<br><span class="opacity-70">${r.flight_on ? `вылет ${day(r.flight_on)}` : r.has_ticket ? 'рейс указан' : 'рейса нет'}</span></div>
+            <div class="flex-1 min-w-[180px]"><a class="link font-medium" href="${href}">${e(r.who)}</a><div class="text-sm opacity-70">${e(r.category || '')}${r.tourist ? ' · туристическая виза' : ''}</div></div>
+            <div class="text-sm min-w-[190px]">${n === null ? 'Крайний день —' : `Крайний день ${day(r.limit_on)}<br><span class="opacity-70">${WHY[r.limit_why]}${guess(r) ? ' или раньше' : ''}, ${n >= 0 ? `осталось дней: ${n}` : `прошло дней: ${-n}`}</span>`}</div>
+            <div class="text-sm min-w-[150px]">Виза до ${day(r.visa_expiry)}${r.tourist ? `<br><span class="opacity-70">${r.entry_exact ? 'въезд' : 'у нас с'} ${day(r.entry_on)}</span>` : ''}</div>
+            <div class="text-sm min-w-[150px]">Выезд ${day(r.check_out)}<br><span class="opacity-70">${r.flight_on ? `билет на ${day(r.flight_on)}` : r.has_ticket ? 'рейс указан' : 'билета нет'}</span></div>
             <div class="text-sm min-w-[130px]">Паспорт до ${day(r.passport_expiry)}${r.registration_until ? `<br>FRRO до ${day(r.registration_until)}` : ''}</div>
-            <div class="text-sm w-full">${r.issues.map(i => `<span class="${ISSUES[i][1] ? 'text-error font-medium' : ''}">⚠ ${ISSUES[i][0]}</span>`).join(' · ')}
-                ${r.issues.some(i => ['visa_over', 'visa_soon', 'stay_over', 'flight_over', 'passport_over', 'passport_year'].includes(i)) || unknown ? `<button class="btn btn-xs btn-outline ml-1" data-act="date-msg" data-vid="${r.vaishnava_id}">Скопировать сообщение</button>` : ''}</div></div>`;
+            <div class="text-sm w-full">${line.join(' · ')}
+                <button class="btn btn-xs btn-outline ml-1" data-act="trips" data-vid="${r.vaishnava_id}">Въезд и билет</button>
+                ${dateLines(r).length ? `<button class="btn btn-xs btn-outline" data-act="date-msg" data-vid="${r.vaishnava_id}">Скопировать сообщение</button>` : ''}</div></div>`;
+    }
+
+    function dateLines(r) {
+        const has = i => r.issues.includes(i), lines = [], tour = r.limit_why !== 'visa';
+        if (has('visa_over') && guess(r)) lines.push(`• по туристической визе можно быть в Индии до 90 дней подряд. Живёте у нас с ${day(r.entry_on)}, это уже больше. Напишите мне, пожалуйста, сегодня, выезжали ли вы из Индии и когда въехали снова`);
+        else if (has('visa_over')) lines.push(`• ${tour ? 'срок пребывания по туристической визе' : 'срок вашей визы'} закончился ${day(r.limit_on)}. Напишите мне, пожалуйста, сегодня`);
+        else if (['visa_soon', 'stay_over', 'flight_over'].some(has)) {
+            lines.push(!tour ? `• ваша виза действует до ${day(r.limit_on)}`
+                : r.limit_why === '90' ? `• по туристической визе можно быть в Индии до 90 дней подряд. Ваш 90-й день — ${day(r.limit_on)}${guess(r) ? ' или раньше' : ''}, выезжать лучше не позже ${day(dayBefore(r.limit_on))}`
+                : `• по туристической визе можно быть в Индии до 180 дней за календарный год. Ваш последний день — ${day(r.limit_on)}`);
+        }
+        if (has('stay_over')) lines.push(`• выезд у нас записан на ${day(r.check_out)}, это позже`);
+        if (has('flight_over')) lines.push(`• билет записан на ${day(r.flight_on || r.check_out)}, это позже`);
+        if (has('no_ticket')) lines.push('• обратного билета у нас не записано. Пришлите, пожалуйста, дату и рейс');
+        if (has('no_entry') && !(has('visa_over') && guess(r))) lines.push('• напишите, пожалуйста, какого числа вы въехали в Индию');
+        if (has('passport_over')) lines.push(`• загранпаспорт закончился ${day(r.passport_expiry)}`);
+        if (has('passport_year')) lines.push(`• загранпаспорт действует до ${day(r.passport_expiry)}, осталось меньше года. Его пора менять`);
+        const photo = [has('no_passport') && 'загранпаспорта', (has('no_visa') || has('no_type')) && 'визы'].filter(Boolean);
+        if (photo.length) lines.push(`• пришлите, пожалуйста, фото ${photo.join(' и ')}`);
+        return lines;
     }
 
     function dateMessage(r) {
-        const has = i => r.issues.includes(i), lines = [];
-        if (has('visa_over')) lines.push(`• ваша виза закончилась ${day(r.visa_expiry)}. Напишите мне, пожалуйста, сегодня`);
-        else if (has('visa_soon') || has('stay_over') || has('flight_over')) lines.push(`• ваша виза действует до ${day(r.visa_expiry)}`);
-        if (has('stay_over')) lines.push(`• выезд у нас записан на ${day(r.check_out)}, это позже конца визы`);
-        if (has('flight_over')) lines.push(`• вылет записан на ${day(r.flight_on)}, это позже конца визы`);
-        if (has('no_ticket')) lines.push('• обратного билета у нас не записано. Пришлите, пожалуйста, дату и рейс');
-        if (has('passport_over')) lines.push(`• загранпаспорт закончился ${day(r.passport_expiry)}`);
-        if (has('passport_year')) lines.push(`• загранпаспорт действует до ${day(r.passport_expiry)}, осталось меньше года. Его пора менять`);
-        if (has('no_visa') || has('no_passport')) lines.push(`• пришлите, пожалуйста, фото ${[has('no_passport') && 'загранпаспорта', has('no_visa') && 'визы'].filter(Boolean).join(' и ')}: срока у нас нет`);
-        const plan = !has('visa_over') && (has('visa_soon') || has('stay_over') || has('flight_over'));
-        return `Харе Кришна! Примите, пожалуйста, мои поклоны.\n\n🛂 Сроки документов\n${lines.join('\n')}${plan ? '\n\nНапишите, пожалуйста, что вы планируете: продлевать визу или выезжать до этой даты.' : ''}`;
+        const plan = !r.issues.includes('visa_over') && r.issues.some(i => ['visa_soon', 'stay_over', 'flight_over'].includes(i));
+        return `Харе Кришна! Примите, пожалуйста, мои поклоны.\n\n🛂 Сроки документов\n${dateLines(r).join('\n')}${plan ? '\n\nНапишите, пожалуйста, что вы планируете.' : ''}`;
+    }
+
+    // Въезды в Индию и обратный билет (953)
+    async function openTrips(vid) {
+        const r = S.dates.find(x => x.vaishnava_id === vid);
+        const { data, error } = await Layout.db.from('visa_trips').select('*').eq('vaishnava_id', vid).order('entered_on');
+        if (error) { Layout.handleError(error, 'Въезды'); return; }
+        const d = $('visaTrips'), cell = (t, k, label) => `<label class="form-control"><span class="label-text text-sm mb-1">${label}</span>
+            <input type="date" class="input input-bordered input-sm w-full" data-trip="${k}" value="${t[k] || ''}"></label>`;
+        $('visaTripsWho').textContent = r.who;
+        $('visaTripsRows').innerHTML = [...data, {}].map((t, i) => `<div class="border border-base-300 rounded-lg p-3" data-trip-id="${t.id || ''}">
+            ${t.id ? '' : `<div class="text-sm font-medium mb-2">${i ? 'Новый въезд' : 'Последний въезд'}</div>`}
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">${cell(t, 'entered_on', 'Въехал')}${cell(t, 'left_on', 'Выехал')}${cell(t, 'ticket_on', 'Обратный билет на')}</div>
+            ${t.id ? `<button type="button" class="btn btn-xs btn-ghost text-error mt-2" data-trip-del>Удалить въезд</button>` : ''}</div>`).join('');
+        $('visaTripsErr').textContent = '';
+        $('visaTripsRows').onclick = ev => {
+            const box = ev.target.closest('[data-trip-del]')?.closest('[data-trip-id]');
+            if (box) { box.dataset.del = '1'; box.hidden = true; }
+        };
+        $('visaTripsSave').onclick = () => saveTrips(vid);
+        d.showModal();
+    }
+
+    async function saveTrips(vid) {
+        const err = m => { $('visaTripsErr').textContent = m; }, del = [], rows = [];
+        for (const box of $('visaTripsRows').querySelectorAll('[data-trip-id]')) {
+            if (box.dataset.del) { del.push(box.dataset.tripId); continue; }
+            const t = { vaishnava_id: vid };
+            box.querySelectorAll('[data-trip]').forEach(i => { t[i.dataset.trip] = i.value || null; });
+            if (box.dataset.tripId) t.id = box.dataset.tripId;
+            else if (!t.entered_on && !t.left_on && !t.ticket_on) continue;
+            if (!t.entered_on) return err('Укажите дату въезда в Индию.');
+            if (t.entered_on > today()) return err('Дата въезда ещё не наступила.');
+            if (t.left_on && t.left_on < t.entered_on) return err('Выезд раньше въезда.');
+            if (t.ticket_on && t.ticket_on < t.entered_on) return err('Билет раньше въезда.');
+            rows.push(t);
+        }
+        rows.sort((a, b) => a.entered_on.localeCompare(b.entered_on));
+        if (rows.some((t, i) => i && (t.entered_on === rows[i - 1].entered_on || !rows[i - 1].left_on || rows[i - 1].left_on > t.entered_on)))
+            return err('Въезды пересекаются: у прежнего въезда укажите, когда человек выехал.');
+        const db = Layout.db, btn = $('visaTripsSave'); btn.disabled = true;
+        const res = [];
+        if (del.length) res.push(await db.from('visa_trips').delete().in('id', del));
+        for (const { id, ...t } of rows) res.push(id ? await db.from('visa_trips').update(t).eq('id', id) : await db.from('visa_trips').insert(t));
+        btn.disabled = false;
+        const bad = res.find(x => x.error);
+        if (bad) { Layout.handleError(bad.error, 'Въезды'); return; }
+        $('visaTrips').close(); await load(); render(); Layout.showNotification('Сохранено', 'success');
     }
 
     // ==================== АНКЕТЫ ПО ССЫЛКЕ (951) ====================
@@ -670,6 +739,7 @@ ${kind === 'visa' ? '• загранпаспорт и внутренний па
                 await load(); open(null);
             }); break;
             case 'date-msg': copy(dateMessage(S.dates.find(r => r.vaishnava_id === b.dataset.vid))); break;
+            case 'trips': openTrips(b.dataset.vid); break;
             case 'form-link': copy(formUrl(b.dataset.kind)); break;
             case 'form-msg': copy(formMessage(b.dataset.kind)); break;
             case 'form-code':

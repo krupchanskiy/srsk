@@ -33,6 +33,16 @@
     <div id="visaPane"><div class="skeleton h-24 w-full"></div></div>
 </main>
 
+<dialog id="visaTrips" class="modal"><div class="modal-box max-w-2xl">
+    <h2 class="font-bold text-lg">Въезд в Индию и билет</h2>
+    <p id="visaTripsWho" class="mb-2"></p>
+    <p class="text-sm opacity-80 mb-3">Дата въезда — по штампу в паспорте. Для 180 дней в году запишите и прежние въезды этого года.</p>
+    <div id="visaTripsRows" class="space-y-3"></div>
+    <p id="visaTripsErr" class="text-error text-sm mt-2" role="alert"></p>
+    <div class="modal-action"><form method="dialog"><button class="btn">Отмена</button></form>
+        <button id="visaTripsSave" class="btn btn-primary">Сохранить</button></div>
+</div></dialog>
+
 <div id="footer-placeholder"></div>
 
 <script src="../js/config.js?v=5"></script>
@@ -41,8 +51,8 @@
 <script src="../js/utils.js?v=23"></script>
 <script src="../js/date-utils.js?v=5"></script>
 <script src="../js/layout.js?v=141"></script>
-<script src="../js/visa-common.js?v=1"></script>
-<script src="../js/pages/visas.js?v=2"></script>
+<script src="../js/visa-common.js?v=2"></script>
+<script src="../js/pages/visas.js?v=3"></script>
 <script>
     async function init() {
         await Layout.init({ module: 'finance', menuId: 'fin_visas', itemId: 'fin_visas' });
