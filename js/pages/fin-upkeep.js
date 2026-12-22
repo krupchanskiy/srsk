@@ -411,7 +411,7 @@ function svSummary(u) {
             <div class="text-sm opacity-70 pt-1">Обслуживание, ${e(mLabel(u.month))} · проценты — от всех работ, строки нажимаются</div>
             ${hint('Как делятся работы', how)}</div>
         ${treeRow({ label: 'Работы мастеров', amount: spent, total: tot, color: C_CONSTR, strong: true,
-            parts: [{ label: 'Труд', amount: sv.labor, color: '#b4b2a9' }, { label: 'Расходники', amount: sv.mat, color: '#d3d1c7' }], note: `= труд ${inr(sv.labor)} + расходники ${inr(sv.mat)}. Список работ — ниже.` })}
+            parts: [{ label: 'Труд', amount: sv.labor, color: '#b4b2a9' }, { label: 'Расходники', amount: sv.mat, color: '#d3d1c7' }], note: `= труд ${inr(sv.labor)} + расходники ${inr(sv.mat)}. Список работ — на вкладке «Где чинили».` })}
         ${treeRow({ level: 1, key: 'sv-ops', label: 'ШРСК — должна Стройке', amount: spent, last: true, total: tot, color: '#ef4444', strong: true,
             note: sv.complete ? '' : 'Проведётся 1-го числа следующего месяца.',
             detail: opsHtml(u, 'service') })}
@@ -550,18 +550,23 @@ async function drawCharts() {
 // ==================== ОТРИСОВКА ====================
 function render() {
     document.querySelectorAll('#upkTabs [data-upk-tab]').forEach(a => a.classList.toggle('tab-active', a.dataset.upkTab === st.tab));
+    // «Где чинили» (ВГ 22.12) — только у Обслуживания
+    if (st.view === 'where' && st.tab !== 'service') st.view = 'summary';
+    document.querySelectorAll('[data-upk-view="where"]').forEach(a => { a.hidden = st.tab !== 'service'; });
     document.querySelectorAll('[data-upk-view]').forEach(a => a.classList.toggle('tab-active', a.dataset.upkView === st.view));
     ['electricity', 'service', 'hired'].forEach(k => { $('upk-' + k).hidden = k !== st.tab; });
     $('upkPeriod').innerHTML = periodHtml();
     fillPeriodSelects();
     // задачи мастеров — за выбранный месяц
     window.FinMaintenance?.setPeriod(st.month, monthEnd(st.month));
-    $('upkTasks').hidden = st.isSuper && st.view !== 'summary';
+    $('upkTasks').hidden = st.isSuper && st.view !== 'where';
+    $('upkServiceSummary').hidden = st.view === 'where';
     if (!st.isSuper) return;
     const u = st.data[st.month];
     if (!u) { $('upkTotal').innerHTML = noData('Не удалось загрузить месяц.'); return; }
     $('upkTotal').innerHTML = totalHtml(u);
     const box = { electricity: 'upkElectricity', service: 'upkServiceSummary', hired: 'upkHired' }[st.tab];
+    if (st.view === 'where') return;   // задачи по местам рисует fin-maintenance.js
     if (st.view === 'summary') $(box).innerHTML = ({ electricity: elSummary, service: svSummary, hired: hiredSummary })[st.tab](u);
     else if (st.view === 'months') $(box).innerHTML = ({ electricity: elMonths, service: svMonths, hired: hiredMonths })[st.tab]();
     else { $(box).innerHTML = chartsHtml(); drawCharts(); }

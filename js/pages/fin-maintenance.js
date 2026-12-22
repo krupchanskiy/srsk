@@ -47,6 +47,7 @@ const areaLabel = code => {
 const EMBED = !!document.getElementById('upkServiceSummary');
 let tasks = [];             // все задачи с 27.11
 let section = 'summary';
+let range = 'month';        // «Где чинили»: выбранный месяц или весь срок с 27.11 (ВГ 22.12)
 let step = 'month';
 const open = new Set();     // раскрытые места / задачи / мастера
 const tableOpen = new Map(); // место → номер столбца или 'all'
@@ -58,7 +59,7 @@ function normalize(x) {
     const mat = Number(x.expensesTotal) || 0;
     return {
         id: x.id, code: x.code || '', title: x.title || '',
-        area: x.area || '—', assignee: x.assignee || '', co: x.coAssignee || '',
+        area: x.area || '—', kind: x.workCategory || '—', assignee: x.assignee || '', co: x.coAssignee || '',
         workers: x.workers || 1, hours: Number(x.workHours) || 0, personHours: Number(x.personHours) || 0,
         hoursSource: x.hoursSource, status: x.status,
         day: istDay(x.doneAt || x.verifiedAt || x.startedAt || x.createdAt),
@@ -109,6 +110,19 @@ function bucketsBetween(from, to) {
     return out;
 }
 
+// номер комнаты — по названию задачи («в комнате 13», «в 21 номере», «room 5»): у Дины отдельного поля нет
+const ROOM_AREAS = new Set(['GUEST_HOUSE', 'ASHRAM', 'COTTAGE_1', 'COTTAGE_2', 'APPARTMENTS']);
+function roomOf(title) {
+    const t = String(title || '').toLowerCase();
+    const m = t.match(/(?:комнат[а-яё]*|номер[а-яё]*|room|№)\s*№?\s*(\d{1,3})(?![\d.,])/) || t.match(/(?:^|[^\d])(\d{1,3})\s*(?:-?[а-яё]{1,2}\s+)?(?:комнат|номер)/);
+    return m ? m[1] : null;
+}
+// вид работы — поле workCategory у Дины (ВГ 22.12: «на что больше всего вызывают»)
+const KINDS = { water: 'Водопровод и вода', electric: 'Электрика', construction: 'Строительные работы', doors_windows: 'Двери и окна',
+    it: 'Интернет и связь', cleaning: 'Уборка', other: 'Другое' };
+const kindLabel = k => k === '—' ? 'Вид не указан' : (KINDS[k] || k);
+const roomLabel = key => { const [a, n] = key.split('|'); return `${areaLabel(a)} · № ${n}`; };
+
 // ---------- расчёт ----------
 const sum = (list, f) => list.reduce((a, x) => a + x[f], 0);
 function groupBy(list, keyFn) {
@@ -118,7 +132,8 @@ function groupBy(list, keyFn) {
         .sort((a, b) => b.total - a.total);
 }
 function compute() {
-    const from = $('mntFrom').value || SINCE, to = $('mntTo').value || todayIso();
+    const whole = EMBED && (range === 'all' || section !== 'summary');
+    const from = whole ? SINCE : ($('mntFrom').value || SINCE), to = whole ? todayIso() : ($('mntTo').value || todayIso());
     const inPeriod = tasks.filter(x => x.day && x.day >= from && x.day <= to);
     const ours = inPeriod.filter(x => x.area !== 'FACTORY');
     const factory = inPeriod.filter(x => x.area === 'FACTORY');
@@ -132,6 +147,9 @@ function compute() {
         hours: sum(ours, 'personHours'),
         laborCells: cells(ours, 'labor'), matCells: cells(ours, 'mat'), totalCells: cells(ours, 'total'),
         masters: groupBy(ours, x => x.assignee || '—'),
+        kinds: groupBy(ours, x => x.kind),
+        rooms: groupBy(ours.filter(x => roomOf(x.title)), x => `${x.area}|${roomOf(x.title)}`),
+        noRoom: ours.filter(x => ROOM_AREAS.has(x.area) && !roomOf(x.title)).length,
         months: bucketsBetween(from, to).length
     };
 }
@@ -162,7 +180,6 @@ function taskRow(x) {
 const taskList = rows => `<div class="ml-4 mb-2">${[...rows].sort((a, b) => (b.day || '').localeCompare(a.day || '')).map(taskRow).join('')}</div>`;
 
 function render() {
-    if (EMBED) section = 'summary';
     const d = compute();
     const box = $('mntContent');
     const avg = d.months > 1 ? ` · ${e(tr('mnt_avg_month', 'в среднем за месяц'))}: ${inr(d.total / d.months)}` : '';
@@ -193,6 +210,36 @@ function render() {
     let body = '';
     if (!d.ours.length) {
         body = `<div class="bg-base-100 rounded-xl shadow-sm p-6 text-center opacity-60">${e(tr('mnt_empty', 'За этот период задач поддержания нет'))}</div>`;
+    } else if (section === 'summary' && EMBED) {
+        const tint = c => `color-mix(in srgb, ${c} 45%, white)`;
+        const plural = (n, a, b, c) => { const m = n % 100, k = n % 10; return m > 10 && m < 20 ? c : k === 1 ? a : k >= 2 && k <= 4 ? b : c; };
+        const lines = (groups, prefix, label, color) => groups.map((g, i) => {
+            const on = open.has(prefix + g.key);
+            const share = d.total ? g.total / d.total : 0;
+            const n = g.rows.length;
+            return `<div class="px-2 py-1.5 rounded-lg cursor-pointer hover:bg-base-200 ${on ? 'bg-base-200' : ''}" data-mnt-open="${e(prefix + g.key)}">
+                <div class="grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,17rem)_minmax(0,1fr)_7.5rem] gap-x-3 gap-y-1 items-center text-sm">
+                    <span class="min-w-0 flex items-baseline gap-1">${arrow(on)}<span class="min-w-0 truncate ${on ? 'font-semibold' : ''}">${e(label(g.key))}</span></span>
+                    <span class="font-mono whitespace-nowrap font-semibold text-right sm:order-last">${inr(g.total)}</span>
+                    <div class="col-span-2 sm:col-span-1 relative h-8 rounded-md bg-base-200 overflow-hidden ml-4 sm:ml-0" title="${e(tr('mnt_labor_short', 'труд'))} ${inr(g.labor)} · ${e(tr('mnt_mat_short', 'расходники'))} ${inr(g.mat)}">
+                        <div class="absolute inset-y-0 left-0 rounded-md" style="width:${Math.max(share * 100, 0.8).toFixed(1)}%;background:${tint(color || CHART_COLORS[i % CHART_COLORS.length])}"></div>
+                        <span class="relative h-full flex items-center px-2 text-xs whitespace-nowrap text-gray-800">${n} ${plural(n, 'задача', 'задачи', 'задач')} · ${Math.round(share * 100)} %</span>
+                    </div>
+                </div>
+            </div>${on ? taskList(g.rows) : ''}`;
+        }).join('');
+        const card = (title, inner, foot) => `<div class="bg-base-100 rounded-xl shadow-sm p-3">
+            <div class="text-xs uppercase tracking-wide opacity-60 px-2 mb-1">${e(title)}</div>${inner}${foot ? `<div class="text-xs opacity-60 px-2 mt-1">${foot}</div>` : ''}</div>`;
+        const roomsHtml = d.rooms.length ? lines(d.rooms, 'r:', roomLabel, '#f59e0b')
+            : `<div class="text-sm opacity-60 px-2 py-2">${e(tr('mnt_rooms_none', 'Ни в одной задаче не назван номер'))}</div>`;
+        body = `<div class="grid gap-3">
+            ${card(tr('mnt_by_area', 'По местам'), lines(d.areas, 'a:', areaLabel))}
+            ${card('По видам работ', lines(d.kinds, 'k:', kindLabel),
+                d.kinds.some(g => g.key === '—') ? 'Вид работы ставят в системе Дины; где не поставили — «Вид не указан».' : '')}
+            ${card(tr('mnt_by_room', 'По номерам'), roomsHtml,
+                `Номер берётся из названия задачи («в комнате 13», «в 21 номере»).${d.noRoom ? ` В ${d.noRoom} ${plural(d.noRoom, 'задаче', 'задачах', 'задачах')} по жилым корпусам номер не назван — они только в «По местам».` : ''}`)}
+            ${card(tr('mnt_by_master', 'По мастерам'), lines(d.masters, 'm:', k => k === '—' ? tr('mnt_no_master', 'Без мастера') : k, '#9ca3af'))}
+        </div>`;
     } else if (section === 'summary') {
         const lines = (groups, prefix, label) => groups.map(g => {
             const on = open.has(prefix + g.key);
@@ -265,7 +312,16 @@ function render() {
     }
 
     if (EMBED) {
-        box.innerHTML = `<div class="text-sm opacity-70 mb-2">${d.ours.length} ${e(tr('mnt_tasks', 'задач'))} · ${inr(d.total)} · ${e(tr('mnt_base_hint', 'Труд — по расчёту системы Дины (средняя ставка), расходники — реальные покупки. Месяц — по дате выполнения задачи. Считается с 27.11.2026'))}</div>${factoryCard}${body}`;
+        const secs = [['summary', 'Места, виды работ, номера, мастера'], ['table', tr('dacc_an_sec_table', 'По месяцам')], ['charts', tr('cost_section_charts', 'Графики')]];
+        const rangeBtn = (r, label) => `<button class="btn btn-sm join-item ${range === r ? 'btn-active' : ''}" data-mnt-range="${r}">${e(label)}</button>`;
+        box.innerHTML = `<div class="flex flex-wrap items-center gap-3 mb-3">
+                <div role="tablist" class="tabs tabs-boxed tabs-sm w-fit">${secs.map(([id, label]) =>
+                    `<a role="tab" class="tab ${id === section ? 'tab-active' : ''}" data-mnt-section="${id}">${e(label)}</a>`).join('')}</div>
+                ${section === 'summary' ? `<div class="join">${rangeBtn('month', 'За месяц')}${rangeBtn('all', 'Весь срок, с 27.11')}</div>`
+                    : `<div class="join">${stepBtn('month', 'cost_step_month', 'Месяц')}${stepBtn('quarter', 'cost_step_quarter', 'Квартал')}${stepBtn('year', 'cost_step_year', 'Год')}</div>`}
+            </div>
+            <div class="text-sm opacity-70 mb-2">${e(fmtDay(d.from))} — ${e(fmtDay(d.to))} · ${d.ours.length} ${e(tr('mnt_tasks', 'задач'))} · ${inr(d.total)} · ${e(tr('mnt_base_hint', 'Труд — по расчёту системы Дины (средняя ставка), расходники — реальные покупки. Месяц — по дате выполнения задачи. Считается с 27.11.2026'))}</div>${body}`;
+        if (section === 'charts' && d.ours.length) drawCharts(d);
         return;
     }
     box.innerHTML = `${kpis}
@@ -357,13 +413,14 @@ async function init() {
         render();
     }));
     $('mntContent').addEventListener('click', ev => {
-        const el = ev.target.closest('[data-mnt-open],[data-mnt-section],[data-mnt-step],[data-mnt-cell]');
+        const el = ev.target.closest('[data-mnt-open],[data-mnt-section],[data-mnt-step],[data-mnt-cell],[data-mnt-range]');
         if (!el) return;
         ev.stopPropagation();
         if (el.dataset.mntOpen) {
             const k = el.dataset.mntOpen;
             open.has(k) ? open.delete(k) : open.add(k);
-        } else if (el.dataset.mntSection) section = el.dataset.mntSection;
+        } else if (el.dataset.mntSection) { section = el.dataset.mntSection; tableOpen.clear(); }
+        else if (el.dataset.mntRange) { range = el.dataset.mntRange; open.clear(); }
         else if (el.dataset.mntStep) { step = el.dataset.mntStep; tableOpen.clear(); }
         else {
             const [k, i] = el.dataset.mntCell.split('|');
