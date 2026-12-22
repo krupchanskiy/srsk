@@ -84,7 +84,12 @@ function barRow({ key, label, sub, amount, total, color, detail, note, children,
 }
 // дерево строками (ВГ 22.12, вариант 2): у каждой части полоса стоит на своём месте в общем счёте (start — с какого % начинается),
 // уровень — отступ с линией; проценты всегда от общего итога, раскрытие — прямо под строкой
-function treeRow({ key, level = 0, label, amount, total, start = 0, color, note, detail, strong, last, parentLast = true }) {
+// части внутри одной полосы (ВГ 22.12: труд / расходники оттенками серого), граница — белая черта
+const partsBar = (parts, total) => `<div class="absolute inset-0 flex">${parts.filter(x => Number(x.amount) > 0).map((x, i) => {
+    const w = total ? Number(x.amount) / total * 100 : 0;
+    return `<div class="flex items-center px-2 text-xs whitespace-nowrap overflow-hidden text-gray-800 ${i ? 'border-l-2 border-white' : ''}" style="width:${w.toFixed(2)}%;background:${x.color}" title="${e(x.label)}: ${inr(x.amount)}">${w >= 12 ? e(x.label) + ' ' : ''}${Math.round(w)} %</div>`;
+}).join('')}</div>`;
+function treeRow({ key, level = 0, label, amount, total, start = 0, color, note, detail, strong, last, parentLast = true, parts }) {
     const on = key && st.open.has(key);
     const w = total ? Number(amount) / total * 100 : 0;
     // ветки ├─ └─ (ВГ 22.12, вид Б): last — последний у родителя; у внуков │ продолжает ветку родителя, если он не последний
@@ -98,8 +103,8 @@ function treeRow({ key, level = 0, label, amount, total, start = 0, color, note,
             <span class="min-w-0 flex items-center gap-1 pl-2 self-stretch">${branch}${key ? arrow(on) : ''}<span class="min-w-0 ${strong || on ? 'font-semibold' : ''}">${label}</span></span>
             <span class="font-mono whitespace-nowrap text-right sm:order-last ${strong ? 'font-bold' : 'font-semibold'}">${inr(amount)}</span>
             <div class="col-span-2 sm:col-span-1 relative h-8 rounded-md bg-base-200 overflow-hidden ml-2 sm:ml-0">
-                <div class="absolute inset-y-0 rounded-md" style="left:${Math.min(start, 100).toFixed(2)}%;width:${Math.min(Math.max(w, 0.8), 100 - Math.min(start, 99)).toFixed(2)}%;background:${tint(color)}"></div>
-                <span class="absolute inset-y-0 flex items-center px-2 text-xs whitespace-nowrap text-gray-800" style="left:${Math.min(start, 85).toFixed(2)}%">${Math.round(w)} %</span>
+                ${parts ? partsBar(parts, total) : `<div class="absolute inset-y-0 rounded-md" style="left:${Math.min(start, 100).toFixed(2)}%;width:${Math.min(Math.max(w, 0.8), 100 - Math.min(start, 99)).toFixed(2)}%;background:${tint(color)}"></div>
+                <span class="absolute inset-y-0 flex items-center px-2 text-xs whitespace-nowrap text-gray-800" style="left:${Math.min(start, 85).toFixed(2)}%">${Math.round(w)} %</span>`}
             </div>
         </div>
         ${note ? `<div class="text-xs opacity-70 mt-1 leading-relaxed pl-6" ${level ? `style="padding-left:${level * 1.4 + 1.1}rem"` : ''}>${note}</div>` : ''}
@@ -405,7 +410,8 @@ function svSummary(u) {
         <div class="flex flex-wrap items-start justify-between gap-2 mb-2">
             <div class="text-sm opacity-70 pt-1">Обслуживание, ${e(mLabel(u.month))} · проценты — от всех работ, строки нажимаются</div>
             ${hint('Как делятся работы', how)}</div>
-        ${treeRow({ label: 'Работы мастеров', amount: spent, total: tot, color: C_CONSTR, strong: true, note: `= труд ${inr(sv.labor)} + расходники ${inr(sv.mat)}. Список работ — ниже.` })}
+        ${treeRow({ label: 'Работы мастеров', amount: spent, total: tot, color: C_CONSTR, strong: true,
+            parts: [{ label: 'Труд', amount: sv.labor, color: '#b4b2a9' }, { label: 'Расходники', amount: sv.mat, color: '#d3d1c7' }], note: `= труд ${inr(sv.labor)} + расходники ${inr(sv.mat)}. Список работ — ниже.` })}
         ${treeRow({ level: 1, key: 'sv-ops', label: 'ШРСК — должна Стройке', amount: spent, last: true, total: tot, color: '#ef4444', strong: true,
             note: sv.complete ? '' : 'Проведётся 1-го числа следующего месяца.',
             detail: opsHtml(u, 'service') })}
