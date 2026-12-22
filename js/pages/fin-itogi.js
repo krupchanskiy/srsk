@@ -197,7 +197,7 @@ function utilWarn(m, hasBill) {
         ${hasBill ? 'Вода, насос и интернет будут считаться позже по образцу электричества.' : 'Электричество встанет само, когда придёт счёт DVVNL (страница «Поддержание ШРСК»).'}</div>`;
 }
 
-// «Поддержание ШРСК» (935): потрачено / покрыто гостями / из накоплений; наёмные рабочие — «в т.ч.», не в итог
+// «Поддержание ШРСК» (935): потрачено / за счёт ретритов и гостей / за счёт ШРСК; наёмные рабочие — «в т.ч.», не в итог
 async function loadUpkeep(m) {
     if (st.upkeep[m] !== undefined) return st.upkeep[m];
     const { data, error } = await Layout.db.rpc('fin_upkeep_month', { p_month: m });
@@ -221,7 +221,7 @@ function upkeepHtml(m, u) {
             <h2 class="flex items-center gap-2">Поддержание ШРСК <span class="num c-out">${fmt(total)}</span>
                 <a href="maintenance.html#help" class="btn btn-ghost btn-xs btn-circle no-print" title="Как считается">?</a></h2>
             <div class="overflow-x-auto"><table class="table table-sm">
-                <thead><tr><th></th><th class="text-right">Потрачено</th><th class="text-right">Покрыто ретритами и гостями</th><th class="text-right">Из накоплений (простой)</th></tr></thead>
+                <thead><tr><th></th><th class="text-right">Потрачено</th><th class="text-right">За счёт ретритов и гостей</th><th class="text-right">За счёт ШРСК</th></tr></thead>
                 <tbody>
                     ${line('Электричество — доля ШРСК', elOk, el.shrsk, Number(el.guest) + Number(el.base_paid), el.idle,
                         elOk ? `счёт ${fmt(el.bill.amount)}, Стройка и Завод — ${fmt(el.construction)}` : '')}

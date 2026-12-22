@@ -174,11 +174,10 @@ function upkeepBlock(netBefore, count) {
             ${off.length ? `<div class="text-xs text-warning mb-1">Ретрит не учитывается в ${off.join(' и ')} — галочка в карточке ретрита снята</div>` : ''}
             ${missing.length ? `<div class="text-xs text-warning mb-1">⚠ Нет счёта за свет: ${missing.join(', ')} — электричество за эти месяцы не посчитано (это не ноль)</div>` : ''}
             <div class="overflow-x-auto"><table class="table table-sm"><tbody>
-                ${row('Электричество — прямой расход ретрита', direct, '40 % дневного счёта × заполненность, по его номерам')}
-                ${row('Электричество — база ШРСК, оплачено ретритом', base, 'его доля базы 30 % (кухня, храм, команда) за его номера')}
+                ${row('Электричество — за счёт ретрита', direct + base, `его номера и дни: счёт гостей ${money(direct)} + его часть 30 % ШРСК ${money(base)}`)}
                 ${u.service_any
-                    ? row('Обслуживание — оплачено ретритом', service, (u.service_final ? 'ставка года окончательная' : 'ставка предварительная — уточнится после 31 декабря') + ' × его номеро-ночи')
-                    : `<tr><td class="tbl-lvl-1 text-sm">Обслуживание — оплачено ретритом<div class="text-xs opacity-60">считается с 27.11.2026 (запуск системы Дины)</div></td><td class="text-right text-sm opacity-60">нет данных</td></tr>`}
+                    ? row('Обслуживание — за счёт ретрита', service, (u.service_final ? 'ставка года окончательная' : 'ставка предварительная — уточнится после 31 декабря') + ' × его номеро-ночи')
+                    : `<tr><td class="tbl-lvl-1 text-sm">Обслуживание — за счёт ретрита<div class="text-xs opacity-60">считается с 27.11.2026 (запуск системы Дины)</div></td><td class="text-right text-sm opacity-60">нет данных</td></tr>`}
                 <tr class="font-semibold border-t-2 border-base-300"><td>Доля в Поддержании ШРСК</td><td class="text-right font-mono text-error">${money(share)}</td></tr>
             </tbody></table></div>
             <div class="grid sm:grid-cols-2 gap-2 mt-2 text-sm">
