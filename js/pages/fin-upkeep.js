@@ -292,7 +292,9 @@ function elSummary(u) {
         </div>
         <div class="text-xs opacity-70 mt-1">Между ними — по числу занятых номеров.</div>
         <div class="font-semibold mt-3 mb-1">Почему часть — за счёт ШРСК</div>
-        <div>${idleWhy}</div>`;
+        <div>${idleWhy}</div>
+        <div class="font-semibold mt-3 mb-1">Почему «ШРСК должна Стройке»</div>
+        <div>Счёт DVVNL оплачивает Стройка и выставляет ШРСК его долю — ШРСК её возмещает.</div>`;
     // дерево строками (ВГ 22.12): счёт → Стройка и Завод / ШРСК → за счёт ретритов и гостей / за счёт ШРСК
     const cs = Number(el.construction);
     const top = `<div class="bg-base-100 rounded-xl shadow-sm p-4 mb-3">
@@ -303,7 +305,7 @@ function elSummary(u) {
             note: `Пени ${inr2(el.bill.penalty)} — на Стройке, не делятся. Период счёта ${dShort(el.bill.period_from)}–${dShort(el.bill.period_to)}, ${el.days} дн., в день ${inr2(el.daily)}.` })}
         ${treeRow({ level: 1, label: 'Стройка и Завод', amount: cs, last: false, total: bill, color: C_CONSTR, note: `= 70 % − счёт гостей ${gPct} %` })}
         ${treeRow({ level: 1, key: 'el-ops', label: 'ШРСК — должна Стройке', amount: shrsk, last: true, total: bill, start: cs / bill * 100, color: '#ef4444', strong: true,
-            note: `= 30 % (${inr(base)}) + счёт гостей ${gPct} % (${inr(guest)}). Счёт оплатила Стройка, поэтому вся доля ШРСК — долг ШРСК перед Стройкой.`,
+            note: `= 30 % (${inr(base)}) + счёт гостей ${gPct} % (${inr(guest)})`,
             detail: opsHtml(u, 'electricity') })}
         ${treeRow({ level: 2, key: 'el-cov', label: 'За счёт ретритов и гостей', amount: cov, last: false, total: bill, start: cs / bill * 100, color: C_COVER,
             note: 'Берут на себя те дни и те номера, которые они занимают.',
@@ -389,6 +391,8 @@ function svSummary(u) {
         <div class="mt-2">Каждый ретрит и гость платит ставку за свои ночи — когда бы ни случилась поломка.</div>
         <div class="font-semibold mt-3 mb-1">Почему часть — за счёт ШРСК</div>
         <div>${idleWhy}</div>
+        <div class="font-semibold mt-3 mb-1">Почему «ШРСК должна Стройке»</div>
+        <div>Работы делают мастера Стройки, Стройка выставляет их ШРСК — ШРСК возмещает все работы месяца.</div>
         <div class="text-xs opacity-70 mt-2">${r.final ? `Ставка окончательная за ${r.year} год.` : `Ставка предварительная: траты с 27.11 ${inr(r.spent)} ÷ (30 × ${r.days || 0} дн.) по ${r.asof ? dShort(r.asof) : '—'}; после 31 декабря станет окончательной.`}</div>`;
     const over = idle < 0;
     const tot = Math.max(spent, cov);
@@ -399,7 +403,7 @@ function svSummary(u) {
             ${hint('Как делятся работы', how)}</div>
         ${treeRow({ label: 'Работы мастеров', amount: spent, total: tot, color: C_CONSTR, strong: true, note: `= труд ${inr(sv.labor)} + расходники ${inr(sv.mat)}. Список работ — ниже.` })}
         ${treeRow({ level: 1, key: 'sv-ops', label: 'ШРСК — должна Стройке', amount: spent, last: true, total: tot, color: '#ef4444', strong: true,
-            note: `Всё обслуживание — на ШРСК; работы делают мастера Стройки, поэтому это долг ШРСК перед Стройкой${sv.complete ? '' : '. Проведётся 1-го числа следующего месяца'}.`,
+            note: sv.complete ? '' : 'Проведётся 1-го числа следующего месяца.',
             detail: opsHtml(u, 'service') })}
         ${treeRow({ level: 2, key: 'sv-cov', label: 'За счёт ретритов и гостей', amount: cov, last: false, total: tot, color: C_COVER,
             note: `По годовой ставке ${rateTxt} × ${num(sv.room_nights)} ${plural(sv.room_nights, 'ночь', 'ночи', 'ночей')} в номерах — не за поломки этого месяца.`,
