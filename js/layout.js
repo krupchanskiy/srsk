@@ -164,6 +164,9 @@ const modules = {
             ]},
             { id: 'fin_sales_fee', items: [
                 { id: 'fin_sales_fee', href: 'finance/sales-fee.html' }
+            ]},
+            { id: 'fin_visas', items: [
+                { id: 'fin_visas', href: 'finance/visas.html' }
             ]}
         ]
     },
@@ -383,6 +386,7 @@ const pagePermissions = {
     'finance/reconciliation.html': ['fin_admin', 'fin_observer'],
     'finance/analytics.html': ['fin_admin', 'fin_observer', 'fin_dept_viewer'],
     'finance/itogi.html': 'superuser_only_itogi', // права ни у кого нет → видят только суперпользователи (ВГ 26.11)
+    'finance/visas.html': 'superuser_only_visas', // права ни у кого нет → видят только суперпользователи (ВГ 22.12)
     'finance/dictionaries.html': 'fin_admin',
     'finance/payroll.html': 'fin_admin',
     'finance/sales-fee.html': ['fin_admin', 'fin_observer'],
@@ -693,7 +697,7 @@ async function loadTranslations(retried = false) {
 
     // Проверка на наличие новых переводов (для автоинвалидации устаревшего кэша)
     // Добавляйте сюда ключи новых обязательных переводов
-    const requiredKeys = ['self_accommodation', 'nav_user_management', 'nav_retreat_prasad', 'purchased', 'nav_residents_list', 'nav_prasad', 'timeline_uncovered_title', 'expected_guests', 'timeline_no_retreat', 'fin_split_dept', 'fin_refine', 'fin_refine_spent', 'person_meal_period', 'retreat_report_title', 'retreats_cafe_eligible', 'retreat_report_finance_cafe', 'nav_prices', 'prices_title', 'nav_cost', 'cost_title', 'rental_add_retreat', 'timeline_whole_room', 'nav_data_check', 'nav_form3', 'nav_fin_itogi'];
+    const requiredKeys = ['self_accommodation', 'nav_user_management', 'nav_retreat_prasad', 'purchased', 'nav_residents_list', 'nav_prasad', 'timeline_uncovered_title', 'expected_guests', 'timeline_no_retreat', 'fin_split_dept', 'fin_refine', 'fin_refine_spent', 'person_meal_period', 'retreat_report_title', 'retreats_cafe_eligible', 'retreat_report_finance_cafe', 'nav_prices', 'prices_title', 'nav_cost', 'cost_title', 'rental_add_retreat', 'timeline_whole_room', 'nav_data_check', 'nav_form3', 'nav_fin_itogi', 'nav_fin_visas'];
     const hasAllKeys = requiredKeys.every(key => data.some(row => row.key === key));
 
     if (!hasAllKeys && !retried) {
@@ -1732,8 +1736,24 @@ async function initLayout(page = { module: null, menuId: 'kitchen', itemId: null
 
     // Обновляем бейдж неподтверждённых предоплат (в фоне, не блокирует рендер)
     if (currentModule === 'crm') { refreshPrepaymentsBadge(); refreshTasksBadge(); }
+    if (currentModule === 'finance' && window.currentUser?.is_superuser) showVisaReminder();
 
     return { db, currentLang, currentLocation, currentModule, locations };
+}
+
+/** Финансы: заявки e-FRRO ждут ответа, а портал сегодня не смотрели (950, ВГ 22.12) */
+async function showVisaReminder() {
+    if (location.pathname.includes('/finance/visas')) return;   // там свой список
+    const { data, error } = await db.from('visa_applications')
+        .select('status, last_checked_at, visa_people(data)').in('status', ['submitted', 'action']);
+    if (error) { console.error('Напоминание e-FRRO:', error.message); return; }
+    const start = new Date(); start.setHours(0, 0, 0, 0);
+    const due = data.filter(a => !a.last_checked_at || new Date(a.last_checked_at) < start);
+    const main = document.querySelector('main');
+    if (!due.length || !main) return;
+    const names = due.map(a => a.visa_people?.data?.surname).filter(Boolean).join(', ');
+    main.insertAdjacentHTML('afterbegin', `<a href="visas.html" class="alert alert-warning mb-4 text-sm flex">
+        <span>⚠ Проверить статус на e-FRRO: <b>${pluralize(due.length, { ru: ['заявка', 'заявки', 'заявок'], en: ['application', 'applications'], hi: 'आवेदन' })}</b>. ${escapeHtml(names)}</span></a>`);
 }
 
 /** Универсальная система уведомлений */
