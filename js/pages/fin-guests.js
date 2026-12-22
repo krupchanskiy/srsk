@@ -158,12 +158,59 @@ async function loadVisitList() {
         setStep(['month', 'quarter', 'year'].includes(step) ? step : 'month');
     }
     const n = ++gv.запрос;
+    loadUpkeep(n);
     if (!gv.list.length) body.innerHTML = `<tr><td colspan="6" class="text-center py-6"><span class="loading loading-spinner loading-sm"></span></td></tr>`;
     const { data, error } = await Layout.db.rpc('fin_list_no_event_visits', { p_from: gv.from, p_to: gv.to });
     if (n !== gv.запрос) return;   // период успели сменить
     if (error) { Layout.handleError(error, 'Визиты'); return; }
     gv.list = data || [];
     renderVisitList();
+}
+
+// «Поддержание ШРСК» — тот же шаблон, что в отчёте ретрита (ВГ 22.12): свет и ремонт за номера этих гостей.
+// Строки расходов, не проводка; считает fin_upkeep_month, видят суперпользователи
+const upkeepMonths = {};
+async function loadUpkeep(n) {
+    const box = document.getElementById('gvUpkeep');
+    if (!box || !window.currentUser?.is_superuser) return;
+    const сегодня = DateUtils.toISO(new Date());
+    const месяцы = [];
+    for (let d = DateUtils.parseDate(gv.from); DateUtils.toISO(d) <= gv.to; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
+        const m = DateUtils.toISO(d);
+        if (m >= '2026-08-01' && m <= сегодня) месяцы.push(m);   // учёт света — с августа 2026
+    }
+    if (!месяцы.length) { box.innerHTML = ''; return; }
+    const ответы = await Promise.all(месяцы.map(async m => {
+        if (upkeepMonths[m]) return upkeepMonths[m];
+        const { data, error } = await Layout.db.rpc('fin_upkeep_month', { p_month: m });
+        if (error) { console.error('fin_upkeep_month', error); return null; }
+        return (upkeepMonths[m] = data);
+    }));
+    if (n !== gv.запрос) return;   // период успели сменить
+    if (ответы.includes(null)) { box.innerHTML = '<div class="text-sm text-error">Не удалось загрузить расходы на поддержание.</div>'; return; }
+    const имя = m => DateUtils.parseDate(m).toLocaleDateString('ru-RU', { month: 'long' });
+    const гости = часть => (часть?.retreats || []).find(r => r.no_event);
+    const сумма = f => ответы.reduce((s, u) => s + (Number(f(u)) || 0), 0);
+    const свет = сумма(u => { const g = гости(u.electricity); return g && Number(g.direct) + Number(g.base_paid); });
+    const ремонт = сумма(u => гости(u.service)?.paid);
+    const ночи = сумма(u => гости(u.service)?.room_nights);
+    const безСчёта = месяцы.filter((m, i) => !ответы[i].electricity?.has_bill);
+    const сРемонтом = ответы.filter(u => u.service?.has_data && u.service.synced_at);
+    const ставка = new Set(сРемонтом.map(u => u.service.rate?.year)).size === 1 ? сРемонтом[0].service.rate?.rate : null;
+    const итоговая = сРемонтом.every(u => u.service.rate?.final);
+    const строка = (назв, v, прим) => `<tr><td class="text-sm">${назв}<div class="text-xs opacity-60">${прим}</div></td>
+        <td class="text-right font-mono whitespace-nowrap">${v == null ? '<span class="font-sans text-sm opacity-60">нет данных</span>' : inr(Math.round(v))}</td></tr>`;
+    box.innerHTML = `<div class="bg-base-100 rounded-xl shadow-sm p-4">
+        <div class="flex items-center gap-2 font-semibold">Поддержание ШРСК — расходы на гостей без события
+            <a href="maintenance.html#help" class="btn btn-ghost btn-xs btn-circle" title="Как считается">?</a></div>
+        <div class="text-xs opacity-60 mb-1">Считается так же, как у ретритов: за занятые ночи. Это расчёт, а не проводка; гостю не начисляется. Входят только те, кто платил за себя</div>
+        ${безСчёта.length ? `<div class="text-xs text-warning mb-1">⚠ Нет счёта за свет: ${безСчёта.map(имя).join(', ')} — электричество за это время не посчитано (это не ноль)</div>` : ''}
+        <table class="table table-sm"><tbody>
+            ${строка('Электричество', безСчёта.length === месяцы.length ? null : свет, 'свет за их номера и дни')}
+            ${строка('Обслуживание', сРемонтом.length ? ремонт : null, !сРемонтом.length ? 'считается с 27.11.2026'
+                : `${ставка ? `${inr(round2(Number(ставка)))} за номер в сутки × ${round2(ночи)} ноч.; ` : ''}${итоговая ? 'сумма окончательная' : 'доля корректируется до 31 декабря'}`)}
+            <tr class="font-semibold border-t-2 border-base-300"><td>Всего за период</td><td class="text-right font-mono whitespace-nowrap">${inr(Math.round(свет) + Math.round(ремонт))}</td></tr>
+        </tbody></table></div>`;
 }
 
 // Состояние визита: не начислено (приехал, а денег не спросили) / предстоит / долг / аванс / оплачено.
