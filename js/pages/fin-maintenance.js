@@ -235,7 +235,7 @@ function render() {
         body = `<div class="grid gap-3">
             ${card(tr('mnt_by_area', 'По местам'), lines(d.areas, 'a:', areaLabel))}
             ${card('По видам работ', lines(d.kinds, 'k:', kindLabel),
-                d.kinds.some(g => g.key === '—') ? 'Вид работы ставят в системе Дины; где не поставили — «Вид не указан».' : '')}
+                d.kinds.some(g => g.key === '—') ? 'Вид работы ставят в системе Дины Харидаса; где не поставили — «Вид не указан».' : '')}
             ${card(tr('mnt_by_room', 'По номерам'), roomsHtml,
                 `Номер берётся из названия задачи («в комнате 13», «в 21 номере»).${d.noRoom ? ` В ${d.noRoom} ${plural(d.noRoom, 'задаче', 'задачах', 'задачах')} по жилым корпусам номер не назван — они только в «По местам».` : ''}`)}
             ${card(tr('mnt_by_master', 'По мастерам'), lines(d.masters, 'm:', k => k === '—' ? tr('mnt_no_master', 'Без мастера') : k, '#9ca3af'))}
@@ -320,12 +320,12 @@ function render() {
                 ${section === 'summary' ? `<div class="join">${rangeBtn('month', 'За месяц')}${rangeBtn('all', 'Весь срок, с 27.11')}</div>`
                     : `<div class="join">${stepBtn('month', 'cost_step_month', 'Месяц')}${stepBtn('quarter', 'cost_step_quarter', 'Квартал')}${stepBtn('year', 'cost_step_year', 'Год')}</div>`}
             </div>
-            <div class="text-sm opacity-70 mb-2">${e(fmtDay(d.from))} — ${e(fmtDay(d.to))} · ${d.ours.length} ${e(tr('mnt_tasks', 'задач'))} · ${inr(d.total)} · ${e(tr('mnt_base_hint', 'Труд — по расчёту системы Дины (средняя ставка), расходники — реальные покупки. Месяц — по дате выполнения задачи. Считается с 27.11.2026'))}</div>${body}`;
+            <div class="text-sm opacity-70 mb-2">${e(fmtDay(d.from))} — ${e(fmtDay(d.to))} · ${d.ours.length} ${e(tr('mnt_tasks', 'задач'))} · ${inr(d.total)} · ${e(tr('mnt_base_hint', 'Труд — по расчёту системы Дины Харидаса (средняя ставка), расходники — реальные покупки. Месяц — по дате выполнения задачи. Считается с 27.11.2026'))}</div>${body}`;
         if (section === 'charts' && d.ours.length) drawCharts(d);
         return;
     }
     box.innerHTML = `${kpis}
-        <div class="text-xs opacity-60 mb-3">${e(fmtDay(d.from))} — ${e(fmtDay(d.to))} · ${e(tr('mnt_base_hint', 'Труд — по расчёту системы Дины (средняя ставка), расходники — реальные покупки. Месяц — по дате выполнения задачи. Считается с 27.11.2026'))}</div>
+        <div class="text-xs opacity-60 mb-3">${e(fmtDay(d.from))} — ${e(fmtDay(d.to))} · ${e(tr('mnt_base_hint', 'Труд — по расчёту системы Дины Харидаса (средняя ставка), расходники — реальные покупки. Месяц — по дате выполнения задачи. Считается с 27.11.2026'))}</div>
         <div class="flex flex-wrap items-center gap-3 mb-4">
             <div role="tablist" class="tabs tabs-boxed w-fit">${sections.map(([id, label]) =>
                 `<a role="tab" class="tab ${id === section ? 'tab-active' : ''}" data-mnt-section="${id}">${e(label)}</a>`).join('')}</div>

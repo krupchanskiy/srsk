@@ -224,7 +224,7 @@ function monthGaps(m) {
     if (!st.isSuper) return [];
     if (!u) return ['не загрузился'];
     return [elOk(u) ? '' : 'нет счёта за свет',
-        svOk(u) || monthEnd(m) < SERVICE_SINCE ? '' : 'нет отчёта задач Дины'].filter(Boolean);
+        svOk(u) || monthEnd(m) < SERVICE_SINCE ? '' : 'нет отчёта задач Дины Харидаса'].filter(Boolean);
 }
 // шапка: крупно месяц и статус; выбор — «Год» и «Месяц» (ВГ 21.12: полоса месяцев за год разрастётся)
 function periodHtml() {
@@ -256,7 +256,7 @@ function totalHtml(u) {
     const hired = hiredTotal(u);
     const total = (elAmt || 0) + (svAmt || 0);
     const svBefore = monthEnd(u.month) < SERVICE_SINCE;   // до 27.11 обслуживание не считалось — это не пропуск
-    const missing = [elAmt == null ? 'нет счёта за свет' : '', svAmt == null && !svBefore ? 'отчёт задач Дины не загружен' : ''].filter(Boolean);
+    const missing = [elAmt == null ? 'нет счёта за свет' : '', svAmt == null && !svBefore ? 'отчёт задач Дины Харидаса не загружен' : ''].filter(Boolean);
     const part = (tab, label, v, note) => `<button type="button" class="text-left rounded-lg bg-base-200 hover:bg-base-300 p-3 ${st.tab === tab ? 'ring-2 ring-primary/40' : ''}" data-upk-tab="${tab}">
         <div class="text-sm opacity-70">${label}</div>
         <div class="text-lg font-semibold font-mono">${v == null ? '<span class="text-base font-normal opacity-60">нет данных</span>' : inr(v)}</div>
@@ -386,7 +386,7 @@ const sorted = list => [...list].sort((a, b) => {
 function svSummary(u) {
     const sv = u.service || {};
     if (!sv.has_data) return noData('Обслуживание считается с 27.11.2026 — с запуска системы задач Дины Харидаса.');
-    if (!sv.synced_at) return noData('Отчёт задач Дины ещё ни разу не загружен в учёт. Обслуживание посчитается само, как только отчёт подключится.');
+    if (!sv.synced_at) return noData('Отчёт задач Дины Харидаса ещё ни разу не загружен в учёт. Обслуживание посчитается само, как только отчёт подключится.');
     const r = sv.rate || {};
     const spent = Number(sv.spent) || 0, cov = Number(sv.covered) || 0, idle = spent - cov;
     const rets = sv.retreats || [];
