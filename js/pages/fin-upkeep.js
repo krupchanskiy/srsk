@@ -325,11 +325,11 @@ function elSummary(u) {
     </div>`;
     const split = '';
     const who = rets.length ? card('Кто из гостей сколько', `<div class="overflow-x-auto"><table class="table table-sm">
-        <thead><tr>${th('Ретрит / гости', 'name')}${th('Номеро-ночи', 'room_nights', true)}${th('Прямой расход (40 %)', 'direct', true)}${th('База, оплачено (30 %)', 'base_paid', true)}${th('Всего', 'total', true)}</tr></thead>
+        <thead><tr>${th('Ретрит / гости', 'name')}${th('Ночей в номерах', 'room_nights', true)}${th('За счёт ретрита / гостей', 'total', true)}</tr></thead>
         <tbody>${sorted(rets.map(r => ({ ...r, name: guestName(r), total: Number(r.direct) + Number(r.base_paid) }))).map(r => `<tr class="${r.no_event ? '' : 'hover cursor-pointer'}" ${r.no_event ? '' : `data-upk-retreat="${e(r.retreat_id)}"`}>
             <td>${dot(r.retreat_id)}${e(r.name)}${r.no_event ? '' : ' <span class="opacity-40 text-xs">→ отчёт</span>'}</td>
-            <td class="text-right font-mono">${num(r.room_nights)}</td><td class="text-right font-mono">${inr(r.direct)}</td>
-            <td class="text-right font-mono">${inr(r.base_paid)}</td><td class="text-right font-mono font-semibold">${inr(r.total)}</td></tr>`).join('')}</tbody>
+            <td class="text-right font-mono">${num(r.room_nights)}</td>
+            <td class="text-right font-mono font-semibold" title="${num(r.room_nights)} ${plural(r.room_nights, 'ночь', 'ночи', 'ночей')} × ${Number(r.room_nights) ? inr2(r.total / r.room_nights) : '—'} за ночь в номере">${inr(r.total)}</td></tr>`).join('')}</tbody>
         </table></div>`, 'Нажмите заголовок — сортировка; ретрит — его отчёт с этой долей.') : '';
     return top + split + calendarHtml(el) + who;
 }

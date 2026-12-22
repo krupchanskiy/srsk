@@ -174,7 +174,7 @@ function upkeepBlock(netBefore, count) {
             ${off.length ? `<div class="text-xs text-warning mb-1">Ретрит не учитывается в ${off.join(' и ')} — галочка в карточке ретрита снята</div>` : ''}
             ${missing.length ? `<div class="text-xs text-warning mb-1">⚠ Нет счёта за свет: ${missing.join(', ')} — электричество за эти месяцы не посчитано (это не ноль)</div>` : ''}
             <div class="overflow-x-auto"><table class="table table-sm"><tbody>
-                ${row('Электричество — за счёт ретрита', direct + base, `его номера и дни: счёт гостей ${money(direct)} + его часть 30 % ШРСК ${money(base)}`)}
+                ${row('Электричество — за счёт ретрита', direct + base, 'свет за его номера и дни')}
                 ${u.service_any
                     ? row('Обслуживание — за счёт ретрита', service, (u.service_final ? 'ставка года окончательная' : 'ставка предварительная — уточнится после 31 декабря') + ' × его номеро-ночи')
                     : `<tr><td class="tbl-lvl-1 text-sm">Обслуживание — за счёт ретрита<div class="text-xs opacity-60">считается с 27.11.2026 (запуск системы Дины)</div></td><td class="text-right text-sm opacity-60">нет данных</td></tr>`}
