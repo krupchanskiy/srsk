@@ -88,10 +88,14 @@ function treeRow({ key, level = 0, label, amount, total, start = 0, color, note,
     const on = key && st.open.has(key);
     const w = total ? Number(amount) / total * 100 : 0;
     // ветки ├─ └─ (ВГ 22.12, вид Б): last — последний у родителя; у внуков │ продолжает ветку родителя, если он не последний
-    const branch = !level ? '' : (level > 1 ? (parentLast ? '\u00a0\u00a0\u00a0' : '│\u00a0\u00a0') : '') + (last ? '└─\u00a0' : '├─\u00a0');
+    // ветки рисуем линиями (не символами ├─ └─: шрифт их изгибает — ВГ 22.12): вертикаль на всю высоту у ├, до середины у └
+    const ln = 'position:absolute;background:currentColor';
+    const stub = full => `<span class="relative inline-block w-5 self-stretch opacity-30"><span style="${ln};left:0.35rem;top:0;width:1px;${full ? 'bottom:0' : 'height:50%'}"></span></span>`;
+    const elbow = `<span class="relative inline-block w-5 self-stretch opacity-30 shrink-0"><span style="${ln};left:0.35rem;top:0;width:1px;${last ? 'height:50%' : 'bottom:0'}"></span><span style="${ln};left:0.35rem;top:50%;height:1px;right:0.15rem"></span></span>`;
+    const branch = !level ? '' : (level > 1 ? (parentLast ? '<span class="inline-block w-5 shrink-0"></span>' : stub(true)) : '') + elbow;
     return `<div class="py-1.5 pr-2 rounded-lg ${key ? 'cursor-pointer hover:bg-base-200' : ''} ${on ? 'bg-base-200' : ''}" ${key ? `data-upk-open="${e(key)}"` : ''}>
         <div class="grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,19rem)_minmax(0,1fr)_7.5rem] gap-x-3 gap-y-1 items-center text-sm">
-            <span class="min-w-0 flex items-baseline gap-1 pl-2">${branch ? `<span class="opacity-40 font-mono whitespace-pre">${branch}</span>` : ''}${key ? arrow(on) : ''}<span class="min-w-0 ${strong || on ? 'font-semibold' : ''}">${label}</span></span>
+            <span class="min-w-0 flex items-center gap-1 pl-2 self-stretch">${branch}${key ? arrow(on) : ''}<span class="min-w-0 ${strong || on ? 'font-semibold' : ''}">${label}</span></span>
             <span class="font-mono whitespace-nowrap text-right sm:order-last ${strong ? 'font-bold' : 'font-semibold'}">${inr(amount)}</span>
             <div class="col-span-2 sm:col-span-1 relative h-8 rounded-md bg-base-200 overflow-hidden ml-2 sm:ml-0">
                 <div class="absolute inset-y-0 rounded-md" style="left:${Math.min(start, 100).toFixed(2)}%;width:${Math.min(Math.max(w, 0.8), 100 - Math.min(start, 99)).toFixed(2)}%;background:${tint(color)}"></div>
