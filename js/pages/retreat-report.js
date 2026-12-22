@@ -176,7 +176,7 @@ function upkeepBlock(netBefore, count) {
             <div class="overflow-x-auto"><table class="table table-sm"><tbody>
                 ${row('Электричество — за счёт ретрита', direct + base, 'свет за его номера и дни')}
                 ${u.service_any
-                    ? row('Обслуживание — за счёт ретрита', service, (u.service_final ? 'ставка года окончательная' : 'ставка предварительная — уточнится после 31 декабря') + ' × его номеро-ночи')
+                    ? row('Обслуживание — за счёт ретрита', service, 'все ремонты года ÷ занятые ночи × его ночи; ' + (u.service_final ? 'ставка года окончательная' : 'ставка уточнится после 31 декабря'))
                     : `<tr><td class="tbl-lvl-1 text-sm">Обслуживание — за счёт ретрита<div class="text-xs opacity-60">считается с 27.11.2026 (запуск системы Дины Харидаса)</div></td><td class="text-right text-sm opacity-60">нет данных</td></tr>`}
                 <tr class="font-semibold border-t-2 border-base-300"><td>Доля в Поддержании ШРСК</td><td class="text-right font-mono text-error">${money(share)}</td></tr>
             </tbody></table></div>

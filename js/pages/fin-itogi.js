@@ -212,7 +212,7 @@ function upkeepHtml(m, u) {
     const svSpent = Number(sv.spent) || 0, svCov = Number(sv.covered) || 0;
     const line = (name, ok, spent, cov, idle, note) => `<tr>
         <td>${name}${note ? `<div class="note">${note}</div>` : ''}</td>
-        ${ok ? `<td class="num text-right">${fmt(spent)}</td><td class="num text-right">${fmt(cov)}</td><td class="num text-right">${fmt(idle)}</td>`
+        ${ok ? `<td class="num text-right">${fmt(spent)}</td><td class="num text-right">${fmt(cov)}</td><td class="num text-right">${idle == null ? '—' : fmt(idle)}</td>`
              : `<td colspan="3" class="text-right opacity-70">нет данных — это не ноль</td>`}
     </tr>`;
     const total = (elOk ? Number(el.shrsk) : 0) + (svOk ? svSpent : 0);
@@ -225,8 +225,9 @@ function upkeepHtml(m, u) {
                 <tbody>
                     ${line('Электричество — доля ШРСК', elOk, el.shrsk, Number(el.guest) + Number(el.base_paid), el.idle,
                         elOk ? `счёт ${fmt(el.bill.amount)}, Стройка и Завод — ${fmt(el.construction)}` : '')}
-                    ${line('Обслуживание', svOk, svSpent, svCov, svSpent - svCov,
-                        sv.has_data && !sv.complete ? 'месяц ещё идёт — встанет 1-го числа' : (svOk && !sv.rate?.final ? 'ставка предварительная до 31 декабря' : ''))}
+                    ${line('Обслуживание', svOk, svSpent, svCov, null,
+                        sv.has_data && !sv.complete ? 'месяц ещё идёт — встанет 1-го числа'
+                            : svOk ? `${svSpent >= svCov ? `ещё ${fmt(svSpent - svCov)} закроют` : `излишек ${fmt(svCov - svSpent)} закрывает`} другие месяцы года${sv.rate?.final ? '' : '; ставка предварительная до 31 декабря'}` : '')}
                     <tr class="opacity-70"><td>в т.ч. наёмные рабочие (уже в департаментах)<div class="note">листы проходной; в итог второй раз не складываются</div></td>
                         <td class="num text-right">${hired ? fmt(hired) : '—'}</td><td></td><td></td></tr>
                 </tbody>

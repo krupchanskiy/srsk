@@ -189,7 +189,7 @@ function retreatRow(u, kind, r, amount, total) {
     if (st.open.has(key)) loadRoomDays(u.month, kind);
     const days = kind === 'electricity' ? (u.electricity.by_day || []).filter(d => Number(d.parts?.[r.retreat_id]) > 0).length : 0;
     const notes = [days ? `жили ${days} дн.` : '', r.retreat_id === SEVA_RETREAT_ID ? SEVA_TAIL_NOTE : '',
-        r.no_event ? 'Только те, кто платил за себя. Почётные и приглашённые гости, брони без имён — за счёт ШРСК.' : ''].filter(Boolean);
+        r.no_event ? 'Только те, кто платил за себя. Почётные и приглашённые гости, брони без имён — ' + (kind === 'service' ? 'в занятые ночи не входят.' : 'за счёт ШРСК.') : ''].filter(Boolean);
     return barRow({ key, label: dot(r.retreat_id) + retreatTitle(r), amount, total, color: colorOf(r.retreat_id),
         inside: `${num(r.room_nights)} ${plural(r.room_nights, 'ночь', 'ночи', 'ночей')} · ${pctOf(amount, total)} %`,
         note: notes.join('<br>'), detail: retreatRoomsHtml(u.month, kind, r.retreat_id) });
@@ -391,21 +391,20 @@ function svSummary(u) {
     const spent = Number(sv.spent) || 0, cov = Number(sv.covered) || 0, idle = spent - cov;
     const rets = sv.retreats || [];
     const rateTxt = r.rate == null ? '—' : inr2(r.rate);
-    const idleWhy = 'Часть работ мастеров, которую не покрыли ретриты и гости. Ретриты и гости платят годовую ставку за те дни и те номера, которые они занимают; '
-        + 'остальное — дни, когда номера пустовали, и месяцы, когда ремонта больше обычного. По году выравнивается.';
-    const how = `<div class="font-semibold mb-1">Ставка — средняя за год</div>
-        <div>Поломка не привязана к ретриту: раковина забивается за полгода, а чинят её в один день. Поэтому все работы года складываются в один котёл
-        и делятся поровну на все ночи года в 30 гостевых номерах.</div>
-        <div class="mt-2">Ставка = работы года ÷ (30 номеров × дни года) = <b>${rateTxt}</b> за ночь в номере.</div>
-        <div class="mt-2">Каждый ретрит и гость платит ставку за свои ночи — когда бы ни случилась поломка.</div>
-        <div class="font-semibold mt-3 mb-1">Почему часть — за счёт ШРСК</div>
-        <div>${idleWhy}</div>
+    const otherMonths = 'Ставка одна на весь год, а ремонты идут неровно: в одном месяце их больше, в другом меньше. За год сумма сходится, на ШРСК не остаётся ничего.';
+    const how = `<div class="font-semibold mb-1">Ставка — одна на год</div>
+        <div>Поломка не привязана к ретриту: раковина забивается за полгода, а чинят её в один день. Поэтому все ремонты года на всей территории
+        складываем в одну сумму и делим на все ночи, когда в номерах жили ретриты и гости.</div>
+        <div class="mt-2">Ставка = все ремонты года ÷ занятые ночи${r.rate == null ? '' : ` = ${inr(r.spent)} ÷ ${num(r.nights)} = <b>${rateTxt}</b> за номер в сутки`}.</div>
+        <div class="mt-2">Каждый ретрит и гость берёт на себя ставку × свои ночи — когда бы ни случилась поломка. Пустые ночи не считаем. Больше занятых ночей — ставка ниже, больше ремонтов — выше.</div>
+        <div class="font-semibold mt-3 mb-1">Почему в месяце не сходится ровно</div>
+        <div>${otherMonths}</div>
         <div class="font-semibold mt-3 mb-1">Почему «ШРСК должна Стройке»</div>
         <div>Работы делают мастера Стройки, Стройка выставляет их ШРСК — ШРСК возмещает все работы месяца.</div>
-        <div class="text-xs opacity-70 mt-2">${r.final ? `Ставка окончательная за ${r.year} год.` : `Ставка предварительная: траты с 27.11 ${inr(r.spent)} ÷ (30 × ${r.days || 0} дн.) по ${r.asof ? dShort(r.asof) : '—'}; после 31 декабря станет окончательной.`}</div>`;
+        <div class="text-xs opacity-70 mt-2">${r.final ? `Ставка окончательная за ${r.year} год.` : `Ставка предварительная${r.asof ? `, посчитана по ${dShort(r.asof)}` : ''}; после 31 декабря станет окончательной.`}</div>`;
     const over = idle < 0;
     const tot = Math.max(spent, cov);
-    // дерево строками (ВГ 22.12): работы → ШРСК должна Стройке → за счёт ретритов и гостей / за счёт ШРСК
+    // дерево строками (ВГ 22.12): работы → ШРСК должна Стройке → за счёт ретритов и гостей / другие месяцы года (ВГ 22.12, мигр. 946)
     const top = `<div class="bg-base-100 rounded-xl shadow-sm p-4 mb-3">
         <div class="flex flex-wrap items-start justify-between gap-2 mb-2">
             <div class="text-sm opacity-70 pt-1">Обслуживание, ${e(mLabel(u.month))} · проценты — от всех работ, строки нажимаются</div>
@@ -416,12 +415,12 @@ function svSummary(u) {
             note: sv.complete ? '' : 'Проведётся 1-го числа следующего месяца.',
             detail: opsHtml(u, 'service') })}
         ${treeRow({ level: 2, key: 'sv-cov', label: 'За счёт ретритов и гостей', amount: cov, last: false, total: tot, color: C_COVER,
-            note: `По годовой ставке ${rateTxt} × ${num(sv.room_nights)} ${plural(sv.room_nights, 'ночь', 'ночи', 'ночей')} в номерах — не за поломки этого месяца.`,
+            note: r.rate == null ? 'Занятых ночей в этом году ещё не было — ремонты ждут первых гостей.' : `= ${rateTxt} за номер в сутки × ${num(sv.room_nights)} ${plural(sv.room_nights, 'ночь', 'ночи', 'ночей')}. Ставка = все ремонты года ÷ занятые ночи.`,
             detail: rets.map(x => retreatRow(u, 'service', x, x.paid, cov)).join('')
-                + '<div class="text-xs opacity-60 px-2 mt-1">Здесь доли — от суммы ретритов и гостей. В дни, когда занято больше 30 номеров, ставка делится на всех.</div>' })}
+                + '<div class="text-xs opacity-60 px-2 mt-1">Здесь доли — от суммы ретритов и гостей.</div>' })}
         ${over ? treeRow({ level: 2, label: 'Излишек месяца', amount: -idle, last: true, total: tot, start: spent / tot * 100, color: C_IDLE,
-                note: 'Ночей было больше, чем работ: излишек закрывает месяцы, когда ремонта больше.' })
-            : treeRow({ level: 2, label: 'За счёт ШРСК', amount: idle, total: tot, last: true, start: cov / tot * 100, color: C_IDLE, note: 'Часть работ мастеров, которую не покрыли ретриты и гости.' })}
+                note: 'Ночей в этом месяце было много, а ремонтов меньше: излишек закрывает другие месяцы года.' })
+            : treeRow({ level: 2, label: 'Закроют другие месяцы', amount: idle, total: tot, last: true, start: cov / tot * 100, color: C_IDLE, note: 'Ремонтов в этом месяце было больше обычного: остаток покроют ретриты и гости других месяцев года.' })}
     </div>`;
     const split = '';
     return top + split;
@@ -479,8 +478,8 @@ function svMonths() {
         { label: 'труд', v: svV(sv => sv.labor) },
         { label: 'расходники', v: svV(sv => sv.mat) },
         { label: 'за счёт ретритов и гостей', v: svV(sv => sv.covered) },
-        { label: 'за счёт ШРСК (из накоплений)', v: svV(sv => Number(sv.spent) - Number(sv.covered)) },
-        { label: 'Ставка за номер в сутки', v: svV(sv => sv.rate?.rate), fmt: inr2, noTotal: true }
+        { label: 'закроют другие месяцы (минус — излишек)', v: svV(sv => Number(sv.spent) - Number(sv.covered)) },
+        { label: 'Ставка года за номер в сутки', v: svV(sv => sv.rate?.rate), fmt: inr2, noTotal: true }
     ]);
 }
 const deptsAll = () => [...new Set(st.months.flatMap(m => (st.data[m]?.hired || []).map(h => h.department)))];
@@ -538,7 +537,7 @@ async function drawCharts() {
     } else if (st.tab === 'service') {
         charts.push(new Chart($('upkCh1'), { type: 'bar', options: opts, data: { labels, datasets: [
             ds('За счёт ретритов и гостей', C_COVER, svV(sv => Math.min(Number(sv.covered), Number(sv.spent)))),
-            ds('За счёт ШРСК', C_IDLE, svV(sv => Math.max(Number(sv.spent) - Number(sv.covered), 0)))] } }));
+            ds('Закроют другие месяцы', C_IDLE, svV(sv => Math.max(Number(sv.spent) - Number(sv.covered), 0)))] } }));
         charts.push(new Chart($('upkCh2'), { type: 'bar', options: opts, data: { labels, datasets: [
             ds('Труд', '#3b82f6', svV(sv => sv.labor)), ds('Расходники', '#f59e0b', svV(sv => sv.mat))] } }));
     } else {
