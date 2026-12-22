@@ -166,12 +166,8 @@ function render() {
     const d = compute();
     const box = $('mntContent');
     const avg = d.months > 1 ? ` · ${e(tr('mnt_avg_month', 'в среднем за месяц'))}: ${inr(d.total / d.months)}` : '';
-    const fOpen = open.has('factory');
-    const factoryCard = d.factory.length ? `<div class="col-span-2 bg-amber-50 border border-amber-300 text-amber-900 rounded-xl px-4 py-2.5">
-        <div class="flex items-center gap-2 text-sm cursor-pointer" data-mnt-open="factory">
-            ${arrow(fOpen)}<span class="flex-1">${e(tr('mnt_factory', 'Завод — долг Завода, в итог ШРСК не входит'))} <span class="opacity-60">· ${d.factory.length}</span></span>
-            <span class="font-mono font-semibold whitespace-nowrap">${inr(sum(d.factory, 'total'))}</span></div>
-        ${fOpen ? taskList(d.factory) : ''}</div>` : '';
+    // Завод на странице не показываем — пока не работаем с ним (ВГ 22.12); в итог ШРСК он и так не входит
+    const factoryCard = '';
     // итог — над слагаемыми, на всю ширину (правило ВГ 24.10)
     const kpis = `<div class="grid grid-cols-2 gap-3 mb-3">
         <div class="col-span-2 bg-base-100 rounded-xl shadow-sm p-5 border-l-4 border-red-500">
