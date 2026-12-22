@@ -1741,19 +1741,23 @@ async function initLayout(page = { module: null, menuId: 'kitchen', itemId: null
     return { db, currentLang, currentLocation, currentModule, locations };
 }
 
-/** Финансы: заявки e-FRRO ждут ответа, а портал сегодня не смотрели (950, ВГ 22.12) */
+/** Финансы: заявки e-FRRO ждут ответа (950), сроки виз и паспортов у команды и волонтёров (952) — ВГ 22.12 */
 async function showVisaReminder() {
     if (location.pathname.includes('/finance/visas')) return;   // там свой список
-    const { data, error } = await db.from('visa_applications')
-        .select('status, last_checked_at, visa_people(data)').in('status', ['submitted', 'action']);
-    if (error) { console.error('Напоминание e-FRRO:', error.message); return; }
-    const start = new Date(); start.setHours(0, 0, 0, 0);
-    const due = data.filter(a => !a.last_checked_at || new Date(a.last_checked_at) < start);
+    const [apps, dates] = await Promise.all([
+        db.from('visa_applications').select('last_checked_at, visa_people(data)').eq('kind', 'registration').in('status', ['submitted', 'action']),
+        db.rpc('visa_deadlines')
+    ]);
     const main = document.querySelector('main');
-    if (!due.length || !main) return;
-    const names = due.map(a => a.visa_people?.data?.surname).filter(Boolean).join(', ');
-    main.insertAdjacentHTML('afterbegin', `<a href="visas.html" class="alert alert-warning mb-4 text-sm flex">
-        <span>⚠ Проверить статус на e-FRRO: <b>${pluralize(due.length, { ru: ['заявка', 'заявки', 'заявок'], en: ['application', 'applications'], hi: 'आवेदन' })}</b>. ${escapeHtml(names)}</span></a>`);
+    if (apps.error || dates.error || !main) { console.error('Напоминание о визах:', (apps.error || dates.error)?.message); return; }
+    const start = new Date(); start.setHours(0, 0, 0, 0);
+    const due = apps.data.filter(a => !a.last_checked_at || new Date(a.last_checked_at) < start);
+    const urgent = ['visa_over', 'visa_soon', 'stay_over', 'flight_over', 'passport_over', 'reg_soon'];
+    const late = dates.data.filter(r => r.issues.some(i => urgent.includes(i)));
+    const bar = (href, text, names) => `<a href="${href}" class="alert alert-warning mb-4 text-sm flex"><span>⚠ ${text}: ${escapeHtml(names.filter(Boolean).join(', '))}</span></a>`;
+    main.insertAdjacentHTML('afterbegin',
+        (late.length ? bar('visas.html?tab=dates', 'Сроки виз и паспортов', late.map(r => r.who)) : '') +
+        (due.length ? bar('visas.html', 'Проверить статус на e-FRRO', due.map(a => a.visa_people?.data?.surname)) : ''));
 }
 
 /** Универсальная система уведомлений */

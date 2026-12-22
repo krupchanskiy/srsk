@@ -21,9 +21,11 @@
 
 <main class="container mx-auto px-4 py-6 flex-1">
     <h1 class="text-2xl font-bold mb-1">Визы</h1>
-    <p class="text-sm opacity-70 mb-4">Регистрация в e-FRRO. Раздел видят только суперпользователи.</p>
+    <p class="text-sm opacity-70 mb-4">Регистрация в e-FRRO и анкеты на визу. Раздел видят только суперпользователи.</p>
     <div role="tablist" class="tabs tabs-boxed bg-base-100 mb-4 inline-flex flex-wrap">
         <button role="tab" class="tab tab-active" data-tab="list">Люди</button>
+        <button role="tab" class="tab" data-tab="dates">Сроки</button>
+        <button role="tab" class="tab" data-tab="forms">Анкеты</button>
         <button role="tab" class="tab" data-tab="common">Данные ШРСК</button>
         <button role="tab" class="tab" data-tab="bookmark">Вход на портал</button>
         <button role="tab" class="tab" data-tab="import">Импорт</button>
@@ -38,8 +40,9 @@
 <script src="../js/cache.js?v=2"></script>
 <script src="../js/utils.js?v=23"></script>
 <script src="../js/date-utils.js?v=5"></script>
-<script src="../js/layout.js?v=140"></script>
-<script src="../js/pages/visas.js?v=1"></script>
+<script src="../js/layout.js?v=141"></script>
+<script src="../js/visa-common.js?v=1"></script>
+<script src="../js/pages/visas.js?v=2"></script>
 <script>
     async function init() {
         await Layout.init({ module: 'finance', menuId: 'fin_visas', itemId: 'fin_visas' });
