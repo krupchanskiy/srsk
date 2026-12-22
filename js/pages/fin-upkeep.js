@@ -84,15 +84,16 @@ function barRow({ key, label, sub, amount, total, color, detail, note, children,
 }
 // дерево строками (ВГ 22.12, вариант 2): у каждой части полоса стоит на своём месте в общем счёте (start — с какого % начинается),
 // уровень — отступ с линией; проценты всегда от общего итога, раскрытие — прямо под строкой
-function treeRow({ key, level = 0, label, amount, total, start = 0, color, note, detail, strong }) {
+function treeRow({ key, level = 0, label, amount, total, start = 0, color, note, detail, strong, last, parentLast = true }) {
     const on = key && st.open.has(key);
     const w = total ? Number(amount) / total * 100 : 0;
-    const pad = level ? `style="padding-left:${level * 1.4 - 0.4}rem"` : '';
+    // ветки ├─ └─ (ВГ 22.12, вид Б): last — последний у родителя; у внуков │ продолжает ветку родителя, если он не последний
+    const branch = !level ? '' : (level > 1 ? (parentLast ? '\u00a0\u00a0\u00a0' : '│\u00a0\u00a0') : '') + (last ? '└─\u00a0' : '├─\u00a0');
     return `<div class="py-1.5 pr-2 rounded-lg ${key ? 'cursor-pointer hover:bg-base-200' : ''} ${on ? 'bg-base-200' : ''}" ${key ? `data-upk-open="${e(key)}"` : ''}>
         <div class="grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,19rem)_minmax(0,1fr)_7.5rem] gap-x-3 gap-y-1 items-center text-sm">
-            <span class="min-w-0 flex items-baseline gap-1 pl-2" ${pad}>${level ? '<span class="opacity-40">└</span>' : ''}${key ? arrow(on) : ''}<span class="min-w-0 ${strong || on ? 'font-semibold' : ''}">${label}</span></span>
+            <span class="min-w-0 flex items-baseline gap-1 pl-2">${branch ? `<span class="opacity-40 font-mono whitespace-pre">${branch}</span>` : ''}${key ? arrow(on) : ''}<span class="min-w-0 ${strong || on ? 'font-semibold' : ''}">${label}</span></span>
             <span class="font-mono whitespace-nowrap text-right sm:order-last ${strong ? 'font-bold' : 'font-semibold'}">${inr(amount)}</span>
-            <div class="col-span-2 sm:col-span-1 relative h-6 rounded-md bg-base-200 overflow-hidden ml-2 sm:ml-0">
+            <div class="col-span-2 sm:col-span-1 relative h-8 rounded-md bg-base-200 overflow-hidden ml-2 sm:ml-0">
                 <div class="absolute inset-y-0 rounded-md" style="left:${Math.min(start, 100).toFixed(2)}%;width:${Math.min(Math.max(w, 0.8), 100 - Math.min(start, 99)).toFixed(2)}%;background:${tint(color)}"></div>
                 <span class="absolute inset-y-0 flex items-center px-2 text-xs whitespace-nowrap text-gray-800" style="left:${Math.min(start, 85).toFixed(2)}%">${Math.round(w)} %</span>
             </div>
@@ -300,16 +301,16 @@ function elSummary(u) {
             ${hint('Как делится счёт', how)}</div>
         ${treeRow({ label: 'Счёт за электричество', amount: bill, total: bill, color: C_CONSTR, strong: true,
             note: `Пени ${inr2(el.bill.penalty)} — на Стройке, не делятся. Период счёта ${dShort(el.bill.period_from)}–${dShort(el.bill.period_to)}, ${el.days} дн., в день ${inr2(el.daily)}.` })}
-        ${treeRow({ level: 1, label: 'Стройка и Завод', amount: cs, total: bill, color: C_CONSTR, note: `= 70 % − счёт гостей ${gPct} %` })}
-        ${treeRow({ level: 1, key: 'el-ops', label: 'ШРСК — должна Стройке', amount: shrsk, total: bill, start: cs / bill * 100, color: '#ef4444', strong: true,
+        ${treeRow({ level: 1, label: 'Стройка и Завод', amount: cs, last: false, total: bill, color: C_CONSTR, note: `= 70 % − счёт гостей ${gPct} %` })}
+        ${treeRow({ level: 1, key: 'el-ops', label: 'ШРСК — должна Стройке', amount: shrsk, last: true, total: bill, start: cs / bill * 100, color: '#ef4444', strong: true,
             note: `= 30 % (${inr(base)}) + счёт гостей ${gPct} % (${inr(guest)}). Счёт оплатила Стройка, поэтому вся доля ШРСК — долг ШРСК перед Стройкой.`,
             detail: opsHtml(u, 'electricity') })}
-        ${treeRow({ level: 2, key: 'el-cov', label: 'Платят ретриты и гости', amount: cov, total: bill, start: cs / bill * 100, color: C_COVER,
+        ${treeRow({ level: 2, key: 'el-cov', label: 'Платят ретриты и гости', amount: cov, last: false, total: bill, start: cs / bill * 100, color: C_COVER,
             note: 'Берут на себя те дни и те номера, которые они занимают.',
             detail: rets.map(r => retreatRow(u, 'electricity', r, Number(r.direct) + Number(r.base_paid), cov)).join('')
                 + '<div class="text-xs opacity-60 px-2 mt-1">Здесь доли — от суммы ретритов и гостей. «Ночь» — один номер занят одну ночь. Нажмите ретрит — номера по дням.</div>' })}
-        ${treeRow({ level: 2, key: 'el-idle', label: 'Платит ШРСК', amount: idle, total: bill, start: (cs + cov) / bill * 100, color: C_IDLE,
-            note: idleWhy, detail: emptyRoomsHtml(el) })}
+        ${treeRow({ level: 2, key: 'el-idle', label: 'Платит ШРСК', amount: idle, last: true, total: bill, start: (cs + cov) / bill * 100, color: C_IDLE,
+            note: 'Часть счёта за электричество ШРСК, которую не покрыли ретриты и гости.', detail: emptyRoomsHtml(el) })}
         <div class="flex flex-wrap gap-2 mt-3">
             ${statChip(`Дней в ${monIn} без гостей`, `${daysNo} дн.`)}
             ${statChip('С гостями', `${daysAll.length - daysNo} дн.`)}
@@ -397,16 +398,16 @@ function svSummary(u) {
             <div class="text-sm opacity-70 pt-1">Обслуживание, ${e(mLabel(u.month))} · проценты — от всех работ, строки нажимаются</div>
             ${hint('Как делятся работы', how)}</div>
         ${treeRow({ label: 'Работы мастеров', amount: spent, total: tot, color: C_CONSTR, strong: true, note: `= труд ${inr(sv.labor)} + расходники ${inr(sv.mat)}. Список работ — ниже.` })}
-        ${treeRow({ level: 1, key: 'sv-ops', label: 'ШРСК — должна Стройке', amount: spent, total: tot, color: '#ef4444', strong: true,
+        ${treeRow({ level: 1, key: 'sv-ops', label: 'ШРСК — должна Стройке', amount: spent, last: true, total: tot, color: '#ef4444', strong: true,
             note: `Всё обслуживание — на ШРСК; работы делают мастера Стройки, поэтому это долг ШРСК перед Стройкой${sv.complete ? '' : '. Проведётся 1-го числа следующего месяца'}.`,
             detail: opsHtml(u, 'service') })}
-        ${treeRow({ level: 2, key: 'sv-cov', label: 'Платят ретриты и гости', amount: cov, total: tot, color: C_COVER,
+        ${treeRow({ level: 2, key: 'sv-cov', label: 'Платят ретриты и гости', amount: cov, last: false, total: tot, color: C_COVER,
             note: `По годовой ставке ${rateTxt} × ${num(sv.room_nights)} ${plural(sv.room_nights, 'ночь', 'ночи', 'ночей')} в номерах — не за поломки этого месяца.`,
             detail: rets.map(x => retreatRow(u, 'service', x, x.paid, cov)).join('')
                 + '<div class="text-xs opacity-60 px-2 mt-1">Здесь доли — от суммы ретритов и гостей. В дни, когда занято больше 30 номеров, ставка делится на всех.</div>' })}
-        ${over ? treeRow({ level: 2, label: 'Излишек месяца', amount: -idle, total: tot, start: spent / tot * 100, color: C_IDLE,
+        ${over ? treeRow({ level: 2, label: 'Излишек месяца', amount: -idle, last: true, total: tot, start: spent / tot * 100, color: C_IDLE,
                 note: 'Ночей было больше, чем работ: излишек закрывает месяцы, когда ремонта больше.' })
-            : treeRow({ level: 2, label: 'Платит ШРСК', amount: idle, total: tot, start: cov / tot * 100, color: C_IDLE, note: idleWhy })}
+            : treeRow({ level: 2, label: 'Платит ШРСК', amount: idle, total: tot, last: true, start: cov / tot * 100, color: C_IDLE, note: 'Часть работ мастеров, которую не покрыли ретриты и гости.' })}
     </div>`;
     const split = '';
     return top + split;
