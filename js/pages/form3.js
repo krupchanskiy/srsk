@@ -455,13 +455,14 @@ const Form3 = (() => {
                 ${field('Дата приезда', inp('fArrDate', p.arrival.date, 'date'))}
                 ${field(`Время приезда${p.arrival.fromMark ? ' <span class="opacity-60">(по отметке «заехал»)</span>' : ''}`, inp('fArrTime', p.arrival.time, 'time'))}
                 ${field('Ожидаемый выезд', inp('fCheckout', expectedCheckout(p), 'date'))}
+                ${field('Въезд в Индию <span class="opacity-60">(штамп в паспорте)</span>', inp('fIndia', en.india_entry_on, 'date'))}
                 ${field('Откуда прибыл', inp('fFrom', en.arrived_from, 'text', 'placeholder="город"'))}
                 ${field('Где жил до этого', inp('fPrev', en.previous_place, 'text'))}
                 ${p.stay.self ? field('Где живёт у нас <span class="opacity-60">(в шахматке — сам)</span>', placeSelect(p)) : ''}
                 ${field('Цель визита', `<select id="fPurpose" class="select select-bordered select-sm w-full"><option value="">— спросить —</option>
                     ${PURPOSES.map(x => `<option ${purpose === x ? 'selected' : ''}>${x}</option>`).join('')}</select>`)}
             </div>
-            <p class="text-xs opacity-70 mt-1">Дата приезда — фактическая из шахматки. Если по правилу FRRO нужна другая — правьте сами.</p>
+            <p class="text-xs opacity-70 mt-1">Дата приезда — фактическая из шахматки. Если по правилу FRRO нужна другая — правьте сами. Въезд в Индию на портал не идёт: по нему раздел «Визы» считает 90 дней туристической визы. Вернулся после виза-рана — впишите новый.</p>
 
             <div class="flex flex-wrap gap-2 mt-5">
                 <button class="btn btn-primary btn-sm" data-act="save">Сохранить</button>
@@ -499,7 +500,7 @@ const Form3 = (() => {
         const enRow = {
             vaishnava_id: p.v.id, resident_id: p.stay.rows[0].id,
             arrival_date: val('fArrDate'), arrival_time: val('fArrTime'),
-            expected_checkout: val('fCheckout'), arrived_from: val('fFrom'),
+            india_entry_on: val('fIndia'), expected_checkout: val('fCheckout'), arrived_from: val('fFrom'),
             previous_place: val('fPrev'), purpose: val('fPurpose'),
             updated_at: new Date().toISOString()
         };
@@ -511,6 +512,10 @@ const Form3 = (() => {
                 : pl.startsWith('b:') ? pl.slice(2) : null;
         }
 
+        if (enRow.india_entry_on && enRow.india_entry_on > (enRow.arrival_date || DateUtils.toISO(new Date()))) {
+            Layout.showNotification('Въезд в Индию позже приезда к нам — проверьте дату', 'error');
+            return false;
+        }
         const r1 = await Layout.db.from('vaishnavas').update(vUpd).eq('id', p.v.id);
         if (r1.error) { Layout.handleError(r1.error, 'Карточка'); return false; }
         const r2 = await Layout.db.from('vaishnava_documents').upsert(docRow);
