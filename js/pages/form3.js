@@ -14,6 +14,7 @@ const Form3 = (() => {
     const portalOn = () => !!(portalWin && !portalWin.closed);
     // «?» — подсказка при наведении (ВГ 15.12); показывает общий плавающий блок, чтобы таблица его не обрезала
     const SKIP_TIP = 'Этого человека в Form III не регистрируем (например, гражданин Индии). Не встанет ни в подачу, ни в выписку. Вернуть — вкладка «Не подавать».';
+    const PERMIT_TIP = 'Документы оформляет сам. Не подаём ни Form III, ни FRRO, в «Визах» не напоминаем. Действует и на следующие приезды. Вернуть — вкладка «Не подавать».';
     const ALREADY_TIP = 'Анкету этого приезда подавали раньше не через ШРСК. Номер впишите, если знаете.';
     const COPY_TIP = 'Запасной путь, если «Заполнить на портале» не работает: скопировать, потом на портале нажать закладку.';
     const q = text => `<span class="f3-q" data-q="${e(text)}">?</span>`;
@@ -71,7 +72,7 @@ const Form3 = (() => {
         if (!ids.length) { people = []; unknown = []; submitted = []; selfStay = []; skipped = []; render(); return; }
 
         // Все строки этих людей — чтобы склеить заезд, начавшийся раньше недели назад или продолжающийся дальше
-        const [allRes, vs, docs, entries, blds] = await Promise.all([
+        const [allRes, vs, docs, entries, blds, own] = await Promise.all([
             Layout.db.from('residents')
                 .select('id, vaishnava_id, check_in, check_out, arrival_time, departure_time, arrived_at, arrived_auto, has_housing, status, form3_skip_arrival, form3_skip_checkout, category_id, resident_categories(name_ru, name_en, name_hi), rooms(number, buildings(name_ru, name_en, name_hi)), retreats(name_ru, name_en, name_hi, is_internal)')
                 .in('vaishnava_id', ids).neq('status', 'cancelled').order('check_in'),
@@ -80,14 +81,16 @@ const Form3 = (() => {
                 .in('id', ids),
             Layout.db.from('vaishnava_documents').select('*').in('vaishnava_id', ids),
             Layout.db.from('form3_entries').select('*, rooms(number), buildings(name_ru, name_en, name_hi)').in('vaishnava_id', ids),
-            Layout.db.from('buildings').select('id, name_ru, name_en, name_hi, rooms(id, number)').eq('is_active', true).order('name_ru')
+            Layout.db.from('buildings').select('id, name_ru, name_en, name_hi, rooms(id, number)').eq('is_active', true).order('name_ru'),
+            Layout.db.from('visa_people').select('vaishnava_id').eq('handled_by', 'none').in('vaishnava_id', ids)
         ]);
-        for (const r of [allRes, vs, docs, entries, blds]) if (r.error) { Layout.handleError(r.error, 'Form III'); return; }
+        for (const r of [allRes, vs, docs, entries, blds, own]) if (r.error) { Layout.handleError(r.error, 'Form III'); return; }
         buildings = blds.data;
         await signFrroPhotos(vs.data);
 
         const byV = new Map(vs.data.map(v => [v.id, v]));
         const docByV = new Map(docs.data.map(d => [d.vaishnava_id, d]));
+        const permit = new Set(own.data.map(x => x.vaishnava_id));   // «Вид на жительство» — та же отметка, что в «Визах» (ВГ 23.12)
         const resByV = new Map(), selfByV = new Map();
         allRes.data.forEach(r => {
             const m = r.has_housing === false ? selfByV : resByV;
@@ -106,12 +109,12 @@ const Form3 = (() => {
                 const entry = entries.data.find(en => en.vaishnava_id === vid &&
                     (stay.rows.some(r => r.id === en.resident_id) ||
                      (en.arrival_date && en.arrival_date >= stay.check_in && en.arrival_date <= stay.check_out))) || null;
-                const p = { v, doc: docByV.get(vid) || null, entry, stay };
+                const p = { v, doc: docByV.get(vid) || null, entry, stay, permit: permit.has(vid) };
                 if (v.citizenship === 'IND') continue;
                 // «Не подавать прибытие в Form III» у проживания (849) — не в «Подать», а во вкладке «Не подавать», пока живёт (ВГ 18.12)
-                if (!entry?.submitted_at && stay.rows.some(r => r.form3_skip_arrival)) { if (stay.check_out >= today) skipped.push(p); continue; }
+                if (!entry?.submitted_at && (p.permit || stay.rows.some(r => r.form3_skip_arrival))) { if (stay.check_out >= today) skipped.push(p); continue; }
                 // Без гражданства — только кто уже приехал: заезд сегодня без «Заселить» ещё не в списке (ВГ 16.12)
-                if (!v.citizenship) { if (!stay.self && (stay.check_in < today || stay.rows.some(r => r.arrived_at))) unknown.push(p); continue; }
+                if (!v.citizenship) { if (stay.self ? stay.check_out >= today : stay.check_in < today || stay.rows.some(r => r.arrived_at)) unknown.push(p); continue; }
                 p.arrival = arrivalOf(p);
                 p.issues = issuesOf(p);
                 if (entry?.submitted_at) submitted.push(p);
@@ -307,7 +310,7 @@ const Form3 = (() => {
         const block = (title, hint, list) => {
             const rows = list.filter(matches).map(p => `<tr>
                 <td><a class="link" href="../vaishnavas/person.html?id=${e(p.v.id)}" target="_blank">${e(nameOf(p.v))}</a>
-                    <div class="text-xs opacity-70">${e(p.v.citizenship || 'гражданство не указано')} · ${e(placeOf(p))}</div></td>
+                    <div class="text-xs opacity-70">${p.permit ? '<b>вид на жительство, оформляет сам</b> · ' : ''}${e(p.v.citizenship || 'гражданство не указано')} · ${p.stay.self ? 'самостоятельное проживание' : e(placeOf(p))}</div></td>
                 <td class="text-sm">${e(categoryOf(p).resident_categories ? Layout.getName(categoryOf(p).resident_categories) : '—')}</td>
                 <td class="whitespace-nowrap">${fmtDate(p.stay.check_in)} → ${fmtDate(p.stay.check_out)}</td>
                 <td><button class="btn btn-xs btn-outline whitespace-nowrap" data-unskip="${skipped.indexOf(p)}" title="Снять галочки «Не подавать прибытие» и «Не выписывать» — человек уйдёт в «Подать»">Вернуть в подачу</button></td>
@@ -324,7 +327,11 @@ const Form3 = (() => {
     }
 
     async function unskipArrival(p) {
-        if (!p || !confirm(`${nameOf(p.v)}: вернуть в подачу Form III?\n\nСнимутся галочки «Не подавать прибытие» и «Не выписывать» в проживании — человек появится в «Подать». Даты в шахматке не меняются.`)) return;
+        if (!p || !confirm(`${nameOf(p.v)}: вернуть в подачу Form III?\n\n${p.permit ? 'Снимется отметка «Вид на жительство» — и здесь, и в «Визах». ' : ''}Снимутся галочки «Не подавать прибытие» и «Не выписывать» в проживании — человек появится в «Подать». Даты в шахматке не меняются.`)) return;
+        if (p.permit) {
+            const res = await Layout.db.from('visa_people').update({ handled_by: null }).eq('vaishnava_id', p.v.id).eq('handled_by', 'none');
+            if (res.error) { Layout.handleError(res.error, 'Вид на жительство'); return; }
+        }
         const { error } = await Layout.db.from('residents').update({ form3_skip_arrival: false, form3_skip_checkout: false })
             .in('id', p.stay.rows.map(r => r.id));
         if (error) { Layout.handleError(error, 'Вернуть в подачу'); return; }
@@ -384,12 +391,13 @@ const Form3 = (() => {
     function unknownTable() {
         const rows = unknown.map((p, i) => !matches(p) ? '' : `<tr>
             <td><a class="link" href="../vaishnavas/person.html?id=${e(p.v.id)}" target="_blank">${e(nameOf(p.v))}</a>
-                <div class="text-xs opacity-70">${e(placeOf(p))}</div></td>
+                <div class="text-xs opacity-70">${p.stay.self ? 'Самостоятельное проживание' : e(placeOf(p))}</div></td>
             <td class="whitespace-nowrap">${fmtDate(p.stay.check_in)} → ${fmtDate(p.stay.check_out)}</td>
             <td class="whitespace-nowrap">
                 <button class="btn btn-xs" data-cit="${i}:IND">Индия</button>
                 <button class="btn btn-xs btn-outline" data-cit="${i}:ask">Иностранец…</button>
                 <button class="btn btn-xs btn-ghost" data-skip="unknown:${i}" title="Этого человека в Form III не регистрируем — не встанет и в выписку">Не подаём</button>${q(SKIP_TIP)}
+                <button class="btn btn-xs btn-ghost" data-permit="${i}">Вид на жительство</button>${q(PERMIT_TIP)}
             </td></tr>`).join('');
         return `<p class="text-sm opacity-70 mb-2">Иностранец — каждый, у кого нет индийского паспорта. Укажите гражданство; у иностранцев оно потом уточнится по паспорту.</p>
             <div class="overflow-x-auto bg-base-100 rounded-lg"><table class="table table-sm">
@@ -787,6 +795,20 @@ const Form3 = (() => {
             .in('id', p.stay.rows.map(r => r.id));
         if (error) { Layout.handleError(error, 'Не подаём'); return; }
         Layout.showNotification(`${nameOf(p.v)}: в Form III не подаём`, 'success');
+        await load();
+        if (typeof Form3Checkout !== 'undefined') Form3Checkout.reload();
+    }
+
+    // Вид на жительство (ВГ 23.12): отметка на человеке, общая с «Визами» (visa_people.handled_by = none)
+    async function setPermit(p) {
+        if (!p || !confirm(`${nameOf(p.v)}: вид на жительство, документы оформляет сам?\n\nНе будем подавать Form III и FRRO и не будем напоминать в «Визах», в том числе в следующие приезды. Вернуть — вкладка «Не подавать».`)) return;
+        const tbl = () => Layout.db.from('visa_people');
+        const old = await tbl().select('id').eq('vaishnava_id', p.v.id);
+        const { error } = old.error ? old : old.data.length
+            ? await tbl().update({ handled_by: 'none' }).eq('vaishnava_id', p.v.id)
+            : await tbl().insert({ vaishnava_id: p.v.id, handled_by: 'none' });
+        if (error) { Layout.handleError(error, 'Вид на жительство'); return; }
+        Layout.showNotification(`${nameOf(p.v)}: отмечен вид на жительство`, 'success');
         await load();
         if (typeof Form3Checkout !== 'undefined') Form3Checkout.reload();
     }
@@ -1405,6 +1427,8 @@ const Form3 = (() => {
             if (al) { markAlready(people[+al.dataset.already]); return; }
             const sk = ev.target.closest('[data-skip]');
             if (sk) { const [k, i] = sk.dataset.skip.split(':'); skipArrival((k === 'unknown' ? unknown : people)[+i]); return; }
+            const pm = ev.target.closest('[data-permit]');
+            if (pm) { setPermit(unknown[+pm.dataset.permit]); return; }
             const us = ev.target.closest('[data-unskip]');
             if (us) { unskipArrival(skipped[+us.dataset.unskip]); return; }
             const cp = ev.target.closest('[data-copy]');

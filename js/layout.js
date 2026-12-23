@@ -1775,12 +1775,12 @@ async function showVisaReminder(home) {
     const regBar = regs.length ? `<a href="${link}" role="alert" class="block mb-4 rounded-xl px-5 py-4" style="${since(regs[0]) >= 10 ? 'background:#b91c1c;color:#fff' : 'background:#fff7ed;border:2px solid #ea580c;color:#9a3412'}"><strong class="block" style="font-size:22px;line-height:1.25">ПОДАТЬ НА РЕГИСТРАЦИЮ FRRO: ${esc(regs)}</strong><span class="text-sm">${regs.map(r => { const n = 13 - since(r); return `${escapeHtml(r.who)}: ${n < 0 ? `срок прошёл, дней назад: ${-n}` : n ? `осталось дней: ${n}` : 'сегодня последний день'}`; }).join('; ')}. На подачу даётся 14 дней после въезда</span></a>` : '';
     if (home) { main.insertAdjacentHTML('afterbegin', regBar + alarm); return; }   // на главной — только беда
     const bar = (href, text, names) => `<a href="${href}" class="alert alert-warning mb-4 text-sm flex"><span>⚠ ${text}: ${escapeHtml(names.filter(Boolean).join(', '))}</span></a>`;
-    const noVisa = dates.data.filter(r => r.tourist && r.issues.includes('no_visa')).map(r => r.who);
+    const noVisa = dates.data.filter(r => r.issues.includes('no_visa') && (r.tourist || r.entry_on <= iso)).map(r => r.who);
     main.insertAdjacentHTML('afterbegin', regBar + alarm +
         (late.length ? bar('../settings/visas.html?tab=dates', 'Сроки виз и паспортов', late.map(r => r.who)) : '') +
         (fly.length ? bar('../settings/visas.html?tab=fly', 'Скоро улетают', fly) : '') +
         (blank ? bar('../settings/visas.html?tab=stamp', 'Нет штампа о въезде в Индию, срок неизвестен', [`${blank} чел.`]) : '') +
-        (noVisa.length ? bar('../settings/visas.html?tab=visa', 'Не внесён срок туристической визы', noVisa) : '') +
+        (noVisa.length ? bar('../settings/visas.html?tab=visa', 'Не внесён срок визы', noVisa) : '') +
         (due.length ? bar('../settings/visas.html?tab=check', 'Проверить статус на e-FRRO', due.map(a => a.visa_people?.data?.surname)) : '') +
         (again.data.length ? bar('../settings/visas.html?tab=again', 'Подать в e-FRRO заново', again.data.map(a => a.visa_people?.data?.surname)) : '') +
         (renew.length ? bar('../settings/visas.html?tab=renew', 'Пора продлевать визу', renew.map(x => `${who.data?.find(p => p.id === x.person_id)?.data?.surname || '?'} (подать до ${x.apply_by.slice(8)}.${x.apply_by.slice(5, 7)})`)) : ''));

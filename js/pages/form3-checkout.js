@@ -93,6 +93,11 @@ const Form3Checkout = (() => {
             bnEntries = data || [];
         }
 
+        // Вид на жительство (общая отметка с «Визами»): анкету не подаём — и выписывать нечего (ВГ 23.12)
+        const { data: own, error: owErr } = await Layout.db.from('visa_people').select('vaishnava_id').eq('handled_by', 'none');
+        if (owErr) { Layout.handleError(owErr, 'Выписка'); return; }
+        const permit = new Set((own || []).map(x => x.vaishnava_id));
+
         const none = { data: [], error: null };
         const [vs, allRes, docs, entries] = !ids.length ? [none, none, none, none] : await Promise.all([
             Layout.db.from('vaishnavas').select('id, spiritual_name, first_name, last_name, citizenship, form3_photo_path, is_draft').in('id', ids)
@@ -133,6 +138,7 @@ const Form3Checkout = (() => {
                 // «Не подавать прибытие» — тоже, если анкету всё-таки не подали (ВГ 12.12)
                 if (!entry?.checkout_marked_at && stay.rows.some(r => r.form3_skip_checkout ||
                     (r.form3_skip_arrival && !entry?.form3_id))) continue;
+                if (permit.has(v.id) && !entry?.form3_id) continue;
                 const time = last.departure_time ? last.departure_time.slice(0, 5) : null;
                 const moment = time ? new Date(`${stay.check_out}T${time}`) : DateUtils.parseDate(stay.check_out);
                 items.push({
