@@ -164,9 +164,6 @@ const modules = {
             ]},
             { id: 'fin_sales_fee', items: [
                 { id: 'fin_sales_fee', href: 'finance/sales-fee.html' }
-            ]},
-            { id: 'fin_visas', items: [
-                { id: 'fin_visas', href: 'finance/visas.html' }
             ]}
         ]
     },
@@ -214,6 +211,9 @@ const modules = {
             ]},
             { id: 'access', items: [
                 { id: 'user_management', href: 'settings/user-management.html' }
+            ]},
+            { id: 'fin_visas', items: [
+                { id: 'fin_visas', href: 'settings/visas.html' }
             ]},
             { id: 'system', items: [
                 { id: 'translations', href: 'settings/translations.html' }
@@ -348,6 +348,7 @@ const pagePermissions = {
     // Settings
     'settings/translations.html': 'view_translations',
     'settings/user-management.html': 'manage_users',
+    'settings/visas.html': 'superuser_only_visas', // права ни у кого нет → видят только суперпользователи (ВГ 22.12)
 
     // CRM - Продажи
     'crm/index.html': 'view_crm',
@@ -386,7 +387,6 @@ const pagePermissions = {
     'finance/reconciliation.html': ['fin_admin', 'fin_observer'],
     'finance/analytics.html': ['fin_admin', 'fin_observer', 'fin_dept_viewer'],
     'finance/itogi.html': 'superuser_only_itogi', // права ни у кого нет → видят только суперпользователи (ВГ 26.11)
-    'finance/visas.html': 'superuser_only_visas', // права ни у кого нет → видят только суперпользователи (ВГ 22.12)
     'finance/dictionaries.html': 'fin_admin',
     'finance/payroll.html': 'fin_admin',
     'finance/sales-fee.html': ['fin_admin', 'fin_observer'],
@@ -1736,14 +1736,14 @@ async function initLayout(page = { module: null, menuId: 'kitchen', itemId: null
 
     // Обновляем бейдж неподтверждённых предоплат (в фоне, не блокирует рендер)
     if (currentModule === 'crm') { refreshPrepaymentsBadge(); refreshTasksBadge(); }
-    if (currentModule === 'finance' && window.currentUser?.is_superuser) showVisaReminder();
+    if (['admin', 'finance'].includes(currentModule) && window.currentUser?.is_superuser) showVisaReminder();
 
     return { db, currentLang, currentLocation, currentModule, locations };
 }
 
-/** Финансы: заявки e-FRRO ждут ответа (950), сроки виз и паспортов у команды и волонтёров (952) — ВГ 22.12 */
+/** Управление и Финансы: заявки e-FRRO ждут ответа (950), сроки виз и паспортов у команды и волонтёров (952) — ВГ 22.12 */
 async function showVisaReminder() {
-    if (location.pathname.includes('/finance/visas')) return;   // там свой список
+    if (location.pathname.includes('/settings/visas')) return;   // там свой список
     const [apps, dates] = await Promise.all([
         db.from('visa_applications').select('last_checked_at, visa_people(data)').eq('kind', 'registration').in('status', ['submitted', 'action']),
         db.rpc('visa_deadlines')
@@ -1756,8 +1756,8 @@ async function showVisaReminder() {
     const late = dates.data.filter(r => r.issues.some(i => urgent.includes(i)));
     const bar = (href, text, names) => `<a href="${href}" class="alert alert-warning mb-4 text-sm flex"><span>⚠ ${text}: ${escapeHtml(names.filter(Boolean).join(', '))}</span></a>`;
     main.insertAdjacentHTML('afterbegin',
-        (late.length ? bar('visas.html?tab=dates', 'Сроки виз и паспортов', late.map(r => r.who)) : '') +
-        (due.length ? bar('visas.html', 'Проверить статус на e-FRRO', due.map(a => a.visa_people?.data?.surname)) : ''));
+        (late.length ? bar('../settings/visas.html?tab=dates', 'Сроки виз и паспортов', late.map(r => r.who)) : '') +
+        (due.length ? bar('../settings/visas.html', 'Проверить статус на e-FRRO', due.map(a => a.visa_people?.data?.surname)) : ''));
 }
 
 /** Универсальная система уведомлений */
