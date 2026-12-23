@@ -55,6 +55,9 @@
         .vz-next { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; text-align: right; }
         .vz-branch .select-xs { height: 28px; min-height: 28px; line-height: 1.2; } .vz-branch .btn-xs { height: 28px; min-height: 28px; }
         [id^="sec-"] { scroll-margin-top: 96px; }
+        .vz-brief .vz-ok { display: none; } details:not(.vz-brief) > .vz-more { display: none; }
+        .vz-nav { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; } .vz-nav button { padding: 5px 12px; border-radius: 99px; background: #fff; border: 1px solid #d1d5db; font-size: 14px; white-space: nowrap; }
+        .vz-nav .vz-red { border-color: var(--c); color: var(--tx); background: var(--bg); font-weight: 600; }
         .vz-next > span.flex { gap: 6px; }
         .vz-tree { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; padding: 14px; background: #f8fafc; border-top: 1px solid #e5e7eb; cursor: default; }
         .vz-branch { background: #fff; border-radius: 12px; padding: 12px 14px; border: 1px solid #e5e7eb; }
@@ -69,7 +72,14 @@
         }
         @media (max-width: 640px) {
             .vz-kinds { display: flex; } .vz-kinds button { flex: 1; padding: 8px 6px; font-size: 14px; }
-            .vz-tiles { grid-template-columns: repeat(6, 1fr); gap: 8px; } .vz-tile { grid-column: span 2; padding: 8px 10px; font-size: 13px; } .vz-num { font-size: 22px; }
+            .vz-kinds { margin-bottom: 10px; } .vz-sos { padding: 10px 14px; gap: 10px; margin-bottom: 10px; } .vz-sos > svg { display: none; }
+            /* До первого человека — не больше полэкрана: плитки и полосы одной строкой, листаются вбок (ВГ 23.12) */
+            .vz-tiles, .vz-strips, .vz-nav { display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; scrollbar-width: none; margin-inline: -16px; padding: 2px 16px; }
+            .vz-tile { flex: none; flex-direction: row; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 99px; border: 1px solid var(--c); font-size: 13px; white-space: nowrap; } .vz-num { font-size: 16px; }
+            .vz-strips { margin-top: 6px; } .vz-check { flex: none; padding: 6px 12px; border-radius: 99px; font-size: 13px; white-space: nowrap; } .vz-check svg, .vz-hint { display: none; }
+            .vz-tools { margin: 10px 0; } .vz-tools label { display: none; } .vz-tools input { flex: 1; width: auto; min-width: 0; }
+            .vz-group { margin-top: 12px; }
+            .vz-top { flex-wrap: nowrap; gap: 0; margin-right: -8px; } .vz-top .btn { padding: 0 8px; font-size: 13px; }
             .vz-alarm { padding-left: 16px; } .vz-sos strong, .vz-alarm strong { font-size: 19px; }
             .vz-head { grid-template-columns: 24px 1fr auto; gap: 8px; } .vz-ava { display: none; } .vz-apps, .vz-next { grid-column: 2 / -1; } .vz-limit { grid-column: 3; max-width: 120px; }
         }
@@ -80,17 +90,29 @@
 <div id="header-placeholder"></div>
 
 <main class="container mx-auto px-4 py-6 flex-1">
-    <h1 class="text-2xl font-bold mb-1">Визы</h1>
-    <p class="text-sm opacity-70 mb-4">Регистрация FRRO, визы и сроки пребывания. Раздел видят только суперпользователи.</p>
-    <div role="tablist" class="tabs tabs-boxed bg-base-100 mb-4 inline-flex flex-wrap">
-        <button role="tab" class="tab tab-active" data-tab="list">Люди</button>
-        <button role="tab" class="tab" data-tab="forms">Ссылки для заполнения</button>
-        <button role="tab" class="tab" data-tab="common">Данные ШРСК</button>
-        <button role="tab" class="tab" data-tab="bookmark">Вход на портал</button>
-        <button role="tab" class="tab" data-tab="import">Импорт</button>
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-2 mb-4">
+        <h1 class="text-2xl font-bold">Визы</h1>
+        <nav class="vz-top flex flex-wrap gap-1 ml-auto">
+            <button class="btn btn-sm btn-ghost" data-tab="list" hidden>← К списку</button>
+            <button class="btn btn-sm btn-ghost" data-tab="forms">Ссылки для заполнения</button>
+            <button class="btn btn-sm btn-ghost" data-tab="common">Данные ШРСК</button>
+        </nav>
     </div>
     <div id="visaPane"><div class="skeleton h-24 w-full"></div></div>
 </main>
+
+<dialog id="visaNew" class="modal"><div class="modal-box">
+    <h2 class="font-bold text-lg mb-1">Новый человек</h2>
+    <p class="text-sm opacity-80 mb-3">Кто заселён в шахматке, появляется здесь сам. Добавляйте тех, кто живёт не у нас или приедет позже.</p>
+    <label class="form-control"><span class="label-text text-sm mb-1">Найдите в справочнике</span><input id="visaNewFind" type="search" class="input input-bordered" placeholder="Духовное имя, имя или фамилия" autocomplete="off"></label>
+    <div id="visaNewList" class="mt-2 grid gap-1"></div>
+    <details id="visaNewOwn" class="mt-4"><summary class="btn btn-sm btn-ghost underline">Нет в справочнике</summary>
+        <div class="grid sm:grid-cols-2 gap-2 mt-2"><label class="text-sm">Фамилия латиницей<input id="visaNewSur" class="input input-bordered input-sm w-full uppercase" autocomplete="off"></label>
+            <label class="text-sm">Имя латиницей<input id="visaNewGiven" class="input input-bordered input-sm w-full uppercase" autocomplete="off"></label></div>
+        <button id="visaNewSave" class="btn btn-sm btn-primary mt-3">Добавить</button></details>
+    <p id="visaNewErr" class="text-error text-sm mt-2" role="alert"></p>
+    <div class="modal-action"><form method="dialog"><button class="btn">Отмена</button></form></div>
+</div></dialog>
 
 <dialog id="visaReject" class="modal"><div class="modal-box">
     <h2 class="font-bold text-lg">Отказ</h2>
@@ -143,9 +165,9 @@
 <script src="../js/utils.js?v=23"></script>
 <script src="../js/date-utils.js?v=5"></script>
 <script src="../js/layout.js?v=149"></script>
-<script src="../js/visa-common.js?v=5"></script>
+<script src="../js/visa-common.js?v=6"></script>
 <script src="../js/pages/visas-portal.js?v=1"></script>
-<script src="../js/pages/visas.js?v=20"></script>
+<script src="../js/pages/visas.js?v=21"></script>
 <script>
     async function init() {
         await Layout.init({ module: 'admin', menuId: 'fin_visas', itemId: 'fin_visas' });

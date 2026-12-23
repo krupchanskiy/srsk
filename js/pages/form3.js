@@ -254,7 +254,7 @@ const Form3 = (() => {
     function render() {
         document.getElementById('cntSubmit').textContent = people.length ? `(${people.length})` : '';
         document.getElementById('cntUnknown').textContent = unknown.length ? `(${unknown.length})` : '';
-        document.getElementById('cntSubmitted').textContent = submitted.length ? `(${submitted.length})` : '';
+        document.getElementById('cntSubmitted').textContent = submitted.some(p => !isGone(p)) ? `(${submitted.filter(p => !isGone(p)).length})` : '';
         document.getElementById('cntSelf').textContent = selfStay.length ? `(${selfStay.length})` : '';
         document.getElementById('cntSkip').textContent = skipped.length ? `(${skipped.length})` : '';
 
@@ -270,7 +270,7 @@ const Form3 = (() => {
         if (query) {
             document.getElementById('cntSubmit').textContent = `(${cntQ(people)} из ${people.length})`;
             document.getElementById('cntUnknown').textContent = `(${cntQ(unknown)} из ${unknown.length})`;
-            document.getElementById('cntSubmitted').textContent = `(${cntQ(submitted)} из ${submitted.length})`;
+            document.getElementById('cntSubmitted').textContent = `(${cntQ(submitted.filter(p => !isGone(p)))} из ${submitted.filter(p => !isGone(p)).length})`;
             document.getElementById('cntSelf').textContent = `(${cntQ(selfStay)} из ${selfStay.length})`;
             document.getElementById('cntSkip').textContent = `(${cntQ(skipped)} из ${skipped.length})`;
         }
@@ -290,7 +290,7 @@ const Form3 = (() => {
             : '<div class="opacity-60 p-4">Нет иностранцев без анкеты.</div>');
         document.getElementById('listUnknown').innerHTML = unknown.length ? (cntQ(unknown) ? unknownTable() : nothingFound)
             : '<div class="opacity-60 p-4">У всех живущих гражданство указано.</div>';
-        document.getElementById('listSubmitted').innerHTML = submitted.length ? (cntQ(submitted) ? table(submitted, 'submitted') : nothingFound)
+        document.getElementById('listSubmitted').innerHTML = submitted.length ? (cntQ(submitted) ? submittedHtml() : nothingFound)
             : '<div class="opacity-60 p-4">Пока нет поданных анкет.</div>';
         document.getElementById('listSelf').innerHTML = selfStay.length ? (cntQ(selfStay) ? selfTable() : nothingFound)
             : '<div class="opacity-60 p-4">Нет иностранцев, которые по шахматке живут сами.</div>';
@@ -360,9 +360,17 @@ const Form3 = (() => {
                     .map(r => opt('r:' + r.id, Layout.getName(b) + ', ' + r.number)).join('')}</optgroup>`).join('')}</select>`;
     }
 
-    function table(list, kind) {
+    // Уехал: дата выезда прошла или выписан. Такие ещё неделю видны отдельным блоком (ВГ 23.12)
+    function isGone(p) { return p.stay.check_out < DateUtils.toISO(new Date()) || p.stay.rows[p.stay.rows.length - 1].status === 'checked_out'; }
+    function submittedHtml() {
+        const here = submitted.filter(p => !isGone(p) && matches(p)).length, gone = submitted.filter(p => isGone(p) && matches(p)).length;
+        return (here ? table(submitted, 'submitted', p => !isGone(p)) : '<div class="opacity-60 p-4">Среди живущих сейчас поданных анкет нет.</div>')
+            + (gone ? `<h3 class="font-semibold mt-6 mb-2">Уехали за последнюю неделю <span class="opacity-60 font-normal">(${gone})</span></h3>${table(submitted, 'submitted', isGone)}` : '');
+    }
+
+    function table(list, kind, only) {
         const rows = list.map((p, i) => {
-            if (!matches(p)) return '';
+            if (!matches(p) || (only && !only(p))) return '';
             const issues = p.issues;
             const status = kind === 'submit'
                 ? (issues.length
@@ -1348,7 +1356,7 @@ const Form3 = (() => {
         <li>Next → закладка ещё раз.</li>
         <li>Шаг «Photo Upload» → закладка ещё раз (подставит фото) → проверить рамку → Next.</li>
         <li>Проверить сводку → <b>Submit</b> (отменить нельзя).</li>
-        <li>Сразу после Submit — закладка ещё раз: номер анкеты попадёт в ШРСК, человек уйдёт в «Поданы».</li></ol>
+        <li>Сразу после Submit — закладка ещё раз: номер анкеты попадёт в ШРСК, человек уйдёт в «Живут сейчас, поданы».</li></ol>
         <h4 class="font-semibold mt-3">Заполняли на портале руками, не из ШРСК</h4>
         <p>После Submit — закладка → «ОК» → в ШРСК наверху «Чья это анкета?» → выбрать человека → «Связать». Паспорт, виза и фото подтянутся сами.</p>`],
         sync: ['Синхронизация: подтянуть данные с портала', `

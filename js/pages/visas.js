@@ -46,7 +46,7 @@ const Visas = (() => {
     };
     const SERVICES = ['Registration', 'Visa Extension', 'Stay Visa Extension', 'Exit Permit'];
 
-    const S = { people: [], apps: [], files: [], defaults: {}, docs: {}, contacts: {}, dates: [], checks: [], exts: {}, plans: {}, fold: { team: true, internal: true, ...JSON.parse(localStorage.getItem('visaFold') || '{}') }, f3: {}, entries: [], app: null, tab: 'list', id: null, search: '', filter: '', sort: 'stage', kind: ['registration', 'tour'].includes(localStorage.getItem('visaKind')) ? localStorage.getItem('visaKind') : 'visa', open: new Set(), imp: null };
+    const S = { people: [], apps: [], files: [], defaults: {}, docs: {}, contacts: {}, dates: [], checks: [], exts: {}, plans: {}, fold: { team: true, internal: true, ...JSON.parse(localStorage.getItem('visaFold') || '{}') }, f3: {}, entries: [], app: null, secs: {}, all: new Set(), tab: 'list', id: null, search: '', filter: '', sort: 'stage', kind: ['registration', 'tour'].includes(localStorage.getItem('visaKind')) ? localStorage.getItem('visaKind') : 'visa', open: new Set(), imp: null };
 
     // ==================== ДАННЫЕ ====================
     async function load() {
@@ -136,7 +136,9 @@ const Visas = (() => {
     }
 
     function render() {
-        document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('tab-active', b.dataset.tab === S.tab && !S.id));
+        // Вход на портал и Импорт — внутри «Данных ШРСК»: нужны редко (ВГ 23.12)
+        const at = S.id ? '' : ['bookmark', 'import'].includes(S.tab) ? 'common' : S.tab;
+        document.querySelectorAll('nav [data-tab]').forEach(b => { b.classList.toggle('btn-active', b.dataset.tab === at); if (b.dataset.tab === 'list') b.hidden = !at || at === 'list'; });
         const box = $('visaPane');
         if (S.id && person(S.id)) { box.innerHTML = cardHtml(person(S.id)); return; }
         S.id = null;
@@ -261,12 +263,12 @@ const Visas = (() => {
             <div class="vz-kinds" role="tablist">${Object.entries(KINDS).map(([k, ru]) => `<button role="tab" class="${S.kind === k ? 'vz-on' : ''}" aria-selected="${S.kind === k}" data-act="kind" data-to="${k}">${ru}${k === 'tour' ? ` <span class="vz-count">${all.filter(x => x.tour).length}</span>` : ''}</button>`).join('')}</div>
             <div class="vz-tiles">${tiles.map(([k, [ru, c]]) => `<button class="vz-tile vz-${c} ${S.filter === k ? 'vz-on' : ''}" data-act="filter" data-to="${k}" aria-pressed="${S.filter === k}">
                 <span class="vz-num">${count(k)}</span><span>${k === 'none' ? stageName(k) : ru}</span></button>`).join('')}</div>
-            <div class="vz-strips">${undated ? strip('novisa', 'red', 'M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z', `<b>Не внесён срок визы: ${plural(undated, 'человек', 'человека', 'человек')}.</b> Уточните, до какого числа действует виза`) : ''}
-                ${blank && S.kind !== 'tour' ? strip('tour', 'amber', 'M15 9h3.75M15 12h3.75M15 15h3.75M4.5 19.5h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5zm6-10.125a1.875 1.875 0 11-3.75 0 1.875 1.875 0 013.75 0zm1.294 6.336a6.721 6.721 0 01-3.17.789 6.721 6.721 0 01-3.168-.789 3.376 3.376 0 016.338 0z', `<b>Нет штампа о въезде: ${plural(blank, 'человек', 'человека', 'человек')}.</b> Туристы, срок посчитать не от чего`, 'kind') : ''}
-                ${flying.length ? strip('fly', 'blue', 'M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5', `<b>Скоро улетают: ${flying.map(x => `${e(x.name)} ${day(flyOn(x.r))}`).join(', ')}.</b> Напомните о вылете`) : ''}
-                ${toCheck ? strip('check', 'amber', 'M12 6v6l4 2m5-2a9 9 0 11-18 0 9 9 0 0118 0z', `<b>Пора проверить портал: ${plural(toCheck, 'человек', 'человека', 'человек')}.</b> Не смотрели ${days(CHECK_DAYS)} или дольше`) : ''}
-                ${toRenew ? strip('renew', 'blue', 'M16.023 9.348h4.992V4.356M2.985 19.644v-4.992h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182', `<b>Пора думать о продлении визы: ${plural(toRenew, 'человек', 'человека', 'человек')}.</b> Подать не позже чем за месяц до конца визы`) : ''}</div>
-            <div class="flex flex-wrap items-center gap-2 my-4">
+            <div class="vz-strips">${undated ? strip('novisa', 'red', 'M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z', `<b>Не внесён срок визы: ${plural(undated, 'человек', 'человека', 'человек')}.</b><span class="vz-hint"> Уточните, до какого числа действует виза</span>`) : ''}
+                ${blank && S.kind !== 'tour' ? strip('tour', 'amber', 'M15 9h3.75M15 12h3.75M15 15h3.75M4.5 19.5h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5zm6-10.125a1.875 1.875 0 11-3.75 0 1.875 1.875 0 013.75 0zm1.294 6.336a6.721 6.721 0 01-3.17.789 6.721 6.721 0 01-3.168-.789 3.376 3.376 0 016.338 0z', `<b>Нет штампа о въезде: ${plural(blank, 'человек', 'человека', 'человек')}.</b><span class="vz-hint"> Туристы, срок посчитать не от чего</span>`, 'kind') : ''}
+                ${flying.length ? strip('fly', 'blue', 'M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5', `<b>Скоро улетают: ${flying.map(x => `${e(x.name)} ${day(flyOn(x.r))}`).join(', ')}.</b><span class="vz-hint"> Напомните о вылете</span>`) : ''}
+                ${toCheck ? strip('check', 'amber', 'M12 6v6l4 2m5-2a9 9 0 11-18 0 9 9 0 0118 0z', `<b>Пора проверить портал: ${plural(toCheck, 'человек', 'человека', 'человек')}.</b><span class="vz-hint"> Не смотрели ${days(CHECK_DAYS)} или дольше</span>`) : ''}
+                ${toRenew ? strip('renew', 'blue', 'M16.023 9.348h4.992V4.356M2.985 19.644v-4.992h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182', `<b>Пора думать о продлении визы: ${plural(toRenew, 'человек', 'человека', 'человек')}.</b><span class="vz-hint"> Подать не позже чем за месяц до конца визы</span>`) : ''}</div>
+            <div class="vz-tools flex flex-wrap items-center gap-2 my-4">
                 <input type="search" id="visaSearch" class="input input-bordered input-sm w-full sm:max-w-xs" placeholder="Имя, паспорт или номер заявки" value="${e(S.search)}" aria-label="Поиск">
                 <label class="text-sm flex items-center gap-2">Порядок<select id="visaSort" class="select select-bordered select-sm">${Object.entries(SORTS).filter(([k]) => frro || k !== 'check').map(([k, t]) => `<option value="${k}" ${S.sort === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
                 ${S.filter ? '<button class="btn btn-sm btn-ghost" data-act="filter" data-to="">Показать всех</button>' : ''}
@@ -513,7 +515,7 @@ const Visas = (() => {
     const copyBtn = (k, title) => `<button class="btn btn-ghost btn-xs" data-act="copy" data-key="${k}" title="${title || 'Скопировать'}" aria-label="Скопировать">
         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.7" stroke="currentColor" class="w-4 h-4"><path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg></button>`;
 
-    function fieldHtml(p, [k, label, hint, o]) {
+    function fieldHtml(p, [k, label, hint, o], hide) {
         const v = p.data[k] || '';
         const f3 = S.f3[p.vaishnava_id]?.[k] || '', def = f3 || S.defaults[k] || '';
         const badDate = o.date && v && !/^\d{4}-\d{2}-\d{2}$/.test(v);
@@ -523,20 +525,34 @@ const Visas = (() => {
             ? `<textarea ${attrs} rows="2" class="textarea textarea-bordered textarea-sm w-full">${e(v)}</textarea>`
             : `<input ${attrs} type="${o.date && !badDate ? 'date' : 'text'}" value="${e(v)}" class="input input-bordered input-sm w-full ${cls}">`;
         const notes = [hint, !v && def ? (f3 ? `из Form III: ${shown(k, f3)}` : 'стандартно') : ''].filter(Boolean).join(' · ');
-        return `<div class="${o.long ? 'sm:col-span-2 lg:col-span-3' : ''}">
+        return `<div class="${o.long ? 'sm:col-span-2 lg:col-span-3' : ''} ${hide ? 'vz-ok' : ''}">
             <label class="text-sm font-medium" for="vf_${k}">${e(label)}${o.req ? ' <span class="text-error">*</span>' : ''}</label>
             <div class="flex items-center gap-1">${input}${copyBtn(k)}</div>
             <div class="text-xs opacity-70">${e(notes)}${badDate ? ' <span class="text-error">⚠ дата не распознана: ДД.ММ.ГГГГ</span>' : ''}${/[а-яё]/i.test(v) && k !== 'spiritual_name' ? ' <span class="text-error">⚠ кириллица — портал принимает только латиницу</span>' : ''}</div>
         </div>`;
     }
 
+    // Карточка коротко (ВГ 23.12): раскрыты только разделы, где чего-то не хватает, и в них — только пустое. Остальное — по кнопке
+    const badField = (p, [k, , , o]) => { const v = p.data[k] || ''; return !!v && ((o.date && !/^\d{4}-\d{2}-\d{2}$/.test(v)) || (/[а-яё]/i.test(v) && k !== 'spiritual_name')); };
+    const gapsOf = (p, s) => s.fields.filter(f => (f[3].req && !val(p, f[0])) || badField(p, f));
+    const editing = a => ['draft', 'action'].includes(a?.status);
+    const secId = s => s === VISA ? 'visa' : s === STEPS[0] ? 'form' : s === EXTRA ? 'extra' : 'step' + (STEPS.indexOf(s) + 1);
+    const active = (p, s) => s === VISA ? editing(visaOf(p.id)) : s !== EXTRA && editing(appOf(p.id));
+    const isOpen = (id, def) => S.secs[id] ?? def;
     const stepHtml = (p, s) => {
-        const m = s.fields.filter(f => f[3].req && !val(p, f[0])).length;
-        return `<details class="bg-base-100 rounded-lg" ${s === VISA ? 'id="sec-visa"' : s === STEPS[0] ? 'id="sec-form"' : ''} ${s === EXTRA || (s === VISA && !p.visa_form_at) ? '' : 'open'}>
-            <summary class="p-4 cursor-pointer font-semibold">${e(s.title)} <span class="font-normal opacity-70">— ${e(s.ru)}</span>${m ? ` <span class="text-error text-sm font-normal">⚠ не заполнено: ${m}</span>` : ''}</summary>
-            <div class="p-4 pt-0 grid sm:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-3">${s.fields.map(f => fieldHtml(p, f)).join('')}</div>
+        const id = secId(s), gaps = gapsOf(p, s), now = active(p, s) && gaps.length > 0, brief = now && !S.all.has(id);
+        return `<details class="bg-base-100 rounded-lg ${brief ? 'vz-brief' : ''}" id="sec-${id}" ${isOpen(id, now) ? 'open' : ''}>
+            <summary class="p-4 cursor-pointer font-semibold">${e(s.title)} <span class="font-normal opacity-70">— ${e(s.ru)}</span>${gaps.length ? ` <span class="${now ? 'text-error' : 'opacity-70'} text-sm font-normal">${now ? '⚠ ' : ''}не заполнено: ${gaps.length}</span>` : ''}</summary>
+            <div class="p-4 pt-0 grid sm:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-3">${s.fields.map(f => fieldHtml(p, f, brief && !gaps.includes(f))).join('')}</div>
+            <div class="vz-more px-4 pb-4"><button class="btn btn-sm btn-ghost" data-act="sec-all" data-to="${id}">Показать все поля раздела: ${s.fields.length}</button></div>
         </details>`;
     };
+    function navHtml(p) {
+        const chip = (id, text, n) => `<button class="${n ? 'vz-red' : ''}" data-act="sec" data-to="${id}">${text}${n ? `: ${n}` : ''}</button>`, reg = appOf(p.id);
+        const noDocs = editing(reg) ? DOCS.filter(d => !d.optional && !filesOf(p, d).length).length : 0;
+        return `<nav class="vz-nav" aria-label="Разделы карточки">${chip('app', 'Заявка')}${STEPS.map(s => chip(secId(s), `${s.title.split(' ')[0]} ${e(s.ru)}`, active(p, s) ? gapsOf(p, s).length : 0)).join('')}
+            ${chip('docs', '7. Документы', noDocs)}${chip('visa', 'Подача на визу', active(p, VISA) ? gapsOf(p, VISA).length : 0)}${chip('visadocs', 'Документы для визы')}${chip('notes', 'Заметки')}</nav>`;
+    }
 
     const fileHtml = f => `<div class="flex flex-wrap items-center gap-2 text-sm">
         <button class="link text-left break-all" data-act="file-open" data-file="${f.id}">${e(f.file_name)}</button>
@@ -547,8 +563,9 @@ const Visas = (() => {
     const uploadBtn = d => `<label class="btn btn-xs btn-outline">Загрузить<input type="file" class="hidden" data-upload="${d.type}" data-common="${d.common ? 1 : ''}" ${d.type === 'photo' ? '' : 'multiple'} accept="${d.type === 'photo' ? 'image/*' : 'image/*,application/pdf'}"></label>`;
 
     function docsHtml(p) {
-        return `<details id="sec-docs" class="bg-base-100 rounded-lg" open>
-            <summary class="p-4 cursor-pointer font-semibold">7. Upload Documents <span class="font-normal opacity-70">— документы в порядке портала</span></summary>
+        const no = DOCS.filter(d => !d.optional && !filesOf(p, d).length).length, now = editing(appOf(p.id)) && no > 0;
+        return `<details id="sec-docs" class="bg-base-100 rounded-lg" ${isOpen('docs', now) ? 'open' : ''}>
+            <summary class="p-4 cursor-pointer font-semibold">7. Upload Documents <span class="font-normal opacity-70">— документы в порядке портала</span>${no ? ` <span class="${now ? 'text-error' : 'opacity-70'} text-sm font-normal">${now ? '⚠ ' : ''}нет файлов: ${no}</span>` : ''}</summary>
             ${owed(p).length ? `<div class="mx-4 mb-2 flex flex-wrap items-center gap-2 text-sm text-error">⚠ ${e(owedText(p))}<button class="btn btn-xs btn-outline" data-act="files-msg" data-id="${p.id}">Скопировать сообщение</button></div>` : ''}
             <div class="px-4 pb-4 divide-y divide-base-200">${DOCS.map(d => {
                 const list = filesOf(p, d);
@@ -564,7 +581,7 @@ const Visas = (() => {
 
     function appHtml(p) {
         const steps = stepsOf(p.id), a = steps.find(x => x.id === S.app) || steps[0], next = extOf(p);
-        if (!a) return `<div class="bg-base-100 rounded-lg p-4 flex flex-wrap items-center gap-3"><span>Регистрацию FRRO мы не оформляли.</span>
+        if (!a) return `<div id="sec-app" class="bg-base-100 rounded-lg p-4 flex flex-wrap items-center gap-3"><span>Регистрацию FRRO мы не оформляли.</span>
             <button class="btn btn-sm btn-primary" data-act="app-new" data-kind="registration">Начать регистрацию</button>
             ${next && [...DUE, 'later', 'over'].includes(next.state) ? `<button class="btn btn-sm btn-outline" data-act="ext-new">Начать продление ${next.next_no}</button>` : ''}</div>`;
         const opt = (list, cur) => list.map(([v, t]) => `<option value="${e(v)}" ${v === cur ? 'selected' : ''}>${e(t)}</option>`).join('');
@@ -655,8 +672,8 @@ const Visas = (() => {
                     <button class="btn btn-sm btn-primary mt-3" data-act="login" data-id="${p.id}" ${p.portal_login && p.portal_password_id ? '' : 'disabled'}>Войти на портал</button>
                     <button class="btn btn-sm btn-outline mt-3" data-act="fill" data-id="${p.id}">Заполнить заявку</button></div>
             </div>
-            <div class="space-y-4">${appHtml(p)}${STEPS.map(s => stepHtml(p, s)).join('')}${docsHtml(p)}${stepHtml(p, EXTRA)}${stepHtml(p, VISA)}${visaDocsHtml(p)}
-                <div class="bg-base-100 rounded-lg p-4"><label class="font-semibold" for="visaNotes">Заметки</label>
+            ${navHtml(p)}<div class="space-y-4">${appHtml(p)}${STEPS.map(s => stepHtml(p, s)).join('')}${docsHtml(p)}${stepHtml(p, EXTRA)}${stepHtml(p, VISA)}${visaDocsHtml(p)}
+                <div id="sec-notes" class="bg-base-100 rounded-lg p-4"><label class="font-semibold" for="visaNotes">Заметки</label>
                     <textarea id="visaNotes" class="textarea textarea-bordered w-full mt-1" rows="3" data-person-field="notes">${e(p.notes)}</textarea></div>
                 <button class="btn btn-ghost btn-sm text-error" data-act="person-del">Удалить человека из раздела</button></div>`;
     }
@@ -884,11 +901,15 @@ ${kind === 'visa' ? '• загранпаспорт и внутренний па
                 <div class="divide-y divide-base-200">${COMMON.map(d => `<div class="py-2 grid sm:grid-cols-[260px_minmax(0,1fr)_auto] gap-2">
                     <div class="text-sm"><div class="font-medium">${e(d.ru)}</div><div class="text-xs opacity-70">${DOCS.filter(x => x.type === d.type).map(x => e(x.name)).join(', ')}</div></div>
                     <div>${S.files.filter(f => !f.person_id && f.doc_type === d.type).map(fileHtml).join('') || '<span class="text-sm text-error">⚠ нет файла</span>'}</div>${uploadBtn(d)}</div>`).join('')}</div></div>
-            <div class="bg-base-100 rounded-lg p-4"><h2 class="font-semibold">Стандартные ответы</h2>
-                <p class="text-sm opacity-70 mb-3">Подставляются всем, у кого поле пустое. Исправление здесь сразу действует для всех.</p>
-                <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-3">${keys.map(([k, label]) => `<div>
+            <div class="bg-base-100 rounded-lg p-4 mb-4"><h2 class="font-semibold">Стандартные ответы</h2>
+                <p class="text-sm opacity-70 mb-3">Подставляются всем, у кого поле пустое. Исправление здесь сразу действует для всех. Названия — как на портале, снизу перевод.</p>
+                ${Object.entries({ 'Адрес и телефон ШРСК': k => /^(in_|frro_)/.test(k), 'Организация': k => /^org_/.test(k), 'Ответы на вопросы портала': k => !/^(in_|frro_|org_)/.test(k) }).map(([t, test]) => `<h3 class="font-medium mt-4 mb-2">${t}</h3>
+                <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-3">${keys.filter(f => test(f[0])).map(([k, label, ru]) => `<div>
                     <label class="text-sm font-medium" for="vd_${k}">${e(label)}</label>
-                    <div class="flex items-center gap-1"><input id="vd_${k}" data-default="${k}" class="input input-bordered input-sm w-full" value="${e(S.defaults[k])}">${copyBtn('=' + k)}</div></div>`).join('')}</div></div>`;
+                    <div class="flex items-center gap-1"><input id="vd_${k}" data-default="${k}" class="input input-bordered input-sm w-full" value="${e(S.defaults[k])}">${copyBtn('=' + k)}</div>
+                    ${ru ? `<div class="text-xs opacity-70">${e(ru)}</div>` : ''}</div>`).join('')}</div>`).join('')}</div>
+            <div class="bg-base-100 rounded-lg p-4 flex flex-wrap items-center gap-2"><h2 class="font-semibold w-full">Нужно редко</h2>
+                <button class="btn btn-sm btn-outline" data-tab="bookmark">Закладка для входа на портал</button><button class="btn btn-sm btn-outline" data-tab="import">Импорт из Google-таблицы</button></div>`;
     }
 
     // ==================== ИМПОРТ ИЗ GOOGLE-ТАБЛИЦЫ ====================
@@ -1165,15 +1186,64 @@ ${kind === 'visa' ? '• загранпаспорт и внутренний па
     const open = (id, sec) => {
         const p = id && person(id);
         if (p && !p.form_seen) save('visa_people', id, { form_seen: true });
+        if (S.id !== id) { S.secs = {}; S.all = new Set(); }
         S.id = id; history.replaceState(null, '', id ? '?id=' + id : location.pathname); render(); scrollTo(0, 0);
-        const to = sec && ($('sec-' + sec) || $(sec));
-        if (to) { const box = to.closest('details'), go = () => to.scrollIntoView({ block: to.matches('input') ? 'center' : 'start' }); if (box) box.open = true; go(); setTimeout(go, 150); }   // второй раз — когда Tailwind досчитал стили и высота изменилась
+        goTo(sec);
     };
+    function goTo(sec) {
+        const to = sec && ($('sec-' + sec) || $(sec));
+        if (!to) return;
+        const box = to.closest('details'), go = () => to.scrollIntoView({ block: to.matches('input') ? 'center' : 'start' });
+        if (box) { box.open = true; if (to.closest('.vz-ok')) showAll(box); }
+        go(); setTimeout(go, 150);   // второй раз — когда Tailwind досчитал стили и высота изменилась
+    }
+    const showAll = box => { box.classList.remove('vz-brief'); S.all.add(box.id.slice(4)); };
     async function newFormCode() {
         const code = crypto.randomUUID().replace(/-/g, '');
         const { error } = await Layout.db.from('visa_defaults').upsert({ key: 'form_code', value: code });
         if (error) { Layout.handleError(error, 'Ссылка'); return; }
         S.defaults.form_code = code; render();
+    }
+
+    async function findContacts(text) {
+        const words = text.replace(/[,()%]/g, ' ').trim().split(/\s+/).filter(Boolean);
+        if (words.join('').length < 2) return null;
+        let q = Layout.db.from('vaishnavas').select('id, spiritual_name, first_name, last_name').eq('is_deleted', false);
+        words.forEach(w => { q = q.or(`spiritual_name.ilike.%${w}%,first_name.ilike.%${w}%,last_name.ilike.%${w}%`); });
+        const { data, error } = await q.order('spiritual_name').limit(12);
+        if (error) { Layout.handleError(error, 'Поиск'); return null; }
+        return data;
+    }
+    async function addPerson(row) {
+        const { data, error } = await Layout.db.from('visa_people').insert(row).select().single();
+        if (error) { Layout.handleError(error, 'Новый человек'); return false; }
+        await load(); open(data.id); return true;
+    }
+    // Запись появляется, только когда выбрали человека (ВГ 23.12): случайное нажатие пустых карточек не плодит
+    function openNew() {
+        const d = $('visaNew'), inp = $('visaNewFind'), list = $('visaNewList'), err = $('visaNewErr'), save = $('visaNewSave');
+        inp.value = $('visaNewSur').value = $('visaNewGiven').value = ''; list.innerHTML = ''; err.textContent = ''; $('visaNewOwn').open = false; save.disabled = false;
+        inp.oninput = Layout.debounce(async () => {
+            const text = inp.value, data = await findContacts(text);
+            if (text !== inp.value) return;
+            list.innerHTML = !data ? '' : data.map(v => { const has = S.people.find(x => x.vaishnava_id === v.id);
+                return `<button class="btn btn-sm btn-outline justify-between h-auto py-2 text-left" data-new-vid="${v.id}"><span>${e([v.spiritual_name, v.first_name, v.last_name].filter(Boolean).join(' '))}</span>${has ? `<span class="text-xs font-normal">${has.archived_at ? 'в архиве, открыть' : 'уже здесь, открыть'}</span>` : ''}</button>`; }).join('')
+                || '<p class="text-sm">Никого не нашли. Проверьте написание или добавьте ниже, «Нет в справочнике».</p>';
+        }, 300);
+        list.onclick = async ev => {
+            const b = ev.target.closest('[data-new-vid]'), has = b && S.people.find(x => x.vaishnava_id === b.dataset.newVid);
+            if (!b) return;
+            if (has) { d.close(); open(has.id); return; }
+            list.querySelectorAll('button').forEach(x => { x.disabled = true; });
+            if (await addPerson({ vaishnava_id: b.dataset.newVid })) d.close(); else list.querySelectorAll('button').forEach(x => { x.disabled = false; });
+        };
+        save.onclick = async () => {
+            const [surname, given_name] = ['visaNewSur', 'visaNewGiven'].map(k => $(k).value.trim().toUpperCase());
+            if (![surname, given_name].every(v => /^[A-Z][A-Z' -]*$/.test(v))) { err.textContent = 'Впишите фамилию и имя латиницей, как в паспорте.'; return; }
+            save.disabled = true;
+            if (await addPerson({ data: { surname, given_name } })) d.close(); else save.disabled = false;
+        };
+        d.showModal();
     }
 
     async function onClick(ev) {
@@ -1213,11 +1283,9 @@ ${kind === 'visa' ? '• загранпаспорт и внутренний па
             case 'filter': S.filter = S.filter === b.dataset.to ? '' : b.dataset.to; render(); break;
             case 'back': open(null); break;
             case 'tab': S.tab = b.dataset.to; open(null); break;
-            case 'new': {
-                const { data, error } = await Layout.db.from('visa_people').insert({}).select().single();
-                if (error) { Layout.handleError(error, 'Новый человек'); return; }
-                S.people.push(data); open(data.id); break;
-            }
+            case 'new': openNew(); break;
+            case 'sec': goTo(b.dataset.to); break;
+            case 'sec-all': showAll(b.closest('details')); break;
             case 'app-new': {
                 const { data, error } = await Layout.db.from('visa_applications').insert({ person_id: p.id, kind: b.dataset.kind, service: b.dataset.kind === 'visa' ? 'Visa' : 'Registration' }).select().single();
                 if (error) { Layout.handleError(error, 'Заявка'); return; }
@@ -1232,11 +1300,7 @@ ${kind === 'visa' ? '• загранпаспорт и внутренний па
                 await load(); S.app = data.id; open(p.id, 'app');
                 break;
             }
-            case 'card-new': {
-                const { data, error } = await Layout.db.from('visa_people').insert({ vaishnava_id: b.dataset.vid }).select().single();
-                if (error) { Layout.handleError(error, 'Новый человек'); return; }
-                await load(); open(data.id); break;
-            }
+            case 'card-new': await addPerson({ vaishnava_id: b.dataset.vid }); break;
             case 'same': if (await addCheck(b.dataset.app, 'same')) { await load(); render(); Layout.showNotification('Проверка записана', 'success'); needSubmitted(b.dataset.app); } break;
             case 'submitted-on': askSubmitted(S.apps.find(x => x.id === b.dataset.app)); break;
             case 'changed': {
@@ -1255,11 +1319,8 @@ ${kind === 'visa' ? '• загранпаспорт и внутренний па
                 break;
             }
             case 'contact-find': {
-                const q = $('visaContact').value.trim().replace(/[,()%]/g, '');
-                if (q.length < 2) return;
-                const { data, error } = await Layout.db.from('vaishnavas').select('id, spiritual_name, first_name, last_name').eq('is_deleted', false)
-                    .or(`spiritual_name.ilike.%${q}%,first_name.ilike.%${q}%,last_name.ilike.%${q}%`).limit(12);
-                if (error) { Layout.handleError(error, 'Поиск'); return; }
+                const data = await findContacts($('visaContact').value);
+                if (!data) return;
                 $('visaContactList').innerHTML = data.map(v => `<button class="btn btn-xs" data-act="contact-set" data-vid="${v.id}">${e([v.spiritual_name, v.first_name, v.last_name].filter(Boolean).join(' '))}</button>`).join('') || 'Никого не нашли';
                 break;
             }
@@ -1353,6 +1414,8 @@ ${kind === 'visa' ? '• загранпаспорт и внутренний па
     async function init() {
         const main = document.querySelector('main');
         main.addEventListener('click', onClick);
+        // что раскрыли руками, остаётся раскрытым после сохранения
+        main.addEventListener('toggle', ev => { if (S.id && ev.target.id?.startsWith('sec-')) S.secs[ev.target.id.slice(4)] = ev.target.open; }, true);
         main.addEventListener('change', ev => { if (ev.target.id === 'visaSort') { S.sort = ev.target.value; render(); } else onChange(ev); });
         main.addEventListener('input', ev => {
             if (ev.target.id === 'visaPaste') { if (ev.target.value) readPaste(ev.target.value); }

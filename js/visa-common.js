@@ -9,14 +9,14 @@ const VisaCommon = (() => {
             ['surname', 'Surname', 'Фамилия, как в паспорте', { req: 1 }],
             ['given_name', 'Given Name', 'Имя, как в паспорте', { req: 1 }],
             ['gender', 'Gender', 'Male / Female', { req: 1 }],
-            ['to_mission', 'Are you submitting this application to Indian Missions Abroad?', '', {}],
-            ['diplomatic', 'Are you a foreign national holding diplomatic or official or service passport?', '', {}],
+            ['to_mission', 'Are you submitting this application to Indian Missions Abroad?', 'Подаёте в посольство Индии за границей?', {}],
+            ['diplomatic', 'Are you a foreign national holding diplomatic or official or service passport?', 'Дипломатический или служебный паспорт?', {}],
             ['nationality', 'Present Nationality', 'Гражданство', { req: 1 }],
-            ['frro_state', 'FRRO/FRO State in India', '', {}],
-            ['frro_city', 'City/District', '', {}],
-            ['newborn', 'Whether newly born child (born in India only)?', '', {}],
-            ['refugee', 'Refugee?', '', {}],
-            ['surrendered', 'Have you surrendered your Indian passport?', '', {}]
+            ['frro_state', 'FRRO/FRO State in India', 'Штат отделения FRRO', {}],
+            ['frro_city', 'City/District', 'Город отделения FRRO', {}],
+            ['newborn', 'Whether newly born child (born in India only)?', 'Ребёнок, родившийся в Индии?', {}],
+            ['refugee', 'Refugee?', 'Беженец?', {}],
+            ['surrendered', 'Have you surrendered your Indian passport?', 'Сдавали индийский паспорт?', {}]
         ] },
         { title: '2. Personal Details', ru: 'Личные данные', fields: [
             ['father_name', "Father's Name", 'Отец: фамилия и имя', { req: 1 }],
@@ -32,9 +32,9 @@ const VisaCommon = (() => {
             ['marks', 'Any identification mark(s)', 'Особые приметы', {}],
             ['dual', 'Whether Holding Dual Nationality?', 'Второе гражданство', {}],
             ['military', 'Have you served in Military/Navy or Air Force?', 'Служба в армии', {}],
-            ['category', 'Category', '', {}],
-            ['indian_origin', 'Whether person of Indian Origin?', '', {}],
-            ['religion', 'Religion', '', {}]
+            ['category', 'Category', 'Категория', {}],
+            ['indian_origin', 'Whether person of Indian Origin?', 'Индийское происхождение?', {}],
+            ['religion', 'Religion', 'Религия', {}]
         ] },
         { title: '3. Passport, Visa & Arrival Details', ru: 'Паспорт, виза, приезд', fields: [
             ['passport_number', 'Passport Number', 'Номер паспорта', { req: 1 }],
@@ -55,36 +55,36 @@ const VisaCommon = (() => {
             ['board_city', 'City of embarkation/boarding for India', 'Город', { req: 1 }],
             ['board_country', 'Country of embarkation/boarding for India', 'Страна', { req: 1 }],
             ['arrival_date', 'Date of Arrival in India', 'Дата прилёта в Индию', { date: 1, req: 1 }],
-            ['mode', 'Mode of Journey', '', {}],
+            ['mode', 'Mode of Journey', 'Чем прибыл', {}],
             ['arrival_place', 'Place of disembarkation/arrival in India', 'Аэропорт прилёта', { req: 1 }],
             ['flight', 'Flight/Train/Bus/Ship Number', 'Не обязательно', {}],
-            ['purpose', 'Purpose of visit to India', '', {}]
+            ['purpose', 'Purpose of visit to India', 'Цель приезда', {}]
         ] },
         { title: '4. Address Details', ru: 'Адреса, организация, экстренный контакт', fields: [
             ['home_address', 'Address of last residence (Outside India)', 'Домашний адрес', { req: 1 }],
             ['home_city', 'City', 'Город', { req: 1 }],
             ['home_country', 'Country', 'Страна', { req: 1 }],
-            ['in_address', 'Address intended for longer stay in India', '', {}],
-            ['in_state', 'State', '', {}],
-            ['in_city', 'City/District', '', {}],
-            ['in_pin', 'Pincode', '', {}],
-            ['in_phone', 'Phone Number', '', {}],
+            ['in_address', 'Address intended for longer stay in India', 'Адрес ШРСК', {}],
+            ['in_state', 'State', 'Штат ШРСК', {}],
+            ['in_city', 'City/District', 'Город ШРСК', {}],
+            ['in_pin', 'Pincode', 'Индекс ШРСК', {}],
+            ['in_phone', 'Phone Number', 'Телефон ШРСК', {}],
             ['in_mobile', 'Mobile Number', 'Индийский номер человека, 10 цифр', {}],
             ['other_address', 'Any other Address in India', 'Если живёт не в ШРСК', {}],
-            ['other_state', 'Other address: State', '', {}],
-            ['other_city', 'Other address: City/District', '', {}],
-            ['other_pin', 'Other address: Pincode', '', {}],
-            ['other_phone', 'Other address: Phone Number', '', {}],
+            ['other_state', 'Other address: State', 'Другой адрес: штат', {}],
+            ['other_city', 'Other address: City/District', 'Другой адрес: город', {}],
+            ['other_pin', 'Other address: Pincode', 'Другой адрес: индекс', {}],
+            ['other_phone', 'Other address: Phone Number', 'Другой адрес: телефон', {}],
             ['email', 'Email-ID', 'Почта человека', {}],
-            ['profession', 'Profession/Occupation', '', {}],
-            ['org_name', 'Organization: Name', '', {}],
-            ['org_address', 'Organization: Address', '', {}],
-            ['org_state', 'Organization: State', '', {}],
-            ['org_city', 'Organization: City/District', '', {}],
-            ['org_phone', 'Organization: Telephone Number', '', {}],
-            ['org_email', 'Organization: Email-ID', '', {}],
-            ['org_epfo', 'Employer EPFO ID', '', {}],
-            ['org_establishment', 'Establishment ID', '', {}],
+            ['profession', 'Profession/Occupation', 'Профессия', {}],
+            ['org_name', 'Organization: Name', 'Организация: название', {}],
+            ['org_address', 'Organization: Address', 'Организация: адрес', {}],
+            ['org_state', 'Organization: State', 'Организация: штат', {}],
+            ['org_city', 'Organization: City/District', 'Организация: город', {}],
+            ['org_phone', 'Organization: Telephone Number', 'Организация: телефон', {}],
+            ['org_email', 'Organization: Email-ID', 'Организация: почта', {}],
+            ['org_epfo', 'Employer EPFO ID', 'Номер работодателя в EPFO', {}],
+            ['org_establishment', 'Establishment ID', 'Номер организации', {}],
             ['em_name', 'Emergency: Name', 'Экстренный контакт: имя', { req: 1 }],
             ['em_country', 'Emergency: Country', 'Страна', {}],
             ['em_relation', 'Emergency: Relationship', 'Кем приходится', {}],
@@ -98,8 +98,8 @@ const VisaCommon = (() => {
             ['accompanying', 'Accompanying Person Details', 'Имя, номер паспорта, родство, гражданство', { long: 1 }]
         ] },
         { title: '6. Service Details', ru: 'Вопросы по услуге', fields: [
-            ['reg_current', 'Are you registered in current locality FRRO/FRO in the current visit?', '', {}],
-            ['q1', 'Q1', 'Для визы E2 — третий сектор (NGO)', { long: 1 }]
+            ['reg_current', 'Are you registered in current locality FRRO/FRO in the current visit?', 'Уже зарегистрированы здесь в этот приезд?', {}],
+            ['q1', 'Q1', 'Вопрос портала по визе E2: где работает (третий сектор, NGO)', { long: 1 }]
         ] }
     ];
     // Этого портал при регистрации не спрашивает — из опросника, пригодится для визы
