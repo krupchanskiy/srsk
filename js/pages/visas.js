@@ -803,13 +803,14 @@ ${kind === 'visa' ? '• загранпаспорт и внутренний па
         catch (err) { Layout.showNotification('Браузер не дал скопировать', 'error'); return false; }
     }
 
+    // Сначала буфер, потом портал: пока впереди новая вкладка, копировать отсюда браузер не даёт (ВГ 23.12)
     async function login(p) {
-        const w = window.open('', '_blank');   // сразу, пока браузер помнит нажатие
         const pw = await getPassword(p);
-        if (!pw) { w?.close(); Layout.showNotification('Пароль не сохранён', 'error'); return; }
-        const ok = await copy(JSON.stringify({ srsk_efrro: 1, login: p.portal_login, password: pw }), 'На портале нажмите закладку «ШРСК → вход e-FRRO»');
-        if (!ok) { w?.close(); return; }
-        if (w) { w.opener = null; w.location.href = PORTAL; } else { Layout.showNotification('Разрешите всплывающие окна', 'error'); return; }
+        if (!pw) { Layout.showNotification('Пароль не сохранён', 'error'); return; }
+        if (!await copy(JSON.stringify({ srsk_efrro: 1, login: p.portal_login, password: pw }), 'На портале нажмите закладку «ШРСК → вход e-FRRO»')) return;
+        const w = window.open(PORTAL, '_blank');
+        if (!w) { Layout.showNotification('Браузер не открыл портал: разрешите всплывающие окна для in.rupaseva.com', 'error'); return; }
+        w.opener = null;
         const a = appOf(p.id);
         if (waiting(a) && await addCheck(a.id, 'visit')) { await load(); render(); }
     }
