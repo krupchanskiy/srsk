@@ -21,7 +21,7 @@
         .vz-violet { --c: #8b5cf6; --bg: #f5f3ff; --tx: #6d28d9; } .vz-gray { --c: #9ca3af; --bg: #f3f4f6; --tx: #4b5563; }
         .vz-text { color: var(--tx); }
         .vz-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--c); flex: none; }
-        .vz-tiles { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; }
+        .vz-tiles { display: grid; grid-template-columns: repeat(7, 1fr); gap: 12px; }
         .vz-tile { display: flex; flex-direction: column; align-items: flex-start; padding: 12px 16px; border-radius: 14px; background: #fff; border: 2px solid transparent; border-top: 4px solid var(--c); font-size: 14px; text-align: left; transition: box-shadow .15s; }
         .vz-tile:hover { box-shadow: 0 4px 14px rgb(0 0 0 / .08); } .vz-tile.vz-on { background: var(--bg); border-color: var(--c); }
         .vz-num { font-size: 28px; line-height: 1.15; font-weight: 700; color: var(--tx); }
@@ -113,7 +113,7 @@
 <script src="../js/date-utils.js?v=5"></script>
 <script src="../js/layout.js?v=145"></script>
 <script src="../js/visa-common.js?v=2"></script>
-<script src="../js/pages/visas.js?v=10"></script>
+<script src="../js/pages/visas.js?v=11"></script>
 <script>
     async function init() {
         await Layout.init({ module: 'admin', menuId: 'fin_visas', itemId: 'fin_visas' });
