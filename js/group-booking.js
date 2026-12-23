@@ -586,16 +586,48 @@ function showList(on) {
     if (on) { loadPeople(); $('gbPaste').focus(); renderList(); }
 }
 
-async function loadPeople() {
-    if (S.people) return;
-    const { data, error } = await Layout.db.from('vaishnavas')
-        .select('id, spiritual_name, first_name, last_name, phone, email, telegram')
-        .or('is_deleted.is.null,is_deleted.eq.false').range(0, 4999);
-    if (error) { Layout.handleError?.(error, 'Справочник'); S.people = []; return; }
-    S.people = (data || []).map(v => ({ ...v,
-        keys: [v.spiritual_name, `${v.first_name || ''} ${v.last_name || ''}`, `${v.last_name || ''} ${v.first_name || ''}`]
-            .map(normName).filter(k => k.length >= 3) }));
-    if (S.rows) renderList();
+// Справочник — весь, страницами: база отдаёт не больше 1000 строк за раз.
+// Не загрузился — S.people остаётся пустым, и сохранение остановится: иначе все стали бы «новыми»
+function loadPeople() {
+    const st = S;
+    if (st.people) return Promise.resolve();
+    return st.peopleLoading ||= (async () => {
+        const { data, error } = await Utils.fetchAll((from, to) => Layout.db.from('vaishnavas')
+            .select('id, spiritual_name, first_name, last_name, phone, email, telegram')
+            .or('is_deleted.is.null,is_deleted.eq.false').order('id').range(from, to));
+        st.peopleLoading = null;
+        if (error) { Layout.handleError?.(error, 'Справочник'); return; }
+        st.people = data.map(v => ({ ...v, keys: personKeys(v) }));
+        if (S === st && st.rows) renderList();
+    })();
+}
+
+// По каким написаниям узнаём человека; «Имя +1» — безымянный спутник, его по имени не ищем
+function personKeys(v) {
+    if (/\+\d+$/.test(personName(v))) return [];
+    return [v.spiritual_name, `${v.first_name || ''} ${v.last_name || ''}`, `${v.last_name || ''} ${v.first_name || ''}`]
+        .map(normName).filter(k => k.length >= 3);
+}
+
+const twoWords = name => /\S\s+\S|\S-\S/.test((name || '').trim());
+
+// Вписанные, но не выбранные из справочника (ВГ 23.12): совпал один — это он;
+// похожие есть — спрашиваем, прежде чем заводить вторую карточку. false — остановились
+async function resolveTyped(people) {
+    const typed = people.filter(p => !p.vid && !p.other && p.name.trim());
+    if (!typed.length) return true;
+    await loadPeople();
+    if (!S.people) return false;
+    for (const p of typed) {
+        const m = matchPerson(p.name);
+        if (m.kind === 'exact' && twoWords(p.name)) { p.vid = m.cands[0].id; continue; }
+        if (!m.cands.length) continue;
+        const names = m.cands.map(v => `• ${personName(v)}${v.phone ? ' · ' + v.phone : ''}`).join('\n');
+        if (!confirm(tf('timeline_similar_confirm', 'В справочнике есть похожие на «{name}»:\n{names}\n\nЭто другой человек — завести новую карточку? Если тот же — нажмите «Отмена» и выберите его из списка.')
+            .replace('{name}', () => p.name.trim()).replace('{names}', () => names))) return false;
+        p.other = true;
+    }
+    return true;
 }
 
 // Кириллица и латиница к одному виду: «Гауранга-чаран дас» = «Gauranga Charan das»
@@ -872,8 +904,9 @@ function renderList() {
         if (p.match === 'new' && !p.cands.length) return `<span class="badge badge-ghost badge-sm">${e(tf('timeline_list_new', 'новый'))}</span>`;
         const cls = p.match === 'exact' ? 'select-success' : 'select-warning';
         return `<select class="select select-bordered select-xs ${cls}" data-lf="vid" data-i="${i}">
+            ${p.match === 'similar' ? `<option value="" ${!p.vid && !p.other ? 'selected' : ''} disabled>${e(tf('timeline_list_choose', '— тот же или другой? —'))}</option>` : ''}
             ${p.cands.map(v => `<option value="${v.id}" ${p.vid === v.id ? 'selected' : ''}>${p.match === 'exact' ? '✓ ' : tf('timeline_list_same', 'тот же?') + ' '}${e(personName(v))}${v.phone ? ' · ' + e(v.phone) : ''}</option>`).join('')}
-            <option value="" ${!p.vid ? 'selected' : ''}>${e(tf('timeline_list_other', 'другой человек — имя без карточки'))}</option>
+            <option value="new" ${p.other ? 'selected' : ''}>${e(tf('timeline_list_other', 'другой человек — новая карточка'))}</option>
         </select>`;
     };
     $('gbPreview').innerHTML = `<div class="overflow-x-auto"><table class="table table-xs">
@@ -904,6 +937,11 @@ function onListEdit(ev) {
     if (el) {
         const p = S.listPeople[+el.dataset.i];
         if (!p) return;
+        if (el.dataset.lf === 'vid') {
+            p.other = el.value === 'new';
+            p.vid = p.other ? '' : el.value;
+            return;
+        }
         p[el.dataset.lf] = el.value;
         if (el.dataset.lf === 'key') { p.notFound = false; el.classList.remove('select-error'); }
         return;
@@ -944,11 +982,19 @@ const minFor = k => (S.minSeats[k] || 0) + assigned(k);
 
 // Уже стоит в этой брони (повторная вставка того же списка) — второй раз не ставим
 function alreadySeated(p) {
-    return S.seats.some(s => (p.vid && s.vaishnava_id === p.vid) || (!p.vid && s.guest_name && s.guest_name === p.name));
+    // Спутник «Имя +1» после первого сохранения стоит с черновой карточкой
+    const vid = p.vid || (p.match === 'plus' && S.people?.find(v => personName(v) === p.name)?.id);
+    return S.seats.some(s => (vid && s.vaishnava_id === vid) || (!p.vid && s.guest_name && s.guest_name === p.name));
 }
 
 async function applyList() {
     if (!S.listPeople?.length) return showList(false);
+    await loadPeople();
+    if (!S.people) return;
+    // Похожих решает человек: молча заводить вторую карточку нельзя
+    const undecided = S.listPeople.filter(p => p.match === 'similar' && !p.vid && !p.other);
+    if (undecided.length) return Layout.showNotification(tf('timeline_list_undecided', 'Есть похожие в справочнике — выберите «тот же» или «другой»: {names}')
+        .replace('{names}', () => undecided.map(p => p.name).join(', ')), 'error');
     const P = S.listPeople.map(p => ({ ...p }));
     // Даты брони охватывают даты из списка
     let from = $('gbIn').value, to = $('gbOut').value;
@@ -970,7 +1016,10 @@ async function applyList() {
     for (const p of P) {
         if (p.in && p.out && p.out <= p.in) { manual.push({ name: p.name, why: tf('timeline_checkout_before_checkin', 'Выезд не может быть раньше заезда') }); continue; }
         if (p.vid && seen.has(p.vid)) { manual.push({ name: p.name, why: tf('timeline_list_twice', 'дважды в списке') }); continue; }
-        if (p.vid) seen.add(p.vid);
+        // Новый человек, вписанный дважды, — тоже не две карточки
+        const same = !p.vid && p.match === 'new' && twoWords(p.name) && normName(p.name);
+        if (same && seen.has(same)) { manual.push({ name: p.name, why: tf('timeline_list_twice', 'дважды в списке') }); continue; }
+        if (p.vid || same) seen.add(p.vid || same);
         if (alreadySeated(p)) continue;
         place.push(p);
     }
@@ -1036,6 +1085,7 @@ function onPersonInput(input) {
     const p = S.persons[i];
     p.name = input.value;
     p.vid = '';
+    p.other = false;
     input.parentElement.querySelector('.badge')?.remove();
     const box = document.querySelector(`[data-person-sugg="${i}"]`);
     const q = normName(input.value);
@@ -1205,6 +1255,8 @@ async function savePerson() {
     if (to === from) return Layout.showNotification(tf('timeline_same_day_use_meals', 'Заезд и выезд в один день — ни одной ночи. Чтобы покормить без ночёвки, внесите в «Питание по заявке»'), 'error');
     if (to < from) return Layout.showNotification(tf('timeline_checkout_before_checkin', 'Выезд не может быть раньше заезда'), 'error');
     if (!people.length) return Layout.showNotification(tf('timeline_person_required', 'Укажите человека: выберите из справочника или впишите имя'), 'error');
+    if (!(await resolveTyped(people))) return;
+    renderPersons();
     const ids = people.map(p => p.vid).filter(Boolean);
     if (new Set(ids).size !== ids.length) return Layout.showNotification(tf('timeline_person_twice', 'Один и тот же человек выбран дважды'), 'error');
     if (!roomId) return Layout.showNotification(tf('timeline_person_pick_room', 'Выберите номер'), 'error');
@@ -1223,7 +1275,10 @@ async function savePerson() {
     if (!(await HouseGuard.confirmSave(houseRows(from, to, retreatId)))) return;
     btn.disabled = true;
     try {
-        if (!(await ensureDraftCards())) return;
+        const carded = await ensureDraftCards();
+        // Не сохранилось и нажали ещё раз — карточки уже есть, вторые не заводим
+        people.forEach((p, i) => { p.vid = S.assign[i].vid; });
+        if (!carded) return;
         const booking = await saveNew(head, from, to, retreat);
         if (!booking) return;
         if (S.crmDealId) {
@@ -1268,7 +1323,7 @@ async function ensureDraftCards() {
         if (!v) return false;
         p.vid = v.id;
         p.draft = true;
-        S.people?.push({ ...v, keys: [] });
+        S.people?.push({ ...v, keys: personKeys(v) });
     }
     return true;
 }
