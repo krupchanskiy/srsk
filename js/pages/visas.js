@@ -185,6 +185,12 @@ const Visas = (() => {
     }
     // Сначала имя, под которым человека знаем (ВГ 23.12), латиница из паспорта — ниже
     const nameOf = p => (S.contacts[p.vaishnava_id] && Layout.getPersonName(S.contacts[p.vaishnava_id])) || p.data.spiritual_name || latin(p);
+    // Тип визы коротко: E-2, X-2, F. Главное — Form III, нет там — анкета; у туристов тип и так в статусе (ВГ 23.12)
+    function visaType(p, vid) {
+        const f = S.f3[vid] || {}, src = f.visa_type || f.visa_subtype ? f : p?.data || {};
+        const t = (src.visa_subtype || src.visa_type || '').trim().toUpperCase().replace(/Х/g, 'X').replace(/Е/g, 'E').replace(/^F$|^FAMILY.*/, 'F');
+        return t.replace(/^([A-Z])[\s-]*(\d)$/, '$1-$2');
+    }
     function item(p, r) {
         const reg = p && appOf(p.id), vis = p && visaOf(p.id), vid = p?.vaishnava_id || r?.vaishnava_id;
         const app = S.kind === 'registration' ? reg : vis, st = app?.status, f = S.f3[vid] || {};
@@ -200,7 +206,7 @@ const Visas = (() => {
         const name = p ? nameOf(p) : r.who;
         // В архиве, пока человек не у нас; заселили снова — сам возвращается в список (ВГ 23.12)
         const archived = !!p?.archived_at && !r && p.form_seen;
-        return { p, r, reg, vis, app, vid, archived, stage, late, hasVisa, noVisa: has('no_visa') && (tour || r.entry_on <= today()), tour, noStamp, own, name, ext, alarm: alarmOf(p, r), key: p ? p.id : 'v' + r.vaishnava_id,
+        return { p, r, reg, vis, app, vid, archived, stage, late, hasVisa, noVisa: has('no_visa') && (tour || r.entry_on <= today()), tour, noStamp, own, name, ext, type: tour ? '' : visaType(p, vid), alarm: alarmOf(p, r), key: p ? p.id : 'v' + r.vaishnava_id,
             limit: r ? r.limit_on : /^\d{4}-/.test(visaTo || '') ? visaTo : null };
     }
 
@@ -246,7 +252,7 @@ const Visas = (() => {
         const toCheck = frro ? all.filter(x => dueCheck(x.reg)).length : 0;
         const renews = x => DUE.includes(x.ext?.state) || !!awaySoon(x.r, x.ext), toRenew = frro ? all.filter(renews).length : 0;
         const hit = x => (!S.filter || (S.filter === 'check' ? dueCheck(x.reg) : S.filter === 'renew' ? renews(x) : S.filter === 'archive' ? x.archived : isIn(x, S.filter)))
-            && (!q || `${x.name} ${x.p ? latin(x.p) + ' ' + (x.p.data.passport_number || '') : ''} ${x.reg?.portal_id || ''}`.toLowerCase().includes(q));
+            && (!q || `${x.name} ${x.p ? latin(x.p) + ' ' + (x.p.data.passport_number || '') : ''} ${x.reg?.portal_id || ''} ${x.type} ${x.type.replace('-', '')}`.toLowerCase().includes(q));
         const byLimit = (a, b) => (a.limit || '9').localeCompare(b.limit || '9') || a.name.localeCompare(b.name);
         const order = Object.keys(STAGES), due = x => frro && dueCheck(x.reg);
         const checked = x => x.reg?.last_checked_at || (waiting(x.reg) ? '' : '9');
@@ -269,7 +275,7 @@ const Visas = (() => {
                 ${toCheck ? strip('check', 'amber', 'M12 6v6l4 2m5-2a9 9 0 11-18 0 9 9 0 0118 0z', `<b>Пора проверить портал: ${plural(toCheck, 'человек', 'человека', 'человек')}.</b><span class="vz-hint"> Не смотрели ${days(CHECK_DAYS)} или дольше</span>`) : ''}
                 ${toRenew ? strip('renew', 'blue', 'M16.023 9.348h4.992V4.356M2.985 19.644v-4.992h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182', `<b>Пора думать о продлении визы: ${plural(toRenew, 'человек', 'человека', 'человек')}.</b><span class="vz-hint"> Подать не позже чем за месяц до конца визы</span>`) : ''}</div>
             <div class="vz-tools flex flex-wrap items-center gap-2 my-4">
-                <input type="search" id="visaSearch" class="input input-bordered input-sm w-full sm:max-w-xs" placeholder="Имя, паспорт или номер заявки" value="${e(S.search)}" aria-label="Поиск">
+                <input type="search" id="visaSearch" class="input input-bordered input-sm w-full sm:max-w-xs" placeholder="Имя, паспорт, заявка или тип визы" value="${e(S.search)}" aria-label="Поиск">
                 <label class="text-sm flex items-center gap-2">Порядок<select id="visaSort" class="select select-bordered select-sm">${Object.entries(SORTS).filter(([k]) => frro || k !== 'check').map(([k, t]) => `<option value="${k}" ${S.sort === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
                 ${S.filter ? '<button class="btn btn-sm btn-ghost" data-act="filter" data-to="">Показать всех</button>' : ''}
                 <span class="flex gap-2 sm:ml-auto">${old && S.filter !== 'archive' ? `<button class="btn btn-sm btn-outline" data-act="filter" data-to="archive">Архив: ${old}</button>` : ''}
@@ -314,15 +320,18 @@ const Visas = (() => {
             return `<span class="vz-status vz-${c}">${text}</span>
                 <span class="block text-xs opacity-70 mt-0.5">${[r.entry_src === 'told' && r.entry_on <= today() && `со слов ${day(r.entry_on)}`, r.away_since ? '' : r.flight_on ? `билет ${day(r.flight_on)}` : r.has_ticket ? 'билет есть' : 'обратного билета нет', x.vis?.status === 'granted' && 'наша виза выдана'].filter(Boolean).join(' · ')}</span>`;
         }
+        const type = x.type ? ` (${e(x.type)})` : '';
         const other = S.kind !== 'registration' ? x.reg : x.vis, a = x.app?.status === 'closed' && x.tour ? null : x.app;
         const renew = S.kind === 'registration' && ['soon', 'late'].includes(x.ext?.state) && x.ext;
-        if (renew) return `<span class="vz-status vz-${renew.state === 'late' ? 'red' : 'blue'}">Пора продлевать</span><span class="block text-xs opacity-70 mt-0.5">продление ${renew.next_no} из 4 · подать до ${day(renew.apply_by)}</span>`;
+        if (renew) return `<span class="vz-status vz-${renew.state === 'late' ? 'red' : 'blue'}">Пора продлевать${type}</span><span class="block text-xs opacity-70 mt-0.5">продление ${renew.next_no} из 4 · подать до ${day(renew.apply_by)}</span>`;
         const [ru, c] = a ? [STATUS[a.status].ru, COLOR[a.status]] : x.tour ? ['Туристическая виза', 'violet'] : x.own ? [x.p.handled_by === 'none' ? 'Не нужно' : 'Не через нас', 'gray'] : S.kind === 'registration' && !x.p?.handled_by ? ['Уточнить', 'gray'] : S.kind !== 'registration' && x.hasVisa ? ['Виза есть', 'green'] : ['Нет заявки', 'gray'];
         const until = a?.status === 'granted' && grantedTo(x.p, a);
         const since = !a ? '' : a.status === 'granted' ? (until ? `${S.kind === 'registration' ? 'регистрация ' : ''}до ${day(until.on)}${until.byVisa ? ', по сроку визы' : ''}` : '⚠ срок не внесён')
             : waiting(a) ? [a.portal_id && `№ ${a.portal_id}`, a.submitted_on ? `подано ${day(a.submitted_on)}, ждём ${days(-left(a.submitted_on))}` : '⚠ дата подачи не внесена'].filter(Boolean).join(' · ')
             : S.kind === 'registration' && a.status === 'draft' && !x.tour && x.r?.entry_on ? `${x.r.entry_on > today() ? 'приедет' : 'въезд'} ${day(x.r.entry_on)} · подать до ${day(regBy(x.r))}` : `статус отметили ${dt(a.status_changed_at)}`;
-        return `<span class="vz-status vz-${c}">${ru}</span><span class="block text-xs opacity-70 mt-0.5">${[a?.ext_no && `продление ${a.ext_no} из 4`, since && e(since), !a && x.tour && (S.kind !== 'registration' ? x.app && 'заявка не оформлена' : 'в FRRO не подаём'), !a && ru === 'Виза есть' && 'заявку вели не здесь', other && `${S.kind !== 'registration' ? 'FRRO' : 'виза'}: ${STATUS[other.status].ru.toLowerCase()}`].filter(Boolean).join(' · ')}</span>`;
+        const noType = !x.type && !x.tour && x.p?.handled_by !== 'none' && (x.r || x.vis?.status === 'granted')
+            ? `<span class="block text-xs font-semibold vz-text vz-red">⚠ тип визы не внесён${x.p ? ` <button class="link" data-act="open" data-id="${x.p.id}" data-sec="vf_visa_type">вписать</button>` : ''}</span>` : '';
+        return `<span class="vz-status vz-${c}">${ru}${type}</span>${noType}<span class="block text-xs opacity-70 mt-0.5">${[a?.ext_no && `продление ${a.ext_no} из 4`, since && e(since), !a && x.tour && (S.kind !== 'registration' ? x.app && 'заявка не оформлена' : 'в FRRO не подаём'), !a && ru === 'Виза есть' && 'заявку вели не здесь', other && `${S.kind !== 'registration' ? 'FRRO' : 'виза'}: ${STATUS[other.status].ru.toLowerCase()}`].filter(Boolean).join(' · ')}</span>`;
     }
 
     function limitHtml(x) {
