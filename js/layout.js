@@ -1750,14 +1750,14 @@ async function showVisaReminder() {
     ]);
     const main = document.querySelector('main');
     if (apps.error || dates.error || !main) { console.error('Напоминание о визах:', (apps.error || dates.error)?.message); return; }
-    const start = new Date(); start.setHours(0, 0, 0, 0);
+    const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - 2);   // не смотрели 3 дня (ВГ 23.12)
     const due = apps.data.filter(a => !a.last_checked_at || new Date(a.last_checked_at) < start);
     const urgent = ['visa_over', 'visa_soon', 'stay_over', 'flight_over', 'passport_over', 'reg_soon'];
     const late = dates.data.filter(r => r.issues.some(i => urgent.includes(i)));
     const bar = (href, text, names) => `<a href="${href}" class="alert alert-warning mb-4 text-sm flex"><span>⚠ ${text}: ${escapeHtml(names.filter(Boolean).join(', '))}</span></a>`;
     main.insertAdjacentHTML('afterbegin',
         (late.length ? bar('../settings/visas.html?tab=dates', 'Сроки виз и паспортов', late.map(r => r.who)) : '') +
-        (due.length ? bar('../settings/visas.html', 'Проверить статус на e-FRRO', due.map(a => a.visa_people?.data?.surname)) : ''));
+        (due.length ? bar('../settings/visas.html?tab=check', 'Проверить статус на e-FRRO', due.map(a => a.visa_people?.data?.surname)) : ''));
 }
 
 /** Универсальная система уведомлений */
