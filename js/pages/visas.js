@@ -460,7 +460,7 @@ const Visas = (() => {
     };
 
     const fileHtml = f => `<div class="flex flex-wrap items-center gap-2 text-sm">
-        <button class="link" data-act="file-open" data-file="${f.id}">${e(f.file_name)}</button>
+        <button class="link text-left break-all" data-act="file-open" data-file="${f.id}">${e(f.file_name)}</button>
         <span class="${f.size_bytes > LIMIT ? 'text-error' : 'opacity-70'}">${kb(f.size_bytes)}</span>
         <button class="btn btn-ghost btn-xs" data-act="file-save" data-file="${f.id}">Скачать</button>
         <button class="btn btn-ghost btn-xs text-error" data-act="file-del" data-file="${f.id}">Удалить</button></div>`;
@@ -472,7 +472,7 @@ const Visas = (() => {
             ${owed(p).length ? `<div class="mx-4 mb-2 flex flex-wrap items-center gap-2 text-sm text-error">⚠ ${e(owedText(p))}<button class="btn btn-xs btn-outline" data-act="files-msg" data-id="${p.id}">Скопировать сообщение</button></div>` : ''}
             <div class="px-4 pb-4 divide-y divide-base-200">${DOCS.map(d => {
                 const list = filesOf(p, d);
-                return `<div class="py-2 grid sm:grid-cols-[260px_1fr_auto] gap-2 items-start">
+                return `<div class="py-2 grid sm:grid-cols-[260px_minmax(0,1fr)_auto] gap-2 items-start">
                     <div><div class="font-medium text-sm">${d.n}. ${e(d.name)}</div><div class="text-xs opacity-70">${e(d.ru)}${d.common ? ' · общий для всех' : ''}</div></div>
                     <div>${list.map(fileHtml).join('') || (d.optional ? '' : '<span class="text-sm text-error">⚠ нет файла</span>')}</div>
                     ${d.common ? '<button class="btn btn-xs btn-ghost" data-act="tab" data-to="common">Данные ШРСК</button>' : uploadBtn(d)}</div>`;
@@ -480,7 +480,7 @@ const Visas = (() => {
     }
 
     const visaDocsHtml = p => `<div id="sec-visadocs" class="bg-base-100 rounded-lg p-4"><div class="font-semibold">Документы для визы</div>${VISA_DOCS.map(d =>
-        `<div class="py-2 grid sm:grid-cols-[260px_1fr_auto] gap-2"><div class="text-sm">${d.ru}</div><div>${filesOf(p, d).map(fileHtml).join('') || `<span class="text-sm ${d.own && isWork(p) ? 'text-error' : 'opacity-70'}">${d.own && isWork(p) ? '⚠ ' : ''}нет файла</span>`}</div>${uploadBtn(d)}</div>`).join('')}</div>`;
+        `<div class="py-2 grid sm:grid-cols-[260px_minmax(0,1fr)_auto] gap-2"><div class="text-sm">${d.ru}</div><div>${filesOf(p, d).map(fileHtml).join('') || `<span class="text-sm ${d.own && isWork(p) ? 'text-error' : 'opacity-70'}">${d.own && isWork(p) ? '⚠ ' : ''}нет файла</span>`}</div>${uploadBtn(d)}</div>`).join('')}</div>`;
 
     function appHtml(p) {
         const steps = stepsOf(p.id), a = steps.find(x => x.id === S.app) || steps[0], next = extOf(p);
@@ -731,7 +731,7 @@ ${kind === 'visa' ? '• загранпаспорт и внутренний па
         const keys = ALL.filter(f => f[0] in S.defaults);
         return `<div class="bg-base-100 rounded-lg p-4 mb-4"><h2 class="font-semibold">Общие документы</h2>
                 <p class="text-sm opacity-70 mb-2">Загружаются один раз, видны в карточке каждого. Файл больше 1 МБ сожмётся сам.</p>
-                <div class="divide-y divide-base-200">${COMMON.map(d => `<div class="py-2 grid sm:grid-cols-[260px_1fr_auto] gap-2">
+                <div class="divide-y divide-base-200">${COMMON.map(d => `<div class="py-2 grid sm:grid-cols-[260px_minmax(0,1fr)_auto] gap-2">
                     <div class="text-sm"><div class="font-medium">${e(d.ru)}</div><div class="text-xs opacity-70">${DOCS.filter(x => x.type === d.type).map(x => e(x.name)).join(', ')}</div></div>
                     <div>${S.files.filter(f => !f.person_id && f.doc_type === d.type).map(fileHtml).join('') || '<span class="text-sm text-error">⚠ нет файла</span>'}</div>${uploadBtn(d)}</div>`).join('')}</div></div>
             <div class="bg-base-100 rounded-lg p-4"><h2 class="font-semibold">Стандартные ответы</h2>
