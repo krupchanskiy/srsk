@@ -1744,12 +1744,15 @@ async function initLayout(page = { module: null, menuId: 'kitchen', itemId: null
 /** Управление и Финансы: заявки e-FRRO ждут ответа (950), сроки виз и паспортов у команды и волонтёров (952) — ВГ 22.12 */
 async function showVisaReminder() {
     if (location.pathname.includes('/settings/visas')) return;   // там свой список
-    const [apps, dates] = await Promise.all([
+    const now = new Date(), iso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const [apps, dates, again] = await Promise.all([
         db.from('visa_applications').select('last_checked_at, visa_people(data)').eq('kind', 'registration').in('status', ['submitted', 'action']),
-        db.rpc('visa_deadlines')
+        db.rpc('visa_deadlines'),
+        // отказ, срок ожидания прошёл — пора вписать новый въезд и подать заново (958)
+        db.from('visa_applications').select('visa_people(data)').eq('kind', 'registration').eq('status', 'draft').lte('wait_until', iso)
     ]);
     const main = document.querySelector('main');
-    if (apps.error || dates.error || !main) { console.error('Напоминание о визах:', (apps.error || dates.error)?.message); return; }
+    if (apps.error || dates.error || again.error || !main) { console.error('Напоминание о визах:', (apps.error || dates.error || again.error)?.message); return; }
     const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - 2);   // не смотрели 3 дня (ВГ 23.12)
     const due = apps.data.filter(a => !a.last_checked_at || new Date(a.last_checked_at) < start);
     const urgent = ['visa_over', 'visa_soon', 'stay_over', 'flight_over', 'passport_over', 'reg_soon'];
@@ -1757,7 +1760,8 @@ async function showVisaReminder() {
     const bar = (href, text, names) => `<a href="${href}" class="alert alert-warning mb-4 text-sm flex"><span>⚠ ${text}: ${escapeHtml(names.filter(Boolean).join(', '))}</span></a>`;
     main.insertAdjacentHTML('afterbegin',
         (late.length ? bar('../settings/visas.html?tab=dates', 'Сроки виз и паспортов', late.map(r => r.who)) : '') +
-        (due.length ? bar('../settings/visas.html?tab=check', 'Проверить статус на e-FRRO', due.map(a => a.visa_people?.data?.surname)) : ''));
+        (due.length ? bar('../settings/visas.html?tab=check', 'Проверить статус на e-FRRO', due.map(a => a.visa_people?.data?.surname)) : '') +
+        (again.data.length ? bar('../settings/visas.html?tab=again', 'Подать в e-FRRO заново', again.data.map(a => a.visa_people?.data?.surname)) : ''));
 }
 
 /** Универсальная система уведомлений */

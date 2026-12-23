@@ -81,6 +81,18 @@
     <div id="visaPane"><div class="skeleton h-24 w-full"></div></div>
 </main>
 
+<dialog id="visaReject" class="modal"><div class="modal-box">
+    <h2 class="font-bold text-lg">Отказ</h2>
+    <p id="visaRejectWho" class="mb-2"></p>
+    <p class="text-sm opacity-80 mb-3">Эта заявка останется в истории. Человек перейдёт в «Ещё не подано», анкета, документы, логин и пароль сохранятся.</p>
+    <label class="form-control mb-3"><span class="label-text text-sm mb-1">Причина отказа</span><textarea id="visaRejectReason" class="textarea textarea-bordered" rows="2"></textarea></label>
+    <label class="form-control mb-3"><span class="label-text text-sm mb-1">Что нужно, чтобы подать заново</span><textarea id="visaRejectNeeds" class="textarea textarea-bordered" rows="2"></textarea></label>
+    <label class="form-control mb-1"><span class="label-text text-sm mb-1">Не подавать раньше (например, дата выезда на виза-ран)</span><input id="visaRejectWait" type="date" class="input input-bordered input-sm"></label>
+    <p id="visaRejectErr" class="text-error text-sm mt-2" role="alert"></p>
+    <div class="modal-action"><form method="dialog"><button class="btn">Отмена</button></form>
+        <button id="visaRejectSave" class="btn btn-primary">Записать отказ</button></div>
+</div></dialog>
+
 <dialog id="visaTrips" class="modal"><div class="modal-box max-w-2xl">
     <h2 class="font-bold text-lg">Въезд в Индию и билет</h2>
     <p id="visaTripsWho" class="mb-2"></p>
@@ -98,9 +110,9 @@
 <script src="../js/cache.js?v=2"></script>
 <script src="../js/utils.js?v=23"></script>
 <script src="../js/date-utils.js?v=5"></script>
-<script src="../js/layout.js?v=143"></script>
+<script src="../js/layout.js?v=144"></script>
 <script src="../js/visa-common.js?v=2"></script>
-<script src="../js/pages/visas.js?v=8"></script>
+<script src="../js/pages/visas.js?v=9"></script>
 <script>
     async function init() {
         await Layout.init({ module: 'admin', menuId: 'fin_visas', itemId: 'fin_visas' });
