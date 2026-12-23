@@ -27,19 +27,21 @@
         .vz-alarm { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 4px 16px 14px 90px; color: var(--tx); }
         .vz-solid, .vz-solid:hover { background: var(--tx); border-color: var(--tx); color: #fff; }
         .vz-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--c); flex: none; }
-        .vz-tiles { display: grid; grid-template-columns: repeat(7, 1fr); gap: 12px; }
+        .vz-tiles { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; }
         .vz-tile { display: flex; flex-direction: column; align-items: flex-start; padding: 12px 16px; border-radius: 14px; background: #fff; border: 2px solid transparent; border-top: 4px solid var(--c); font-size: 14px; text-align: left; transition: box-shadow .15s; }
         .vz-tile:hover { box-shadow: 0 4px 14px rgb(0 0 0 / .08); } .vz-tile.vz-on { background: var(--bg); border-color: var(--c); }
         .vz-num { font-size: 28px; line-height: 1.15; font-weight: 700; color: var(--tx); }
         .vz-kinds { display: inline-flex; gap: 4px; padding: 4px; margin-bottom: 14px; background: #e5e7eb; border-radius: 12px; max-width: 100%; }
         .vz-steps { margin-bottom: 0; overflow-x: auto; } .vz-steps button { white-space: nowrap; flex: 0 0 auto !important; padding: 6px 16px !important; }
         .vz-kinds button { padding: 8px 20px; border-radius: 9px; font-weight: 600; color: #4b5563; } .vz-kinds .vz-on { background: #fff; color: #111827; box-shadow: 0 1px 3px rgb(0 0 0 / .15); }
+        .vz-count { display: inline-block; min-width: 22px; padding: 0 7px; margin-left: 4px; border-radius: 99px; background: #6d28d9; color: #fff; font-size: 13px; line-height: 20px; }
         .vz-strips { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 10px; margin-top: 12px; }
         .vz-check { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-radius: 14px; background: var(--bg); border: 1px solid var(--c); color: var(--tx); font-size: 14px; text-align: left; }
         .vz-check.vz-on { box-shadow: 0 0 0 2px var(--c); } .vz-check svg { flex: none; }
         .vz-status { display: inline-block; padding: 3px 12px; border-radius: 99px; background: var(--c); color: #fff; font-size: 14px; font-weight: 600; white-space: nowrap; }
         .vz-status.vz-green { background: #047857; } .vz-status.vz-amber { color: #451a03; } .vz-status.vz-gray { background: #e5e7eb; color: #4b5563; font-weight: 500; }
         .vz-group { display: flex; align-items: center; gap: 8px; font-weight: 600; margin: 22px 0 8px; }
+        .vz-fold { display: flex; align-items: center; gap: 10px; width: 100%; margin: 18px 0 8px; padding: 12px 16px; border-radius: 14px; background: var(--bg); border: 1px solid var(--c); color: var(--tx); text-align: left; } .vz-fold.vz-open { box-shadow: none; }
         .vz-list { display: grid; gap: 8px; }
         .vz-row { background: linear-gradient(90deg, var(--bg), #fff 65%); border-radius: 14px; border-left: 5px solid var(--c); box-shadow: 0 1px 2px rgb(0 0 0 / .06); overflow: hidden; }
         .vz-sosrow { background: var(--bg); border: 2px solid var(--c); border-left-width: 8px; }
@@ -50,7 +52,7 @@
         .vz-ava { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: #fff; border: 1px solid var(--c); color: var(--tx); font-weight: 600; font-size: 14px; }
         .vz-who { min-width: 0; overflow-wrap: anywhere; }
         .vz-pill { display: inline-block; padding: 1px 9px; border-radius: 99px; background: var(--bg); color: var(--tx); border: 1px solid var(--c); font-size: 12px; font-weight: 500; white-space: nowrap; }
-        .vz-next { display: flex; align-items: center; justify-content: flex-end; gap: 10px; text-align: right; }
+        .vz-next { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; text-align: right; }
         .vz-branch .select-xs { height: 28px; min-height: 28px; line-height: 1.2; } .vz-branch .btn-xs { height: 28px; min-height: 28px; }
         [id^="sec-"] { scroll-margin-top: 96px; }
         .vz-next > span.flex { gap: 6px; }
@@ -103,13 +105,23 @@
 </div></dialog>
 
 <dialog id="visaTrips" class="modal"><div class="modal-box max-w-2xl">
-    <h2 class="font-bold text-lg">Въезд в Индию и билет</h2>
+    <h2 class="font-bold text-lg">Штамп о въезде в Индию</h2>
     <p id="visaTripsWho" class="mb-2"></p>
-    <p class="text-sm opacity-80 mb-3">Дата въезда — по штампу в паспорте. Для 180 дней в году запишите и прежние въезды этого года.</p>
+    <p class="text-sm opacity-80 mb-3">Дата — с фото штампа в паспорте: от неё считаем 90 дней. Для 180 дней в году запишите и прежние въезды этого года.</p>
     <div id="visaTripsRows" class="space-y-3"></div>
     <p id="visaTripsErr" class="text-error text-sm mt-2" role="alert"></p>
     <div class="modal-action"><form method="dialog"><button class="btn">Отмена</button></form>
         <button id="visaTripsSave" class="btn btn-primary">Сохранить</button></div>
+</div></dialog>
+
+<dialog id="visaTicket" class="modal"><div class="modal-box">
+    <h2 class="font-bold text-lg">Обратный билет</h2>
+    <p id="visaTicketWho" class="mb-3"></p>
+    <label class="form-control"><span class="label-text text-sm mb-1">Дата вылета из Индии</span><input id="visaTicketOn" type="date" class="input input-bordered"></label>
+    <p id="visaTicketHint" class="text-sm mt-2"></p>
+    <p id="visaTicketErr" class="text-error text-sm mt-2" role="alert"></p>
+    <div class="modal-action"><form method="dialog"><button class="btn">Отмена</button></form>
+        <button id="visaTicketSave" class="btn btn-primary">Записать билет</button></div>
 </div></dialog>
 
 <div id="footer-placeholder"></div>
@@ -119,10 +131,10 @@
 <script src="../js/cache.js?v=2"></script>
 <script src="../js/utils.js?v=23"></script>
 <script src="../js/date-utils.js?v=5"></script>
-<script src="../js/layout.js?v=146"></script>
-<script src="../js/visa-common.js?v=3"></script>
+<script src="../js/layout.js?v=147"></script>
+<script src="../js/visa-common.js?v=4"></script>
 <script src="../js/pages/visas-portal.js?v=1"></script>
-<script src="../js/pages/visas.js?v=17"></script>
+<script src="../js/pages/visas.js?v=18"></script>
 <script>
     async function init() {
         await Layout.init({ module: 'admin', menuId: 'fin_visas', itemId: 'fin_visas' });

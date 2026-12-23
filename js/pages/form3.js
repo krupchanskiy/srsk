@@ -73,7 +73,7 @@ const Form3 = (() => {
         // Все строки этих людей — чтобы склеить заезд, начавшийся раньше недели назад или продолжающийся дальше
         const [allRes, vs, docs, entries, blds] = await Promise.all([
             Layout.db.from('residents')
-                .select('id, vaishnava_id, check_in, check_out, arrival_time, departure_time, arrived_at, arrived_auto, has_housing, status, form3_skip_arrival, form3_skip_checkout, category_id, resident_categories(name_ru, name_en, name_hi), rooms(number, buildings(name_ru, name_en, name_hi)), retreats(name_ru, name_en, name_hi)')
+                .select('id, vaishnava_id, check_in, check_out, arrival_time, departure_time, arrived_at, arrived_auto, has_housing, status, form3_skip_arrival, form3_skip_checkout, category_id, resident_categories(name_ru, name_en, name_hi), rooms(number, buildings(name_ru, name_en, name_hi)), retreats(name_ru, name_en, name_hi, is_internal)')
                 .in('vaishnava_id', ids).neq('status', 'cancelled').order('check_in'),
             Layout.db.from('vaishnavas')
                 .select('id, spiritual_name, first_name, last_name, citizenship, birth_date, gender, visa_type, visa_expiry, indian_phone, phone, email, photo_url, form3_photo_path')
@@ -299,6 +299,10 @@ const Form3 = (() => {
     const TEAM_CATS = ['10c4c929', 'cdb7a43e'];   // Команда, Волонтёр
     function categoryOf(p) { return p.stay.rows[p.stay.rows.length - 1]; }
     function isTeam(p) { return TEAM_CATS.some(c => (categoryOf(p).category_id || '').startsWith(c)); }
+    // Фото штампа о въезде обязательно для команды, волонтёров и внутреннего ретрита: от него «Визы» считают срок (ВГ 23.12).
+    // Подачу Form III не держит — у неё свои 24 часа. У OCI срока пребывания нет.
+    function stampNeeded(p) { return p.doc?.portal_visa_type !== 'OCI' && (isTeam(p) || p.stay.rows.some(r => r.retreats?.is_internal)); }
+    function stampMissing(p) { return stampNeeded(p) && !p.entry?.india_entry_stamp; }
     function skipTable() {
         const block = (title, hint, list) => {
             const rows = list.filter(matches).map(p => `<tr>
@@ -361,6 +365,7 @@ const Form3 = (() => {
                 : `<span class="font-mono">${e(p.entry.form3_id || '—')}</span> <span class="text-xs opacity-70">${fmtDate(DateUtils.toISO(new Date(p.entry.submitted_at)))}</span>`;
             return `<tr class="f3-row" data-open="${kind}:${i}">
                 <td><div class="font-medium">${e(nameOf(p.v))}</div><div class="text-xs opacity-70">${e(p.v.citizenship || '')} · ${e(placeOf(p))}</div>
+                    ${stampMissing(p) ? '<div class="text-xs text-error font-semibold">⚠ Нет даты штампа о въезде</div>' : ''}
                     ${kind !== 'submit' || issues.length ? ''
                         : portalOn() ? `<button class="btn btn-sm btn-primary mt-1 whitespace-nowrap" data-fill="${i}" title="Заполнить анкету этого человека на портале">Заполнить на портале</button>${q('Анкета заполнится на портале сама. Проверьте дату и время заезда → Next → закладка ещё раз (фото) → Next → Submit → сразу закладка ещё раз (номер уйдёт в ШРСК).')}`
                         : inSideWindow() ? `<button class="btn btn-sm btn-primary mt-1 whitespace-nowrap" data-copy="${i}" title="Скопировать данные — потом на портале закладка «ШРСК → Form III»">Скопировать</button>` : ''}</td>
@@ -418,6 +423,8 @@ const Form3 = (() => {
                 </div>
             </div>
             ${issues.length ? `<div class="alert alert-warning mb-3 text-sm"><div><b>⚠ ${issues.length}:</b><ul class="list-disc ml-5">${issues.map(i => `<li>${e(i)}</li>`).join('')}</ul></div></div>` : '<div class="alert alert-success mb-3 text-sm">Всё заполнено — готово к подаче.</div>'}
+            ${stampMissing(p) ? `<div class="alert alert-error mb-3 text-sm"><div><b>⚠ Нет даты штампа о въезде в Индию.</b> Попросите фото страницы паспорта со штампом, впишите дату ниже и отметьте «сверено с фото». Подать Form III можно и без этого.</div></div>`
+                : en.india_entry_stamp || stampNeeded(p) || doc?.portal_visa_type === 'OCI' ? '' : '<p class="text-sm mb-3">Попросите и фото штампа о въезде в Индию: для гостей желательно, но не обязательно.</p>'}
 
             <h4 class="font-semibold mt-2 mb-2">Паспорт <span class="text-xs font-normal opacity-60">(видят только суперпользователи)</span></h4>
             <div class="grid grid-cols-2 md:grid-cols-3 gap-3">
@@ -455,7 +462,7 @@ const Form3 = (() => {
                 ${field('Дата приезда', inp('fArrDate', p.arrival.date, 'date'))}
                 ${field(`Время приезда${p.arrival.fromMark ? ' <span class="opacity-60">(по отметке «заехал»)</span>' : ''}`, inp('fArrTime', p.arrival.time, 'time'))}
                 ${field('Ожидаемый выезд', inp('fCheckout', expectedCheckout(p), 'date'))}
-                ${field('Въезд в Индию <span class="opacity-60">(штамп в паспорте)</span>', inp('fIndia', en.india_entry_on, 'date'))}
+                ${field('Въезд в Индию <span class="opacity-60">(штамп в паспорте)</span>', inp('fIndia', en.india_entry_on, 'date') + `<label class="flex items-center gap-2 text-xs mt-1 cursor-pointer"><input type="checkbox" id="fStamp" class="checkbox checkbox-xs" ${en.india_entry_stamp ? 'checked' : ''}>сверено с фото штампа</label>`)}
                 ${field('Откуда прибыл', inp('fFrom', en.arrived_from, 'text', 'placeholder="город"'))}
                 ${field('Где жил до этого', inp('fPrev', en.previous_place, 'text'))}
                 ${p.stay.self ? field('Где живёт у нас <span class="opacity-60">(в шахматке — сам)</span>', placeSelect(p)) : ''}
@@ -500,7 +507,7 @@ const Form3 = (() => {
         const enRow = {
             vaishnava_id: p.v.id, resident_id: p.stay.rows[0].id,
             arrival_date: val('fArrDate'), arrival_time: val('fArrTime'),
-            india_entry_on: val('fIndia'), expected_checkout: val('fCheckout'), arrived_from: val('fFrom'),
+            india_entry_on: val('fIndia'), india_entry_stamp: document.getElementById('fStamp').checked, expected_checkout: val('fCheckout'), arrived_from: val('fFrom'),
             previous_place: val('fPrev'), purpose: val('fPurpose'),
             updated_at: new Date().toISOString()
         };
@@ -512,6 +519,7 @@ const Form3 = (() => {
                 : pl.startsWith('b:') ? pl.slice(2) : null;
         }
 
+        if (enRow.india_entry_stamp && !enRow.india_entry_on) { Layout.showNotification('Отмечено «сверено с фото штампа», а даты въезда нет', 'error'); return false; }
         if (enRow.india_entry_on && enRow.india_entry_on > (enRow.arrival_date || DateUtils.toISO(new Date()))) {
             Layout.showNotification('Въезд в Индию позже приезда к нам — проверьте дату', 'error');
             return false;
@@ -1308,6 +1316,7 @@ const Form3 = (() => {
         <h4 class="font-semibold mt-3">В ШРСК</h4><ol class="list-decimal ml-5 space-y-0.5">
         <li>Человек заселён в шахматке (номер, даты). Без этого его нет в Form III.</li>
         <li>Нет карточки — «+ Новый иностранец», потом заселить в шахматке.</li>
+        <li>Попросить у человека четыре фото: паспорт, виза, лицо, штамп о въезде в Индию. Для команды, волонтёров и участников внутреннего ретрита штамп обязателен, для гостей желателен. Без штампа Form III всё равно подаём в срок.</li>
         <li>Вкладка «Подать» → нажать на человека → проверить паспорт, визу, гражданство, телефон, почту, время заезда, фото. Чего не хватает — помечено ⚠. Дописать → «Сохранить».</li></ol>
         ${HELP_PORTAL}
         <h4 class="font-semibold mt-3">На портале</h4><ol class="list-decimal ml-5 space-y-0.5">

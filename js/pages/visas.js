@@ -46,23 +46,25 @@ const Visas = (() => {
     };
     const SERVICES = ['Registration', 'Visa Extension', 'Stay Visa Extension', 'Exit Permit'];
 
-    const S = { people: [], apps: [], files: [], defaults: {}, docs: {}, contacts: {}, dates: [], checks: [], exts: {}, f3: {}, entries: [], app: null, tab: 'list', id: null, search: '', filter: '', sort: 'stage', kind: localStorage.getItem('visaKind') === 'registration' ? 'registration' : 'visa', open: new Set(), imp: null };
+    const S = { people: [], apps: [], files: [], defaults: {}, docs: {}, contacts: {}, dates: [], checks: [], exts: {}, plans: {}, fold: { team: true, internal: true, ...JSON.parse(localStorage.getItem('visaFold') || '{}') }, f3: {}, entries: [], app: null, tab: 'list', id: null, search: '', filter: '', sort: 'stage', kind: ['registration', 'tour'].includes(localStorage.getItem('visaKind')) ? localStorage.getItem('visaKind') : 'visa', open: new Set(), imp: null };
 
     // ==================== ДАННЫЕ ====================
     async function load() {
         const db = Layout.db;
-        const [p, a, f, d, dl, ch, ex] = await Promise.all([
+        const [p, a, f, d, dl, ch, ex, pl] = await Promise.all([
             db.from('visa_people').select('*').order('created_at'),
             db.from('visa_applications').select('*').order('created_at', { ascending: false }),
             db.from('visa_files').select('*').order('created_at'),
             db.from('visa_defaults').select('key, value'),
             db.rpc('visa_deadlines'),
             db.from('visa_checks').select('*').order('created_at', { ascending: false }),
-            db.rpc('visa_extensions')
+            db.rpc('visa_extensions'),
+            db.from('visa_plans').select('vaishnava_id, kind, limit_on').order('created_at')
         ]);
-        const err = p.error || a.error || f.error || d.error || dl.error || ch.error || ex.error;
+        const err = p.error || a.error || f.error || d.error || dl.error || ch.error || ex.error || pl.error;
         if (err) { Layout.handleError(err, 'Визы'); return false; }
         S.people = p.data; S.apps = a.data; S.files = f.data; S.dates = dl.data; S.checks = ch.data;
+        S.plans = Object.fromEntries(pl.data.map(x => [x.vaishnava_id, x]));
         S.exts = Object.fromEntries(ex.data.map(x => [x.person_id, x]));
         S.defaults = Object.fromEntries(d.data.map(x => [x.key, x.value]));
         const ids = [...new Set([...S.people, ...S.dates].map(x => x.vaishnava_id).filter(Boolean))];
@@ -146,18 +148,23 @@ const Visas = (() => {
     // Статус вкладки: у «Подачи на визу» и «Регистрации FRRO» он свой, люди и данные общие. Порядок = порядок строк
     const STAGES = {
         urgent: ['Срочно', 'red'],
+        soon: ['Скоро срок', 'amber'],   // 31–60 дней и те, кто уже обещал визаран или продление; свёрнуто
         draft: ['Ещё не подано', 'blue'],
         submitted: ['Ждём ответа', 'amber'],
+        nostamp: ['Нет штампа, срок неизвестен', 'amber'],   // считаем только по штампу в паспорте (968)
         tour: ['Туристическая виза', 'violet'],   // в FRRO не подаём, следим за 90 и 180 днями
         granted: ['Выдано', 'green'],
         self: ['Не через нас', 'gray'],   // оформляет сам: за сроками следим, подавать не зовём (961)
         none: ['Без заявок', 'gray']
     };
-    const stageName = k => k === 'none' && S.kind === 'registration' ? 'Уточнить' : STAGES[k][0];
+    const stageName = k => k === 'none' && S.kind !== 'visa' ? (S.kind === 'tour' ? 'Не по туристической визе' : 'Уточнить') : STAGES[k][0];
     const HANDLED = { '': 'уточнить', us: 'через нас', self: 'сам, не через нас', tourist: 'туристическая виза', none: 'не нужно (вид на жительство)' };
     const handledSelect = (p, vid) => `<select class="select select-bordered select-xs" data-act="pick" data-handled="${p?.id || ''}" data-vid="${vid || ''}" aria-label="Кто оформляет">${Object.entries(HANDLED).map(([k, t]) => `<option value="${k}" ${k === (p?.handled_by || '') ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
     const hasScan = p => S.files.some(f => f.person_id === p.id && f.doc_type === 'passport_visa');
-    const KINDS = { visa: 'Подача на визу', registration: 'Регистрация FRRO' };
+    const KINDS = { visa: 'Подача на визу', registration: 'Регистрация FRRO', tour: 'Туристические' };
+    // Туристы — своей вкладкой, чтобы не прокручивать их в заявках; срочные видны в каждой (ВГ 23.12)
+    const TOUR_TILES = { urgent: ['Срочно', 'red'], nostamp: ['Нет штампа', 'amber'], ticket: ['Нет обратного билета', 'violet'] };
+    const GROUPS = { team: 'Команда и волонтёры', internal: 'Внутренний ретрит' };
     const COLOR = { action: 'red', rejected: 'red', draft: 'blue', submitted: 'amber', granted: 'green', closed: 'gray' };
     const SORTS = { stage: 'по статусу', limit: 'по крайнему дню', check: 'по дате проверки', name: 'по имени' };
     const plural = (n, a, b, c) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? b : c}`;
@@ -177,44 +184,51 @@ const Visas = (() => {
     const nameOf = p => (S.contacts[p.vaishnava_id] && Layout.getPersonName(S.contacts[p.vaishnava_id])) || p.data.spiritual_name || latin(p);
     function item(p, r) {
         const reg = p && appOf(p.id), vis = p && visaOf(p.id), vid = p?.vaishnava_id || r?.vaishnava_id;
-        const app = S.kind === 'visa' ? vis : reg, st = app?.status, f = S.f3[vid] || {};
+        const app = S.kind === 'registration' ? reg : vis, st = app?.status, f = S.f3[vid] || {};
         const late = !!r && r.issues.some(i => ISSUES[i][1]);
         const own = ['self', 'none'].includes(p?.handled_by), tour = p?.handled_by === 'tourist' || (r ? r.tourist : /tourist|e-?tv/i.test(`${f.visa_type || p?.data.visa_type || ''} ${f.visa_subtype || ''}`));
         const fresh = p && !p.form_seen && p.form_kind === S.kind;
         const ext = extOf(p), renew = S.kind === 'registration' && ext;
-        const stage = late || renew?.state === 'late' || st === 'action' || st === 'rejected' || (p && twin(p)) ? 'urgent' : st === 'draft' || fresh || renew?.state === 'soon' ? 'draft' : st && st !== 'closed' ? st : tour ? 'tour' : own ? 'self' : 'none';
+        const has = i => !!r && r.issues.includes(i), noStamp = tour && (has('no_entry') || has('away'));
+        const soon = !late && r?.limit_on && left(r.limit_on) <= 60 && !noStamp && !(r.has_ticket && !has('flight_over')) && !['plan', 'soon', 'late', 'wait'].includes(ext?.state);
+        const stage = late || (p && twin(p)) ? 'urgent' : S.kind === 'tour' ? (soon ? 'soon' : noStamp ? 'nostamp' : tour ? 'tour' : 'none')
+            : renew?.state === 'late' || st === 'action' || st === 'rejected' ? 'urgent' : st === 'draft' || fresh || renew?.state === 'soon' ? 'draft' : soon ? 'soon' : st && st !== 'closed' ? st : tour ? 'tour' : own ? 'self' : 'none';
         const visaTo = p && (S.exts[p.id]?.visa_end || val(p, 'visa_expiry'));
         const name = p ? nameOf(p) : r.who;
         // В архиве, пока человек не у нас; заселили снова — сам возвращается в список (ВГ 23.12)
         const archived = !!p?.archived_at && !r && p.form_seen;
-        return { p, r, reg, vis, app, vid, archived, stage, late, tour, own, name, ext, alarm: alarmOf(p, r), key: p ? p.id : 'v' + r.vaishnava_id,
+        return { p, r, reg, vis, app, vid, archived, stage, late, tour, noStamp, own, name, ext, alarm: alarmOf(p, r), key: p ? p.id : 'v' + r.vaishnava_id,
             limit: r ? r.limit_on : /^\d{4}-/.test(visaTo || '') ? visaTo : null };
     }
 
     // Беда со сроком (ВГ 23.12): красное — прошёл точно; жёлтое — въезд не записан или продление подано; оранжевое — 14 дней и меньше
     function alarmOf(p, r) {
         if (!r) return null;
+        if (r.issues.includes('left_check')) return null;   // сначала спросим, улетел ли
         const n = r.limit_on ? left(r.limit_on) : 0, over = r.issues.includes('visa_over');
         if (over && guess(r)) return { rank: 1, c: 'amber', title: 'Срочно проверить: был ли выезд из Индии?', entry: 1,
-            text: `Если выезда не было, срок прошёл ${day(r.limit_on)}. Въезд по штампу не записан, считаем от заезда к нам ${day(r.entry_on)}` };
+            text: `${fromWhat(r)} срок прошёл ${day(r.limit_on)}. Штампа нет: нужен снимок страницы паспорта` };
         if (over && p && S.apps.some(a => a.person_id === p.id && a.ext_no && ['submitted', 'action'].includes(a.status))) return { rank: 1, c: 'amber',
             title: 'Срок визы прошёл, продление на рассмотрении', text: `Виза была до ${day(r.limit_on)}. Проверьте ответ на портале` };
         if (over) return { rank: 0, c: 'red', title: r.limit_why === 'visa' ? 'СРОК ВИЗЫ ПРОШЁЛ' : 'СРОК ПРЕБЫВАНИЯ ПРОШЁЛ', days: -n,
             text: `${WHY[r.limit_why][0].toUpperCase()}${WHY[r.limit_why].slice(1)} ${day(r.limit_on)}, просрочено ${days(-n)}` };
         if (r.issues.includes('passport_over')) return { rank: 0, c: 'red', title: 'ЗАГРАНПАСПОРТ ПРОСРОЧЕН', days: -left(r.passport_expiry), text: `Действовал до ${day(r.passport_expiry)}` };
-        if (r.issues.includes('visa_soon') && n <= 14) return { rank: 2, c: 'orange', title: n ? `Осталось ${days(n)}` : 'Сегодня последний день', entry: guess(r),
-            text: `${WHY[r.limit_why][0].toUpperCase()}${WHY[r.limit_why].slice(1)} ${day(r.limit_on)}${guess(r) ? ' или раньше: въезд по штампу не записан' : ''}. ${r.has_ticket ? 'Билет на более позднюю дату' : 'Обратного билета нет'}` };
+        if (r.issues.includes('visa_soon') && n <= 14) return { rank: 2, c: 'orange', title: n ? `Осталось ${r.entry_src === 'guess' && guess(r) ? 'не больше ' : ''}${days(n)}` : 'Сегодня последний день', entry: guess(r),
+            text: `${guess(r) ? `${fromWhat(r)} ${WHY[r.limit_why]}` : `${WHY[r.limit_why][0].toUpperCase()}${WHY[r.limit_why].slice(1)}`} ${day(r.limit_on)}${guess(r) ? '. Штампа нет, точный срок неизвестен' : ''}. ${r.issues.includes('flight_over') ? 'Билет на более позднюю дату' : r.flight_on ? `Билет на ${day(r.flight_on)}` : r.has_ticket ? 'Рейс указан' : 'Обратного билета нет'}` };
         return null;
     }
-    const alarmHtml = x => `<div class="vz-alarm"><div class="flex-1 min-w-0"><strong>${x.alarm.title}</strong><span>${x.alarm.text}</span></div>
-        <div class="flex flex-wrap gap-2">${x.alarm.entry ? `<button class="btn btn-sm vz-solid" data-act="trips" data-vid="${x.vid}">Вписать дату въезда</button>` : ''}
-        ${dateLines(x.r).length ? `<button class="btn btn-sm ${x.alarm.entry ? 'btn-outline' : 'vz-solid'}" data-act="date-msg" data-vid="${x.vid}">Скопировать сообщение</button>` : ''}</div></div>`;
+    const alarmHtml = x => `<div class="vz-alarm"><div class="flex-1 min-w-0"><strong>${x.alarm.title}</strong><span>${x.alarm.text}${x.alarm.rank === 2 && planOf(x.r) ? `. Говорил: ${PLANS[planOf(x.r)].toLowerCase()}` : ''}</span></div>
+        <div class="flex flex-wrap gap-2">${x.alarm.rank === 2 && x.tour ? `<button class="btn btn-sm vz-solid" data-act="ticket" data-vid="${x.vid}">Есть билет</button>` : ''}
+        ${x.alarm.entry ? `<button class="btn btn-sm ${x.alarm.rank === 2 ? 'btn-outline' : 'vz-solid'}" data-act="trips" data-vid="${x.vid}">Штамп о въезде</button>` : ''}
+        ${dateLines(x.r).length ? `<button class="btn btn-sm ${x.alarm.entry || x.tour ? 'btn-outline' : 'vz-solid'}" data-act="date-msg" data-vid="${x.vid}">Скопировать сообщение</button>` : ''}</div></div>`;
+
 
     function listHtml() {
         const every = items(), all = every.filter(x => !x.archived), old = every.length - all.length;
         const q = S.search.toLowerCase(), frro = S.kind === 'registration';
-        // Туристы — все, включая срочных: по плитке видно, кто в Индии по турвизе
-        const isIn = (x, k) => k === 'tour' ? x.tour : x.stage === k, count = k => all.filter(x => isIn(x, k)).length;
+        const isIn = (x, k) => k === 'nostamp' ? x.noStamp : k === 'ticket' ? x.tour && !!x.r?.issues.includes('no_ticket') : k === 'fly' ? !!x.r?.issues.includes('fly_soon') : x.stage === k,
+            tiles = S.kind === 'tour' ? Object.entries(TOUR_TILES) : Object.entries(STAGES).filter(([k]) => !['tour', 'nostamp', 'soon'].includes(k)),
+            elsewhere = x => S.kind === 'tour' ? x.stage === 'none' : x.stage === 'tour', count = k => all.filter(x => isIn(x, k)).length;
         const toCheck = frro ? all.filter(x => dueCheck(x.reg)).length : 0;
         const renews = x => DUE.includes(x.ext?.state) || !!awaySoon(x.r, x.ext), toRenew = frro ? all.filter(renews).length : 0;
         const hit = x => (!S.filter || (S.filter === 'check' ? dueCheck(x.reg) : S.filter === 'renew' ? renews(x) : S.filter === 'archive' ? x.archived : isIn(x, S.filter)))
@@ -226,15 +240,18 @@ const Visas = (() => {
         const by = {
             stage: (a, b) => (order.indexOf(a.stage) - order.indexOf(b.stage)) || (due(b) - due(a)) || byLimit(a, b), limit: byLimit,
             check: (a, b) => checked(a).localeCompare(checked(b)) || byLimit(a, b), name: (a, b) => a.name.localeCompare(b.name) }[S.sort];
-        const rows = (S.filter === 'archive' ? every.filter(x => x.archived) : q ? every : all).filter(hit).sort((a, b) => (rank(a) - rank(b)) || by(a, b));
-        const strip = (k, c, icon, text) => `<button class="vz-check vz-${c} ${S.filter === k ? 'vz-on' : ''}" data-act="filter" data-to="${k}" aria-pressed="${S.filter === k}">${ico(icon, 'w-5 h-5')}<span>${text}</span></button>`;
+        const rows = (S.filter === 'archive' ? every.filter(x => x.archived) : q ? every : S.filter === 'fly' ? all : all.filter(x => !elsewhere(x))).filter(hit).sort((a, b) => (rank(a) - rank(b)) || by(a, b));
+        const flying = all.filter(x => isIn(x, 'fly')), blank = count('nostamp');
+        const strip = (k, c, icon, text, act = 'filter') => `<button class="vz-check vz-${c} ${S.filter === k ? 'vz-on' : ''}" data-act="${act}" data-to="${k}" aria-pressed="${S.filter === k}">${ico(icon, 'w-5 h-5')}<span>${text}</span></button>`;
         return `${over.length ? `<div class="vz-sos" role="alert">${ico('M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z', 'w-8 h-8')}
                 <div class="flex-1 min-w-0"><strong>Срок прошёл: ${plural(over.length, 'человек', 'человека', 'человек')}</strong><span>${over.map(x => `${e(x.name)} (${days(x.alarm.days)})`).join(', ')}. Действовать сегодня</span></div>
                 ${S.filter === 'urgent' ? '' : '<button class="btn btn-sm bg-white text-red-800 border-0" data-act="filter" data-to="urgent">Показать</button>'}</div>` : ''}
-            <div class="vz-kinds" role="tablist">${Object.entries(KINDS).map(([k, ru]) => `<button role="tab" class="${S.kind === k ? 'vz-on' : ''}" aria-selected="${S.kind === k}" data-act="kind" data-to="${k}">${ru}</button>`).join('')}</div>
-            <div class="vz-tiles">${Object.entries(STAGES).map(([k, [, c]]) => `<button class="vz-tile vz-${c} ${S.filter === k ? 'vz-on' : ''}" data-act="filter" data-to="${k}" aria-pressed="${S.filter === k}">
-                <span class="vz-num">${count(k)}</span><span>${stageName(k)}</span></button>`).join('')}</div>
-            <div class="vz-strips">            ${toCheck ? strip('check', 'amber', 'M12 6v6l4 2m5-2a9 9 0 11-18 0 9 9 0 0118 0z', `<b>Пора проверить портал: ${plural(toCheck, 'человек', 'человека', 'человек')}.</b> Не смотрели ${days(CHECK_DAYS)} или дольше`) : ''}
+            <div class="vz-kinds" role="tablist">${Object.entries(KINDS).map(([k, ru]) => `<button role="tab" class="${S.kind === k ? 'vz-on' : ''}" aria-selected="${S.kind === k}" data-act="kind" data-to="${k}">${ru}${k === 'tour' ? ` <span class="vz-count">${all.filter(x => x.tour).length}</span>` : ''}</button>`).join('')}</div>
+            <div class="vz-tiles">${tiles.map(([k, [ru, c]]) => `<button class="vz-tile vz-${c} ${S.filter === k ? 'vz-on' : ''}" data-act="filter" data-to="${k}" aria-pressed="${S.filter === k}">
+                <span class="vz-num">${count(k)}</span><span>${k === 'none' ? stageName(k) : ru}</span></button>`).join('')}</div>
+            <div class="vz-strips">${blank && S.kind !== 'tour' ? strip('tour', 'amber', 'M15 9h3.75M15 12h3.75M15 15h3.75M4.5 19.5h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5zm6-10.125a1.875 1.875 0 11-3.75 0 1.875 1.875 0 013.75 0zm1.294 6.336a6.721 6.721 0 01-3.17.789 6.721 6.721 0 01-3.168-.789 3.376 3.376 0 016.338 0z', `<b>Нет штампа о въезде: ${plural(blank, 'человек', 'человека', 'человек')}.</b> Туристы, срок посчитать не от чего`, 'kind') : ''}
+                ${flying.length ? strip('fly', 'blue', 'M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5', `<b>Скоро улетают: ${flying.map(x => `${e(x.name)} ${day(flyOn(x.r))}`).join(', ')}.</b> Напомните о вылете`) : ''}
+                ${toCheck ? strip('check', 'amber', 'M12 6v6l4 2m5-2a9 9 0 11-18 0 9 9 0 0118 0z', `<b>Пора проверить портал: ${plural(toCheck, 'человек', 'человека', 'человек')}.</b> Не смотрели ${days(CHECK_DAYS)} или дольше`) : ''}
                 ${toRenew ? strip('renew', 'blue', 'M16.023 9.348h4.992V4.356M2.985 19.644v-4.992h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182', `<b>Пора думать о продлении визы: ${plural(toRenew, 'человек', 'человека', 'человек')}.</b> Подать не позже чем за месяц до конца визы`) : ''}</div>
             <div class="flex flex-wrap items-center gap-2 my-4">
                 <input type="search" id="visaSearch" class="input input-bordered input-sm w-full sm:max-w-xs" placeholder="Имя, паспорт или номер заявки" value="${e(S.search)}" aria-label="Поиск">
@@ -243,27 +260,55 @@ const Visas = (() => {
                 <span class="flex gap-2 sm:ml-auto">${old && S.filter !== 'archive' ? `<button class="btn btn-sm btn-outline" data-act="filter" data-to="archive">Архив: ${old}</button>` : ''}
                 <button class="btn btn-primary btn-sm" data-act="new">+ Новый человек</button></span></div>
             ${S.filter === 'archive' ? '<p class="text-sm mb-3">Архив: данные сохранены. Заселится у нас снова — вернётся в список сам. Приехал, но живёт не у нас — нажмите «Вернуть в список» и впишите «Въезд и билет».</p>' : ''}
-            ${rows.length ? (S.sort === 'stage' ? order.map(k => [k, rows.filter(x => x.stage === k)]).filter(g => g[1].length) : [['', rows]]).map(([k, list]) =>
-                `${k ? `<h2 class="vz-group vz-${STAGES[k][1]}"><span class="vz-dot"></span>${stageName(k)}<span class="opacity-60 font-normal">${list.length}</span></h2>` : ''}<div class="vz-list">${list.map(rowHtml).join('')}</div>`).join('') : '<div class="bg-base-100 rounded-lg p-6">Никого не нашли.</div>'}`;
+            ${rows.length ? (S.sort === 'stage' ? groupsHtml(rows) : `<div class="vz-list">${rows.map(rowHtml).join('')}</div>`) : '<div class="bg-base-100 rounded-lg p-6">Никого не нашли.</div>'}`;
+    }
+
+    function groupsHtml(rows) {
+        const force = !!(S.search || S.filter), order = Object.keys(STAGES).filter(k => S.kind !== 'tour' || !['nostamp', 'tour'].includes(k));
+        const head = (k, n) => `<h2 class="vz-group vz-${STAGES[k][1]}"><span class="vz-dot"></span>${stageName(k)}<span class="opacity-60 font-normal">${n}</span></h2>`;
+        const list = l => `<div class="vz-list">${l.map(rowHtml).join('')}</div>`, by = k => rows.filter(x => x.stage === k);
+        const fold = (k, c, text, body) => { const on = force || !!S.fold[k];
+            return `<button class="vz-fold vz-${c} ${on ? 'vz-open' : ''}" data-act="fold" data-to="${k}" aria-expanded="${on}"><span class="vz-chev">${ico(CHEVRON)}</span><span>${text}</span></button>${on ? body : ''}`; };
+        const part = k => {
+            const l = by(k);
+            if (!l.length) return '';
+            if (k !== 'soon') return head(k, l.length) + list(l);
+            const near = l.reduce((a, b) => a.limit <= b.limit ? a : b);
+            return fold('soon', 'amber', `<b>Скоро срок: ${plural(l.length, 'человек', 'человека', 'человек')}.</b> Ближайший ${e(near.name)}, ${days(left(near.limit))}`, list(l));
+        };
+        const block = ([g, title]) => {
+            const l = rows.filter(x => ['nostamp', 'tour'].includes(x.stage) && (x.r?.grp || 'team') === g), no = l.filter(x => x.stage === 'nostamp'), ok = l.filter(x => x.stage === 'tour');
+            return l.length ? fold(g, 'violet', `<b>${title}: ${l.length}</b>${no.length ? `, без штампа ${no.length}` : ''}`, (no.length ? head('nostamp', no.length) + list(no) : '') + (ok.length ? head('tour', ok.length) + list(ok) : '')) : '';
+        };
+        return S.kind === 'tour' ? part('urgent') + part('soon') + Object.entries(GROUPS).map(block).join('') + part('none') : order.map(part).join('');
     }
 
     const pill = (c, text) => `<span class="vz-pill vz-${c}">${e(text)}</span>`;
     // Статус вкладки — крупно и цветом, вторая заявка — строкой ниже
     function statusHtml(x) {
-        const other = S.kind === 'visa' ? x.reg : x.vis, a = x.app?.status === 'closed' && x.tour ? null : x.app;
+        if (S.kind === 'tour' && x.tour) {
+            if (!x.r) return '<span class="vz-status vz-gray">Сейчас не у нас</span>';
+            const r = x.r, [c, text] = r.away_since ? ['gray', `Улетел ${day(r.away_since)}`] : r.entry_on > today() ? ['gray', `Приедет ${day(r.entry_on)}`]
+                : r.entry_exact ? ['violet', `Въезд ${day(r.entry_on)}`] : ['amber', 'Нет штампа'];
+            return `<span class="vz-status vz-${c}">${text}</span>
+                <span class="block text-xs opacity-70 mt-0.5">${[r.entry_src === 'told' && r.entry_on <= today() && `со слов ${day(r.entry_on)}`, r.away_since ? '' : r.flight_on ? `билет ${day(r.flight_on)}` : r.has_ticket ? 'билет есть' : 'обратного билета нет', x.vis?.status === 'granted' && 'наша виза выдана'].filter(Boolean).join(' · ')}</span>`;
+        }
+        const other = S.kind !== 'registration' ? x.reg : x.vis, a = x.app?.status === 'closed' && x.tour ? null : x.app;
         const renew = S.kind === 'registration' && ['soon', 'late'].includes(x.ext?.state) && x.ext;
         if (renew) return `<span class="vz-status vz-${renew.state === 'late' ? 'red' : 'blue'}">Пора продлевать</span><span class="block text-xs opacity-70 mt-0.5">продление ${renew.next_no} из 4 · подать до ${day(renew.apply_by)}</span>`;
         const [ru, c] = a ? [STATUS[a.status].ru, COLOR[a.status]] : x.tour ? ['Туристическая виза', 'violet'] : x.own ? [x.p.handled_by === 'none' ? 'Не нужно' : 'Не через нас', 'gray'] : S.kind === 'registration' && !x.p?.handled_by ? ['Уточнить', 'gray'] : ['Нет заявки', 'gray'];
         const since = a && (S.kind === 'registration' && a.portal_id ? `№ ${a.portal_id}` : a.status === 'granted' && a.valid_until ? `до ${day(a.valid_until)}` : `с ${dt(a.status_changed_at)}`);
-        return `<span class="vz-status vz-${c}">${ru}</span><span class="block text-xs opacity-70 mt-0.5">${[a?.ext_no && `продление ${a.ext_no} из 4`, since && e(since), !a && x.tour && (S.kind === 'visa' ? x.app && 'заявка не оформлена' : 'в FRRO не подаём'), other && `${S.kind === 'visa' ? 'FRRO' : 'виза'}: ${STATUS[other.status].ru.toLowerCase()}`].filter(Boolean).join(' · ')}</span>`;
+        return `<span class="vz-status vz-${c}">${ru}</span><span class="block text-xs opacity-70 mt-0.5">${[a?.ext_no && `продление ${a.ext_no} из 4`, since && e(since), !a && x.tour && (S.kind !== 'registration' ? x.app && 'заявка не оформлена' : 'в FRRO не подаём'), other && `${S.kind !== 'registration' ? 'FRRO' : 'виза'}: ${STATUS[other.status].ru.toLowerCase()}`].filter(Boolean).join(' · ')}</span>`;
     }
 
     function limitHtml(x) {
+        if (x.r?.away_since) return '<span class="opacity-70">ждём новый штамп</span>';
         if (!x.limit) return `<span class="opacity-70">${x.r ? 'срок неизвестен' : 'срок не внесён'}</span>`;
-        const n = left(x.limit);
+        const n = left(x.limit), plan = planOf(x.r) ? `<span class="block text-xs font-semibold">${planText(x.r)}</span>` : '';
+        if (x.noStamp && !x.late) return `<span class="vz-text vz-amber font-semibold">срок неизвестен</span><span class="block text-xs opacity-70">${x.r.entry_src === 'told' ? 'со слов' : 'по заселению'} ${day(x.limit)}, неточно</span>${plan}`;
         if (!x.r) return `<b>${day(x.limit)}</b><span class="block text-xs opacity-70">${n < 0 ? 'прежняя виза, ' : 'виза, '}сейчас не у нас</span>`;
         const c = x.alarm ? x.alarm.c : n < 0 ? 'red' : n <= 30 ? 'amber' : '';
-        return `<b class="${c ? 'vz-text vz-' + c : ''}">${day(x.limit)}</b><span class="block text-xs ${c ? 'vz-text vz-' + c : 'opacity-70'}">${n < 0 ? (guess(x.r) ? 'въезд не записан' : `прошло ${days(-n)}`) : `осталось ${days(n)}`}</span>`;
+        return `<b class="${c ? 'vz-text vz-' + c : ''}">${day(x.limit)}</b><span class="block text-xs ${c ? 'vz-text vz-' + c : 'opacity-70'}">${n < 0 ? (guess(x.r) ? 'штампа нет' : `прошло ${days(-n)}`) : `осталось ${days(n)}${x.noStamp ? ', неточно' : ''}`}</span>${plan}`;
     }
 
     // Одно главное: что сделать сейчас. Остальное — в ветках
@@ -273,7 +318,10 @@ const Visas = (() => {
         if (p && !p.form_seen) return ['Пришла новая анкета', btn('open', 'Посмотреть', `data-id="${p.id}"`, 'btn-primary')];
         if (x.archived) return ['', btn('unarchive', 'Вернуть в список', `data-id="${p.id}"`)];
         if (p?.archived_at) return ['Вернулся: проверьте паспорт и визу', btn('unarchive', 'Проверено', `data-id="${p.id}"`)];
-        const frro = S.kind === 'registration', a = x.app;
+        const vid = `data-vid="${x.vid}"`, stamp = btn('trips', 'Штамп о въезде', vid), ticket = btn('ticket', 'Есть билет', vid), msg = r && dateLines(r).length ? btn('date-msg', 'Скопировать сообщение', vid) : '';
+        if (r?.issues.includes('left_check')) return [`Билет был на ${day(r.flight_on)}. Улетел?`, btn('left-yes', 'Да, улетел', vid, 'btn-primary') + btn('left-no', 'Нет, не улетел', vid)];
+        if (r?.away_since) return ['Вернулся? Впишите новый штамп', stamp];
+        const frro = S.kind === 'registration', a = S.kind === 'tour' ? null : x.app;
         if (frro && reg && pendingVisit(reg)) return ['Что на портале?', resultBtns(reg)];
         if (a?.status === 'action') return [a.remarks ? `Просят: ${a.remarks}` : 'Просят доработать', btn('open', 'К анкете', `data-id="${p.id}"`)];
         if (frro && dueCheck(reg)) return [reg.last_checked_at ? `Проверяли ${dt(reg.last_checked_at)}` : 'Ещё не проверяли', loginBtn(p) || resultBtns(reg)];
@@ -283,7 +331,10 @@ const Visas = (() => {
         if (frro && x.ext?.state === 'no_date') return ['Впишите, до какого числа продлили', btn('open', 'Вписать дату', `data-id="${p.id}" data-sec="app"`)];
         if (frro && x.ext?.state === 'new_visa') return [`Виза до ${day(x.ext.visa_end)}, продлевать больше нельзя: нужна новая`, ''];
         if (x.late && x.alarm) return ['', ''];   // всё сказано крупно ниже
-        if (x.late) return [label(r, r.issues.find(i => ISSUES[i][1])), btn('date-msg', 'Скопировать сообщение', `data-vid="${r.vaishnava_id}"`)];
+        const plan = canPlan(r) && !x.noStamp && r.issues.some(i => ['visa_soon', 'stay_over', 'flight_over'].includes(i)) ? btn('plan', PLANS[x.tour ? 'run' : 'extend'], `data-vid="${x.vid}" data-to="${x.tour ? 'run' : 'extend'}"`) : '';
+        if (x.late) return [label(r, r.issues.find(i => ISSUES[i][1])), (x.noStamp ? stamp : '') + (x.tour ? ticket : '') + plan + msg];
+        if (r?.issues.includes('fly_soon') && (S.kind === 'tour' || !a)) return [`Улетает ${day(flyOn(r))}`, msg];
+        if (S.kind === 'tour' && x.noStamp) return ['', stamp + msg];
         if (a?.status === 'draft' && (refusals(a).length || (frro && x.tour))) {
             const old = refusals(a)[0], why = [old ? `Отказ: ${old.remarks || 'причина не внесена'}` : 'Въезд по туристической визе', a.needs].filter(Boolean).join('. '), trips = btn('trips', 'Въезд и билет', `data-vid="${x.vid}"`);
             if (frro && x.tour) return a.wait_until && a.wait_until <= today() ? ['Уже вернулся? Впишите новый въезд', trips]
@@ -302,7 +353,10 @@ const Visas = (() => {
         }
         if (p?.handled_by === 'none') return ['Вид на жительство, подавать не нужно', ''];
         if (frro && !p?.handled_by && !reg && !x.tour) return ['Кто оформляет?', handledSelect(p, x.vid)];
-        if (r) { const i = r.issues[0]; if (i) return [label(r, i), dateLines(r).length ? btn('date-msg', 'Скопировать сообщение', `data-vid="${r.vaishnava_id}"`) : '']; }
+        if (r) {
+            const i = r.issues.find(k => !planOf(r) || !['stay_over', 'flight_over', 'no_ticket'].includes(k));
+            if (i) return [label(r, i), x.tour && !x.noStamp && ['stay_over', 'no_ticket'].includes(i) ? ticket + (plan || msg) : plan || msg];
+        }
         return ['', ''];
     }
     const loginBtn = p => p?.portal_login && p.portal_password_id ? `<button class="btn btn-sm btn-primary" data-act="login" data-id="${p.id}">Войти на портал</button>` : '';
@@ -333,7 +387,8 @@ const Visas = (() => {
     function treeHtml(x) {
         const reg = branch('Регистрация FRRO', x.reg ? pill(COLOR[x.reg.status], STATUS[x.reg.status].ru) : '', regLeaves(x));
         const vis = branch('Подача на визу', x.vis ? pill(COLOR[x.vis.status], STATUS[x.vis.status].ru) : '', visaLeaves(x));
-        return `<div class="vz-tree">${S.kind === 'visa' ? vis + reg : reg + vis}${branch('Пребывание в Индии', '', stayLeaves(x))}</div>`;
+        const stay = branch('Пребывание в Индии', '', stayLeaves(x));
+        return `<div class="vz-tree">${S.kind === 'tour' ? stay + vis + reg : (S.kind === 'visa' ? vis + reg : reg + vis) + stay}</div>`;
     }
 
     function formLeaf(x, kind) {
@@ -407,14 +462,15 @@ const Visas = (() => {
         const { p, r, vid } = x, out = [], form = S.entries.find(f => f.vaishnava_id === vid);   // последняя Form III
         if (r) {
             const n = r.limit_on ? left(r.limit_on) : null, lateC = n === null ? 'gray' : n < 0 ? (guess(r) ? 'amber' : 'red') : n <= 30 ? 'amber' : 'green';
-            out.push(leaf(lateC, `Крайний день ${n === null ? 'неизвестен' : day(r.limit_on)}`, n === null ? 'внесите срок визы' : `${WHY[r.limit_why]}${guess(r) ? ' или раньше: дата въезда не внесена' : ''}, ${n >= 0 ? `осталось ${days(n)}` : `прошло ${days(-n)}`}`));
-            if (x.tour || r.entry_exact) out.push(leaf(r.entry_exact ? 'green' : 'amber', r.entry_exact ? `Въезд в Индию ${day(r.entry_on)}` : 'Дата въезда в Индию не внесена',
-                [r.entry_exact ? (x.tour && !/tourist|e-?tv/i.test(`${S.f3[vid]?.visa_type || ''} ${S.f3[vid]?.visa_subtype || ''}`) ? 'по туристической визе, не по той, что в Form III' : '') : `считаем от заезда к нам ${day(r.entry_on)}`, !r.entry_exact && form?.arrived_from ? `в Form III: ${day(form.arrival_date)}, откуда ${e(form.arrived_from)}` : '',
-                    x.tour ? `в этом году ${r.year_days} из 180 дней` : ''].filter(Boolean).join(' · ')));
+            out.push(leaf(lateC, `Крайний день ${n === null ? 'неизвестен' : day(r.limit_on)}`, n === null ? (r.away_since ? `улетел ${day(r.away_since)}, ждём новый штамп` : 'внесите срок визы') : `${WHY[r.limit_why]}${guess(r) ? ` ${fromWhat(r).toLowerCase()}, неточно: нужен штамп` : ''}, ${n >= 0 ? `осталось ${days(n)}` : `прошло ${days(-n)}`}${planOf(r) ? `. ${planText(r)}` : ''}`,
+                planOf(r) ? small('plan', 'Снять отметку', `data-vid="${vid}"`) : canPlan(r) ? (x.tour ? ['run'] : ['extend', 'run']).map(k => small('plan', PLANS[k], `data-vid="${vid}" data-to="${k}"`)).join('') : ''));
+            if (!r.away_since && (x.tour || r.entry_exact)) out.push(leaf(r.entry_exact ? 'green' : 'amber', r.entry_exact ? `Въезд в Индию ${day(r.entry_on)}${x.tour ? ', по штампу' : ''}` : 'Нет штампа о въезде в Индию',
+                [r.entry_exact ? (x.tour && !/tourist|e-?tv/i.test(`${S.f3[vid]?.visa_type || ''} ${S.f3[vid]?.visa_subtype || ''}`) ? 'по туристической визе, не по той, что в Form III' : '') : `${r.entry_src === 'told' ? 'со слов въезд' : 'заселение к нам'} ${day(r.entry_on)}`, !r.entry_exact && form?.arrived_from ? `в Form III: ${day(form.arrival_date)}, откуда ${e(form.arrived_from)}` : '',
+                    x.tour ? `в этом году ${r.year_days} из 180 дней` : ''].filter(Boolean).join(' · '), x.tour ? small('trips', 'Штамп о въезде', `data-vid="${vid}"`) : ''));
             const over = r.issues.some(i => ['stay_over', 'flight_over'].includes(i));
             out.push(leaf(over ? 'red' : r.issues.includes('no_ticket') ? 'amber' : 'green', r.check_out ? `Выезд ${day(r.check_out)}` : 'Живёт не у нас',
                 [r.flight_on ? `билет на ${day(r.flight_on)}` : r.has_ticket ? 'рейс указан' : 'обратного билета нет', over ? 'позже крайнего дня' : '', r.limit_why === '90' && r.flight_on === r.limit_on ? 'это 90-й день, лучше на 89-й' : ''].filter(Boolean).join(' · '),
-                small('trips', 'Въезд и билет', `data-vid="${vid}"`) + (dateLines(r).length ? small('date-msg', 'Скопировать сообщение', `data-vid="${vid}"`) : '')));
+                (x.tour && r.entry_on && r.entry_on <= today() ? small('ticket', 'Есть билет', `data-vid="${vid}"`) : small('trips', 'Въезд и билет', `data-vid="${vid}"`)) + (dateLines(r).length ? small('date-msg', 'Скопировать сообщение', `data-vid="${vid}"`) : '')));
         } else out.push(leaf('gray', 'Сейчас не у нас', x.archived ? `в архиве с ${dt(p.archived_at)}` : waiting(x.reg) || waiting(x.vis) ? 'в архив можно убрать, когда по заявке придёт ответ' : 'живёт не у нас, но в Индии? Впишите въезд, и начнём считать срок',
             x.archived ? small('unarchive', 'Вернуть в список', `data-id="${p.id}"`) : (vid ? small('trips', 'Въезд и билет', `data-vid="${vid}"`) : '') + (waiting(x.reg) || waiting(x.vis) ? '' : small('archive', 'В архив', `data-id="${p.id}"`))));
         const pass = r?.passport_expiry || (p && val(p, 'passport_expiry')), pn = /^\d{4}-/.test(pass || '') ? left(pass) : null;
@@ -590,21 +646,31 @@ const Visas = (() => {
     // Въезд не записан — считаем от заезда к нам, настоящий предел может быть только раньше
     const guess = r => r.tourist && !r.entry_exact && r.limit_why !== 'visa';
 
+    const fromWhat = r => r.entry_src === 'told' ? `Со слов (въезд ${day(r.entry_on)})` : `По заселению ${day(r.entry_on)}`;
+    const flyOn = r => r.flight_on || r.check_out;
+    // Уже сказал, что поедет на визаран или продлит: тревога за 14 дней, а не за 30 (968). Срок сменился — отметка погасла
+    const PLANS = { run: 'Будет делать визаран', extend: 'Будет продлевать визу' };
+    const planOf = r => { const w = r?.limit_on && S.plans[r.vaishnava_id]; return w && Math.abs(DateUtils.parseDate(r.limit_on) - DateUtils.parseDate(w.limit_on)) / 86400000 < 45 ? w.kind : null; };
+    const remindOn = r => { const x = DateUtils.parseDate(r.limit_on); x.setDate(x.getDate() - 14); return DateUtils.toISO(x); };
+    const planText = r => `${PLANS[planOf(r)]}${left(r.limit_on) > 14 && !r.issues.includes('no_entry') ? `, напомним ${day(remindOn(r))}` : ''}`;
+    const canPlan = r => r?.limit_on && left(r.limit_on) > 14 && !planOf(r);
     const label = (r, i) => i === 'visa_soon' ? (left(r.limit_on) <= 14 ? 'Осталось 2 недели или меньше' : 'Осталось меньше месяца') : ISSUES[i][0];
 
     function dateLines(r) {
         const has = i => r.issues.includes(i), lines = [], tour = r.limit_why !== 'visa';
-        if (has('visa_over') && guess(r)) lines.push(`• по туристической визе можно быть в Индии до 90 дней подряд. Живёте у нас с ${day(r.entry_on)}, это уже больше. Напишите мне, пожалуйста, сегодня, выезжали ли вы из Индии и когда въехали снова`);
+        if (has('visa_over') && guess(r)) lines.push(`• по туристической визе можно быть в Индии до 90 дней подряд. Живёте у нас с ${day(r.entry_on)}, это уже больше. Напишите мне, пожалуйста, сегодня, выезжали ли вы из Индии`);
         else if (has('visa_over')) lines.push(`• ${tour ? 'срок пребывания по туристической визе' : 'срок вашей визы'} закончился ${day(r.limit_on)}. Напишите мне, пожалуйста, сегодня`);
         else if (['visa_soon', 'stay_over', 'flight_over'].some(has)) {
             lines.push(!tour ? `• ваша виза действует до ${day(r.limit_on)}`
-                : r.limit_why === '90' ? `• по туристической визе можно быть в Индии до 90 дней подряд. Ваш 90-й день — ${day(r.limit_on)}${guess(r) ? ' или раньше' : ''}, выезжать лучше не позже ${day(dayBefore(r.limit_on))}`
+                : guess(r) ? `• по туристической визе можно быть в Индии до 90 дней подряд, считая от штампа о въезде. Если считать от приезда к нам, последний день — ${day(r.limit_on)}, но точный срок покажет только штамп`
+                : r.limit_why === '90' ? `• по туристической визе можно быть в Индии до 90 дней подряд. Ваш 90-й день — ${day(r.limit_on)}, выезжать лучше не позже ${day(dayBefore(r.limit_on))}`
                 : `• по туристической визе можно быть в Индии до 180 дней за календарный год. Ваш последний день — ${day(r.limit_on)}`);
         }
         if (has('stay_over')) lines.push(`• выезд у нас записан на ${day(r.check_out)}, это позже`);
         if (has('flight_over')) lines.push(`• билет записан на ${day(r.flight_on || r.check_out)}, это позже`);
         if (has('no_ticket')) lines.push('• обратного билета у нас не записано. Пришлите, пожалуйста, дату и рейс');
-        if (has('no_entry') && !(has('visa_over') && guess(r))) lines.push('• напишите, пожалуйста, какого числа вы въехали в Индию');
+        if (has('no_entry')) lines.push('• пришлите, пожалуйста, фото страницы паспорта с последним штампом о въезде в Индию. Лучше как файл: так дата читается');
+        if (has('fly_soon')) lines.push(`• напоминаем: ваш вылет ${day(flyOn(r))}. Проверьте, пожалуйста, билет и документы`);
         if (has('passport_over')) lines.push(`• загранпаспорт закончился ${day(r.passport_expiry)}`);
         if (has('passport_year')) lines.push(`• загранпаспорт действует до ${day(r.passport_expiry)}, осталось меньше года. Его пора менять`);
         const photo = [has('no_passport') && 'загранпаспорта', (has('no_visa') || has('no_type')) && 'визы'].filter(Boolean);
@@ -646,10 +712,12 @@ const Visas = (() => {
         const d = $('visaTrips'), cell = (t, k, label) => `<label class="form-control"><span class="label-text text-sm mb-1">${label}</span>
             <input type="date" class="input input-bordered input-sm w-full" data-trip="${k}" value="${t[k] || ''}"></label>`;
         $('visaTripsWho').textContent = r?.who || nameOf(S.people.find(x => x.vaishnava_id === vid));
-        $('visaTripsRows').innerHTML = [...data, {}].map((t, i) => `<div class="border border-base-300 rounded-lg p-3" data-trip-id="${t.id || ''}">
+        $('visaTripsRows').innerHTML = [...data, {}].map((t, i) => `<div class="border border-base-300 rounded-lg p-3" data-trip-id="${t.id || ''}" data-src="${t.entry_src || ''}" data-was="${t.entered_on || ''}">
+            ${t.entry_src === 'guess' ? '<div class="text-sm text-warning mb-2">⚠ Дата взята по заселению. Впишите дату со штампа.</div>' : ''}
             ${t.id ? '' : `<div class="text-sm font-medium mb-2">${i ? 'Новый въезд' : 'Последний въезд'}</div>`}
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">${cell(t, 'entered_on', 'Въехал')}${cell(t, 'left_on', 'Выехал')}${cell(t, 'ticket_on', 'Выезд или билет на')}<label class="form-control sm:col-span-3"><span class="label-text text-sm mb-1">По какой визе поставили штамп</span>
-                <select class="select select-bordered select-sm w-full" data-trip="visa_kind"><option value="">по визе из Form III${mainVisa ? ` (${e(mainVisa)})` : ''}</option><option value="tourist" ${t.visa_kind === 'tourist' ? 'selected' : ''}>по туристической</option></select></label></div>
+                <select class="select select-bordered select-sm w-full" data-trip="visa_kind"><option value="">по визе из Form III${mainVisa ? ` (${e(mainVisa)})` : ''}</option><option value="tourist" ${t.visa_kind === 'tourist' ? 'selected' : ''}>по туристической</option></select></label>
+                <label class="flex items-center gap-2 text-sm sm:col-span-3 cursor-pointer"><input type="checkbox" class="checkbox checkbox-sm" data-trip-stamp ${t.entry_src === 'stamp' ? 'checked' : ''}>Дата сверена с фото штампа. Без галочки — со слов, срок останется неточным</label></div>
             ${t.id ? `<button type="button" class="btn btn-xs btn-ghost text-error mt-2" data-trip-del>Удалить въезд</button>` : ''}</div>`).join('');
         $('visaTripsErr').textContent = '';
         $('visaTripsRows').onclick = ev => {
@@ -660,12 +728,46 @@ const Visas = (() => {
         d.showModal();
     }
 
+    // Билет можно записать и без штампа: въезд тогда — по заселению, до штампа срок неточный (968)
+    async function openTicket(vid) {
+        const r = S.dates.find(x => x.vaishnava_id === vid), d = $('visaTicket'), inp = $('visaTicketOn'), err = $('visaTicketErr');
+        $('visaTicketWho').textContent = r.who;
+        inp.value = r.flight_on || ''; inp.min = today(); err.textContent = '';
+        const hint = () => { $('visaTicketHint').textContent = inp.value > r.limit_on ? `Это позже крайнего дня ${day(r.limit_on)}: человек останется в «Срочно», когда подойдёт срок.` : r.issues.includes('no_entry') ? 'Штампа ещё нет, поэтому человек пока останется с отметкой «нет штампа».' : ''; };
+        inp.oninput = hint; hint();
+        $('visaTicketSave').onclick = async () => {
+            if (!inp.value || inp.value < today()) { err.textContent = 'Укажите дату вылета, не раньше сегодняшней.'; return; }
+            if (await setTicket(r, inp.value)) { d.close(); await load(); render(); Layout.showNotification(`Билет записан. Напомним за 3 дня до ${day(inp.value)}`, 'success'); }
+        };
+        d.showModal();
+    }
+    const openTrip = async vid => { const { data, error } = await Layout.db.from('visa_trips').select('*').eq('vaishnava_id', vid).order('entered_on', { ascending: false }); if (error) throw error; return data.find(t => !t.left_on || t.left_on >= today()); };
+    async function setTicket(r, on) {
+        try {
+            const t = await openTrip(r.vaishnava_id), db = Layout.db.from('visa_trips');
+            const { error } = t ? await db.update({ ticket_on: on }).eq('id', t.id) : await db.insert({ vaishnava_id: r.vaishnava_id, entered_on: r.entry_on, entry_src: r.entry_src, ticket_on: on });
+            if (error) throw error;
+            return true;
+        } catch (error) { Layout.handleError(error, 'Билет'); return false; }
+    }
+    // После даты билета: улетел — въезд закрыт, ждём новый штамп; не улетел — билета нет, срок считается дальше
+    async function flown(vid, yes) {
+        try {
+            const t = await openTrip(vid);
+            const { error } = await Layout.db.from('visa_trips').update(yes ? { left_on: t.ticket_on } : { ticket_on: null }).eq('id', t.id);
+            if (error) throw error;
+            if (yes) { const del = await Layout.db.from('visa_plans').delete().eq('vaishnava_id', vid); if (del.error) throw del.error; }
+        } catch (error) { Layout.handleError(error, 'Вылет'); return; }
+        await load(); render(); Layout.showNotification(yes ? 'Записано: улетел. Вернётся — впишите новый штамп' : 'Билет снят, срок считаем дальше', 'success');
+    }
+
     async function saveTrips(vid) {
         const err = m => { $('visaTripsErr').textContent = m; }, del = [], rows = [];
         for (const box of $('visaTripsRows').querySelectorAll('[data-trip-id]')) {
             if (box.dataset.del) { del.push(box.dataset.tripId); continue; }
             const t = { vaishnava_id: vid };
             box.querySelectorAll('[data-trip]').forEach(i => { t[i.dataset.trip] = i.value || null; });
+            t.entry_src = box.querySelector('[data-trip-stamp]').checked ? 'stamp' : box.dataset.src === 'guess' && box.dataset.was === t.entered_on ? 'guess' : 'told';
             if (box.dataset.tripId) t.id = box.dataset.tripId;
             else if (!t.entered_on && !t.left_on && !t.ticket_on) continue;
             if (!t.entered_on) return err('Укажите дату въезда в Индию.');
@@ -1037,6 +1139,16 @@ ${kind === 'visa' ? '• загранпаспорт и внутренний па
         switch (b.dataset.act) {
             case 'open': S.app = b.dataset.app || null; open(b.dataset.id, b.dataset.sec); break;
             case 'toggle': { const k = b.dataset.key; if (!S.open.delete(k)) S.open.add(k); render(); break; }
+            case 'fold': S.fold[b.dataset.to] = !S.fold[b.dataset.to]; localStorage.setItem('visaFold', JSON.stringify(S.fold)); render(); break;
+            case 'ticket': openTicket(b.dataset.vid); break;
+            case 'left-yes': case 'left-no': await flown(b.dataset.vid, b.dataset.act === 'left-yes'); break;
+            case 'plan': {
+                const vid = b.dataset.vid, r = S.dates.find(x => x.vaishnava_id === vid), t = Layout.db.from('visa_plans');
+                const { error } = b.dataset.to ? await t.insert({ vaishnava_id: vid, kind: b.dataset.to, limit_on: r.limit_on }) : await t.delete().eq('vaishnava_id', vid);
+                if (error) { Layout.handleError(error, 'Отметка'); break; }
+                await load(); render();
+                Layout.showNotification(b.dataset.to ? `Напомним ${day(remindOn(r))}, за 14 дней до срока` : 'Отметка снята, напомним за 30 дней до срока', 'success'); break;
+            }
             case 'archive': case 'unarchive': {
                 const on = b.dataset.act === 'archive', due = on && S.exts[b.dataset.id];
                 // Действующая виза через нас: в архиве о продлении не напомним (ВГ 23.12)
@@ -1204,7 +1316,8 @@ ${kind === 'visa' ? '• загранпаспорт и внутренний па
         if (!await load()) return;
         const q = new URLSearchParams(location.search);
         S.id = q.get('id');
-        S.filter = { dates: 'urgent', check: 'check', again: 'draft', renew: 'renew' }[q.get('tab')] || '';
+        S.filter = { dates: 'urgent', check: 'check', again: 'draft', renew: 'renew', fly: 'fly', stamp: 'nostamp' }[q.get('tab')] || '';
+        if (S.filter === 'nostamp') S.kind = 'tour';
         if (['check', 'draft', 'renew'].includes(S.filter)) S.kind = 'registration';
         render();
     }
