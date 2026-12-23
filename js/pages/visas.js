@@ -561,7 +561,8 @@ const Visas = (() => {
                         <label>Почта для кодов<input class="input input-bordered input-sm w-full" data-person-field="portal_email" value="${e(p.portal_email)}"></label>
                         <label>Телефон для кодов<input class="input input-bordered input-sm w-full" data-person-field="portal_phone" value="${e(p.portal_phone)}"></label>
                     </div>
-                    <button class="btn btn-sm btn-primary mt-3" data-act="login" data-id="${p.id}" ${p.portal_login && p.portal_password_id ? '' : 'disabled'}>Войти на портал</button></div>
+                    <button class="btn btn-sm btn-primary mt-3" data-act="login" data-id="${p.id}" ${p.portal_login && p.portal_password_id ? '' : 'disabled'}>Войти на портал</button>
+                    <button class="btn btn-sm btn-outline mt-3" data-act="fill" data-id="${p.id}">Заполнить заявку</button></div>
             </div>
             <div class="space-y-4">${appHtml(p)}${STEPS.map(s => stepHtml(p, s)).join('')}${docsHtml(p)}${stepHtml(p, EXTRA)}${stepHtml(p, VISA)}${visaDocsHtml(p)}
                 <div class="bg-base-100 rounded-lg p-4"><label class="font-semibold" for="visaNotes">Заметки</label>
@@ -859,50 +860,37 @@ ${kind === 'visa' ? '• загранпаспорт и внутренний па
     }
 
     // ==================== ВХОД НА ПОРТАЛ ====================
-    // Кнопка кладёт логин и пароль в буфер, закладка на портале их вписывает и буфер очищает.
-    // Коды и капчу вводит человек, «Login» нажимает он же.
-    function bmLogin() {
-        (async () => {
-            if (location.hostname !== 'indianfrro.gov.in') { alert('Эта закладка работает только на портале e-FRRO.'); return; }
-            const sleep = ms => new Promise(r => setTimeout(r, ms));
-            const see = sel => [...document.querySelectorAll(sel)].find(x => x.offsetParent && !x.disabled);
-            const put = (el, v) => {
-                el.focus();
-                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v);
-                ['input', 'change', 'blur'].forEach(n => el.dispatchEvent(new Event(n, { bubbles: true })));
-            };
-            let d = window.__srskEfrro;
-            if (!d) {
-                try { d = JSON.parse(await navigator.clipboard.readText()); } catch (err) { d = null; }
-                if (!d || !d.srsk_efrro) { alert('Сначала нажмите «Войти на портал» у человека в ШРСК.'); return; }
-                window.__srskEfrro = d;
-            }
-            if (!see('input[type=password]')) {
-                const u = see('input[placeholder="username" i]') || see('input[type=text]');
-                if (!u) { alert('Не вижу поля логина. Откройте страницу входа.'); return; }
-                put(u, d.login);
-                await sleep(400);
-                const next = [...document.querySelectorAll('button')].find(b => b.offsetParent && /^\s*next\s*$/i.test(b.innerText));
-                if (next && !next.disabled) next.click();
-                for (let i = 0; i < 40 && !see('input[type=password]'); i++) await sleep(300);
-            }
-            const p = see('input[type=password]');
-            if (!p) { alert('Логин вписан. Когда появится поле пароля, нажмите закладку ещё раз.'); return; }
-            put(p, d.password);
-            delete window.__srskEfrro;
-            try { await navigator.clipboard.writeText(''); } catch (err) { /* буфер не очистился */ }
-        })();
+    // Сама закладка — в visas-portal.js. Кнопки кладут в буфер вход и данные анкеты (одна закладка на всё, ВГ 23.12)
+    // Стандартные ответы про трудовую визу людям с другой визой не подставляем
+    function portalPack(p) {
+        const a = stepsOf(p.id).find(x => x.id === S.app) || appOf(p.id), data = {};
+        STEPS.forEach(s => s.fields.forEach(([k]) => { const v = val(p, k); if (v) data[k] = v; }));
+        const work = /EMPLOY/i.test(data.visa_type || '');
+        ['purpose', 'visa_endorsement', 'q1'].forEach(k => { if (!work && !(p.data[k] || '').trim()) delete data[k]; });
+        if (a?.ext_no) { delete data.q1; if (!p.data.reg_current) delete data.reg_current; }
+        data.accompany = data.accompanying ? 'Yes' : p.frro_form_at ? 'No' : '';
+        return { srsk_efrro: 1, who: nameOf(p), service: a?.service || 'Registration', data };
+    }
+
+    async function fillPortal(p) {
+        const pack = portalPack(p), miss = STEPS.reduce((n, s) => n + s.fields.filter(f => f[3].req && !pack.data[f[0]]).length, 0);
+        await copy(JSON.stringify(pack), `Анкета скопирована${miss ? `, не хватает полей: ${miss}` : ''}. Откройте заявку на портале и нажмите закладку «ШРСК → e-FRRO»`);
     }
 
     function bookmarkHtml() {
-        const href = 'javascript:' + encodeURIComponent('(' + bmLogin.toString() + ')()');
-        return `<div class="bg-base-100 rounded-lg p-4 max-w-3xl space-y-3"><h2 class="font-semibold">Закладка для входа</h2>
-            <a class="btn btn-primary" href="${e(href)}" title="Перетащите на панель закладок">ШРСК → вход e-FRRO</a>
-            <ol class="list-decimal ml-5 text-sm space-y-1"><li>Один раз перетащите эту кнопку на панель закладок.</li>
-                <li>У человека нажмите «Войти на портал» — откроется портал.</li>
+        return `<div class="bg-base-100 rounded-lg p-4 max-w-3xl space-y-3"><h2 class="font-semibold">Закладка для портала</h2>
+            <a class="btn btn-primary" href="${e(VisaPortal.href())}" title="Перетащите на панель закладок">ШРСК → e-FRRO</a>
+            <p class="text-sm">Один раз перетащите эту кнопку на панель закладок. Старую «ШРСК → вход e-FRRO» удалите: новая умеет и вход, и заявку.</p>
+            <h3 class="font-semibold">Вход</h3>
+            <ol class="list-decimal ml-5 text-sm space-y-1"><li>У человека нажмите «Войти на портал» — откроется портал.</li>
                 <li>На портале нажмите закладку. Если браузер спросит про вставку, разрешите.</li>
                 <li>Логин и пароль впишутся сами. Капчу или код введите и войдите.</li>
                 <li>Посмотрели статус — в ШРСК нажмите «Без изменений» или выберите новый статус.</li></ol>
+            <h3 class="font-semibold">Заполнить заявку</h3>
+            <ol class="list-decimal ml-5 text-sm space-y-1"><li>Вошли кнопкой «Войти на портал» — анкета уже с вами. Вошли сами — в карточке человека нажмите «Заполнить заявку».</li>
+                <li>На портале откройте новую заявку или черновик и нажмите закладку: заполнится открытый шаг.</li>
+                <li>Справа появится список: что сделать самим и чего ждёт портал. Сверьте и нажмите «Save &amp; Continue».</li>
+                <li>На следующем шаге нажмите закладку ещё раз. Документы, оплата и отправка — вы.</li></ol>
             <p class="text-sm opacity-70">Под другим человеком входите после выхода из предыдущего кабинета.</p></div>`;
     }
 
@@ -927,7 +915,7 @@ ${kind === 'visa' ? '• загранпаспорт и внутренний па
     async function login(p) {
         const pw = await getPassword(p);
         if (!pw) { Layout.showNotification('Пароль не сохранён', 'error'); return; }
-        if (!await copy(JSON.stringify({ srsk_efrro: 1, login: p.portal_login, password: pw }), 'На портале нажмите закладку «ШРСК → вход e-FRRO»')) return;
+        if (!await copy(JSON.stringify({ ...portalPack(p), login: p.portal_login, password: pw }), 'На портале нажмите закладку «ШРСК → e-FRRO»')) return;
         const w = window.open(PORTAL, '_blank');
         if (!w) { Layout.showNotification('Браузер не открыл портал: разрешите всплывающие окна для in.rupaseva.com', 'error'); return; }
         w.opener = null;
@@ -1058,6 +1046,7 @@ ${kind === 'visa' ? '• загранпаспорт и внутренний па
                 Layout.showNotification('Выберите новый статус в ветке «Регистрация FRRO»', 'info'); break;
             }
             case 'login': login(p); break;
+            case 'fill': fillPortal(p); break;
             case 'copy': {
                 const k = b.dataset.key;
                 const text = k === '@login' ? p.portal_login : k === '@password' ? await getPassword(p)
