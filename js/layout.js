@@ -1745,14 +1745,17 @@ async function initLayout(page = { module: null, menuId: 'kitchen', itemId: null
 async function showVisaReminder() {
     if (location.pathname.includes('/settings/visas')) return;   // там свой список
     const now = new Date(), iso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const [apps, dates, again] = await Promise.all([
+    const [apps, dates, again, ext] = await Promise.all([
         db.from('visa_applications').select('last_checked_at, visa_people(data)').eq('kind', 'registration').in('status', ['submitted', 'action']),
         db.rpc('visa_deadlines'),
         // отказ, срок ожидания прошёл — пора вписать новый въезд и подать заново (958)
-        db.from('visa_applications').select('visa_people(data)').eq('kind', 'registration').eq('status', 'draft').lte('wait_until', iso)
+        db.from('visa_applications').select('visa_people(data)').eq('kind', 'registration').eq('status', 'draft').lte('wait_until', iso),
+        db.rpc('visa_extensions'),   // пора продлевать визу (959)
     ]);
     const main = document.querySelector('main');
-    if (apps.error || dates.error || again.error || !main) { console.error('Напоминание о визах:', (apps.error || dates.error || again.error)?.message); return; }
+    if (apps.error || dates.error || again.error || ext.error || !main) { console.error('Напоминание о визах:', (apps.error || dates.error || again.error || ext.error)?.message); return; }
+    const renew = ext.data.filter(x => ['plan', 'soon', 'late'].includes(x.state));
+    const who = renew.length ? await db.from('visa_people').select('id, data').in('id', renew.map(x => x.person_id)) : { data: [] };
     const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - 2);   // не смотрели 3 дня (ВГ 23.12)
     const due = apps.data.filter(a => !a.last_checked_at || new Date(a.last_checked_at) < start);
     const urgent = ['visa_over', 'visa_soon', 'stay_over', 'flight_over', 'passport_over', 'reg_soon'];
@@ -1761,7 +1764,8 @@ async function showVisaReminder() {
     main.insertAdjacentHTML('afterbegin',
         (late.length ? bar('../settings/visas.html?tab=dates', 'Сроки виз и паспортов', late.map(r => r.who)) : '') +
         (due.length ? bar('../settings/visas.html?tab=check', 'Проверить статус на e-FRRO', due.map(a => a.visa_people?.data?.surname)) : '') +
-        (again.data.length ? bar('../settings/visas.html?tab=again', 'Подать в e-FRRO заново', again.data.map(a => a.visa_people?.data?.surname)) : ''));
+        (again.data.length ? bar('../settings/visas.html?tab=again', 'Подать в e-FRRO заново', again.data.map(a => a.visa_people?.data?.surname)) : '') +
+        (renew.length ? bar('../settings/visas.html?tab=renew', 'Пора продлевать визу', renew.map(x => `${who.data?.find(p => p.id === x.person_id)?.data?.surname || '?'} (подать до ${x.apply_by.slice(8)}.${x.apply_by.slice(5, 7)})`)) : ''));
 }
 
 /** Универсальная система уведомлений */

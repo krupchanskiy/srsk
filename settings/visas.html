@@ -26,6 +26,7 @@
         .vz-tile:hover { box-shadow: 0 4px 14px rgb(0 0 0 / .08); } .vz-tile.vz-on { background: var(--bg); border-color: var(--c); }
         .vz-num { font-size: 28px; line-height: 1.15; font-weight: 700; color: var(--tx); }
         .vz-kinds { display: inline-flex; gap: 4px; padding: 4px; margin-bottom: 14px; background: #e5e7eb; border-radius: 12px; max-width: 100%; }
+        .vz-steps { margin-bottom: 0; overflow-x: auto; } .vz-steps button { white-space: nowrap; flex: 0 0 auto !important; padding: 6px 16px !important; }
         .vz-kinds button { padding: 8px 20px; border-radius: 9px; font-weight: 600; color: #4b5563; } .vz-kinds .vz-on { background: #fff; color: #111827; box-shadow: 0 1px 3px rgb(0 0 0 / .15); }
         .vz-strips { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 10px; margin-top: 12px; }
         .vz-check { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-radius: 14px; background: var(--bg); border: 1px solid var(--c); color: var(--tx); font-size: 14px; text-align: left; }
@@ -110,9 +111,9 @@
 <script src="../js/cache.js?v=2"></script>
 <script src="../js/utils.js?v=23"></script>
 <script src="../js/date-utils.js?v=5"></script>
-<script src="../js/layout.js?v=144"></script>
+<script src="../js/layout.js?v=145"></script>
 <script src="../js/visa-common.js?v=2"></script>
-<script src="../js/pages/visas.js?v=9"></script>
+<script src="../js/pages/visas.js?v=10"></script>
 <script>
     async function init() {
         await Layout.init({ module: 'admin', menuId: 'fin_visas', itemId: 'fin_visas' });
