@@ -401,7 +401,21 @@ ${kind === 'visa' ? '• загранпаспорт и внутренний па
 
 Пишите латинскими буквами, как в загранпаспорте.`;
 
+    // Пришедшие анкеты, новые сверху (ВГ 23.12: не видел, куда они попадают)
+    function receivedHtml() {
+        const list = S.people.filter(p => p.form_at).sort((a, b) => b.form_at.localeCompare(a.form_at));
+        return `<h2 class="font-semibold mt-6 mb-2">Пришли анкеты <span class="opacity-60">${list.length}</span></h2>
+            <div class="bg-base-100 rounded-lg divide-y divide-base-200 max-w-3xl">${list.map(p => `<button class="w-full text-left p-3 flex flex-wrap items-center gap-x-4 gap-y-1 hover:bg-base-200" data-act="open" data-id="${p.id}">
+                <span class="flex-1 min-w-[200px] font-medium">${e(latin(p))}${p.form_seen ? '' : ' <span class="badge badge-primary badge-sm">новая анкета</span>'}</span>
+                <span class="text-sm">${p.form_kind === 'visa' ? 'Виза' : 'FRRO'}</span><span class="text-sm opacity-80">${dt(p.form_at)}</span></button>`).join('')
+            || '<div class="p-4 text-sm">Пока никто не отправил анкету.</div>'}</div>`;
+    }
+
     function formsHtml() {
+        return linksHtml() + receivedHtml();
+    }
+
+    function linksHtml() {
         if (!S.defaults.form_code) return `<div class="bg-base-100 rounded-lg p-4 max-w-3xl"><p class="mb-3">Приём анкет закрыт: ссылок ещё нет.</p>
             <button class="btn btn-primary btn-sm" data-act="form-code">Создать ссылки</button></div>`;
         return `<div class="space-y-4 max-w-3xl">${Object.keys(FORMS).map(kind => `<div class="bg-base-100 rounded-lg p-4">
@@ -410,7 +424,7 @@ ${kind === 'visa' ? '• загранпаспорт и внутренний па
                 <div class="flex flex-wrap gap-2"><button class="btn btn-primary btn-sm" data-act="form-link" data-kind="${kind}">Скопировать ссылку</button>
                     <button class="btn btn-sm" data-act="form-msg" data-kind="${kind}">Скопировать сообщение</button>
                     <a class="btn btn-sm btn-ghost" href="${e(formUrl(kind))}" target="_blank" rel="noopener">Посмотреть</a></div></div>`).join('')}
-            <div class="text-sm opacity-80">Ссылка одна для всех. Человек заполняет и отправляет, анкета появляется в «Людях» с пометкой «новая анкета». Чужие данные по ссылке не видны.
+            <div class="text-sm opacity-80">Ссылка одна для всех. Человек заполняет и отправляет, анкета появляется в списке ниже и в «Людях» с пометкой «новая анкета». Чужие данные по ссылке не видны.
                 <button class="btn btn-xs btn-ghost" data-act="form-code">Заменить ссылки</button></div></div>`;
     }
 
