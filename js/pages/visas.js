@@ -1015,7 +1015,7 @@ ${kind === 'visa' ? '• загранпаспорт и внутренний па
             case 'ext-new': {
                 const next = extOf(p);
                 if (!next || next.next_no > 4) break;
-                const { data, error } = await Layout.db.from('visa_applications').insert({ person_id: p.id, kind: 'registration', service: 'Visa Extension', ext_no: next.next_no }).select().single();
+                const { data, error } = await Layout.db.from('visa_applications').insert({ person_id: p.id, kind: 'registration', service: 'Stay Visa Extension', ext_no: next.next_no }).select().single();
                 if (error) { Layout.handleError(error, 'Продление'); break; }
                 await load(); S.app = data.id; open(p.id, 'app');
                 break;
