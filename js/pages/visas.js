@@ -463,6 +463,7 @@ const Visas = (() => {
         <button class="link text-left break-all" data-act="file-open" data-file="${f.id}">${e(f.file_name)}</button>
         <span class="${f.size_bytes > LIMIT ? 'text-error' : 'opacity-70'}">${kb(f.size_bytes)}</span>
         <button class="btn btn-ghost btn-xs" data-act="file-save" data-file="${f.id}">Скачать</button>
+        <label class="btn btn-ghost btn-xs">Заменить<input type="file" class="hidden" data-replace="${f.id}" ${f.doc_type === 'photo' ? '' : 'multiple'} accept="${f.doc_type === 'photo' ? 'image/*' : 'image/*,application/pdf'}"></label>
         <button class="btn btn-ghost btn-xs text-error" data-act="file-del" data-file="${f.id}">Удалить</button></div>`;
     const uploadBtn = d => `<label class="btn btn-xs btn-outline">Загрузить<input type="file" class="hidden" data-upload="${d.type}" data-common="${d.common ? 1 : ''}" ${d.type === 'photo' ? '' : 'multiple'} accept="${d.type === 'photo' ? 'image/*' : 'image/*,application/pdf'}"></label>`;
 
@@ -935,6 +936,18 @@ ${kind === 'visa' ? '• загранпаспорт и внутренний па
     }
 
     // ==================== ФАЙЛЫ ====================
+    function freeName(p, type, ext, n = 1) {
+        const data = p && Object.fromEntries(['surname', 'given_name'].map(k => [k, val(p, k)]));
+        while (S.files.some(f => f.file_name === fileName(data, type, ext, n))) n++;
+        return fileName(data, type, ext, n);
+    }
+    async function store(personId, blob, ext) {
+        const path = `${personId || 'common'}/${crypto.randomUUID()}.${ext}`;
+        const { error } = await Layout.db.storage.from('visa-files').upload(path, blob, { contentType: ext === 'jpg' ? 'image/jpeg' : 'application/pdf' });
+        if (error) throw error;
+        return path;
+    }
+
     async function upload(input, id) {
         const files = [...input.files], type = input.dataset.upload;
         const p = input.dataset.common ? null : person(id);
@@ -945,17 +958,32 @@ ${kind === 'visa' ? '• загранпаспорт и внутренний па
             for (const [i, blob] of out.entries()) {
                 const ext = type === 'photo' ? 'jpg' : 'pdf';
                 // второй файл того же вида за день — с номером
-                const data = p && Object.fromEntries(['surname', 'given_name'].map(k => [k, val(p, k)]));
-                let n = i + 1; while (S.files.some(f => f.file_name === fileName(data, type, ext, n))) n++;
-                const path = `${p?.id || 'common'}/${crypto.randomUUID()}.${ext}`;
-                const up = await Layout.db.storage.from('visa-files').upload(path, blob, { contentType: ext === 'jpg' ? 'image/jpeg' : 'application/pdf' });
-                if (up.error) throw up.error;
+                const name = freeName(p, type, ext, i + 1), path = await store(p?.id, blob, ext);
                 const ins = await Layout.db.from('visa_files').insert({ person_id: p?.id || null, doc_type: type, application_id: input.dataset.forApp || null,
-                    file_name: fileName(data, type, ext, n), storage_path: path, size_bytes: blob.size });
+                    file_name: name, storage_path: path, size_bytes: blob.size });
                 if (ins.error) { await Layout.db.storage.from('visa-files').remove([path]); throw ins.error; }
             }
             Layout.showNotification(`Загружено: ${out.map(b => kb(b.size)).join(', ')}`, 'success');
         } catch (err) { Layout.showNotification(err.message || 'Файл не загрузился', 'error'); }
+        await load(); render();
+    }
+
+    // Старый файл стираем последним: сорвётся загрузка — он останется на месте
+    async function replaceFile(f, files) {
+        Layout.showNotification('Готовлю файл…', 'info');
+        try {
+            const out = await prepare(files, f.doc_type), bucket = Layout.db.storage.from('visa-files');
+            if (out.length > 1) throw new Error('Для замены выберите один PDF или фотографии одного документа');
+            const ext = f.doc_type === 'photo' ? 'jpg' : 'pdf', path = await store(f.person_id, out[0], ext);
+            // вид берём из прежнего имени: паспорт остаётся passport, виза — visa
+            const kind = f.file_name.match(/_([a-z][a-z0-9_]*?)_\d{4}-\d\d-\d\d/)?.[1] || f.doc_type;
+            const { data, error } = await Layout.db.from('visa_files').update({ file_name: freeName(f.person_id && person(f.person_id), kind, ext),
+                storage_path: path, size_bytes: out[0].size }).eq('id', f.id).select('id');
+            if (error || !data.length) { await bucket.remove([path]); throw error || new Error('Этот файл уже удалён, загрузите новый кнопкой «Загрузить»'); }
+            const del = await bucket.remove([f.storage_path]);
+            if (del.error) console.warn('Старый файл уберёт ночная уборка', del.error);
+            Layout.showNotification(`Файл заменён: ${kb(out[0].size)}`, 'success');
+        } catch (err) { Layout.showNotification(`${err.message || 'Файл не загрузился'}. Прежний файл не изменён`, 'error'); }
         await load(); render();
     }
 
@@ -1116,6 +1144,12 @@ ${kind === 'visa' ? '• загранпаспорт и внутренний па
     async function saveInput(t, id) {
         const p = person(id), v = (t.value || '').trim();
         if (t.dataset.upload) { await upload(t, id); return; }
+        if (t.dataset.replace) {
+            const f = S.files.find(x => x.id === t.dataset.replace), files = [...t.files];
+            t.value = '';
+            if (f && files.length) ask('Заменить файл?', `Вместо ${f.file_name}\nбудет ${files.map(x => x.name).join(', ')}\nПрежний файл удалится, восстановить его будет нельзя.`, () => replaceFile(f, files));
+            return;
+        }
         if (t.dataset.default) {
             const { error } = await Layout.db.from('visa_defaults').update({ value: v }).eq('key', t.dataset.default);
             if (error) { Layout.handleError(error, 'Стандартные ответы'); return; }
