@@ -179,9 +179,28 @@ const Visas = (() => {
         const name = p ? nameOf(p) : r.who;
         // В архиве, пока человек не у нас; заселили снова — сам возвращается в список (ВГ 23.12)
         const archived = !!p?.archived_at && !r && p.form_seen;
-        return { p, r, reg, vis, app, vid, archived, stage, late, tour, own, name, ext, key: p ? p.id : 'v' + r.vaishnava_id,
+        return { p, r, reg, vis, app, vid, archived, stage, late, tour, own, name, ext, alarm: alarmOf(p, r), key: p ? p.id : 'v' + r.vaishnava_id,
             limit: r ? r.limit_on : /^\d{4}-/.test(visaTo || '') ? visaTo : null };
     }
+
+    // Беда со сроком (ВГ 23.12): красное — прошёл точно; жёлтое — въезд не записан или продление подано; оранжевое — 14 дней и меньше
+    function alarmOf(p, r) {
+        if (!r) return null;
+        const n = r.limit_on ? left(r.limit_on) : 0, over = r.issues.includes('visa_over');
+        if (over && guess(r)) return { rank: 1, c: 'amber', title: 'Срочно проверить: был ли выезд из Индии?', entry: 1,
+            text: `Если выезда не было, срок прошёл ${day(r.limit_on)}. Въезд по штампу не записан, считаем от заезда к нам ${day(r.entry_on)}` };
+        if (over && p && S.apps.some(a => a.person_id === p.id && a.ext_no && ['submitted', 'action'].includes(a.status))) return { rank: 1, c: 'amber',
+            title: 'Срок визы прошёл, продление на рассмотрении', text: `Виза была до ${day(r.limit_on)}. Проверьте ответ на портале` };
+        if (over) return { rank: 0, c: 'red', title: r.limit_why === 'visa' ? 'СРОК ВИЗЫ ПРОШЁЛ' : 'СРОК ПРЕБЫВАНИЯ ПРОШЁЛ', days: -n,
+            text: `${WHY[r.limit_why][0].toUpperCase()}${WHY[r.limit_why].slice(1)} ${day(r.limit_on)}, просрочено ${days(-n)}` };
+        if (r.issues.includes('passport_over')) return { rank: 0, c: 'red', title: 'ЗАГРАНПАСПОРТ ПРОСРОЧЕН', days: -left(r.passport_expiry), text: `Действовал до ${day(r.passport_expiry)}` };
+        if (r.issues.includes('visa_soon') && n <= 14) return { rank: 2, c: 'orange', title: n ? `Осталось ${days(n)}` : 'Сегодня последний день', entry: guess(r),
+            text: `${WHY[r.limit_why][0].toUpperCase()}${WHY[r.limit_why].slice(1)} ${day(r.limit_on)}${guess(r) ? ' или раньше: въезд по штампу не записан' : ''}. ${r.has_ticket ? 'Билет на более позднюю дату' : 'Обратного билета нет'}` };
+        return null;
+    }
+    const alarmHtml = x => `<div class="vz-alarm"><div class="flex-1 min-w-0"><strong>${x.alarm.title}</strong><span>${x.alarm.text}</span></div>
+        <div class="flex flex-wrap gap-2">${x.alarm.entry ? `<button class="btn btn-sm vz-solid" data-act="trips" data-vid="${x.vid}">Вписать дату въезда</button>` : ''}
+        ${dateLines(x.r).length ? `<button class="btn btn-sm ${x.alarm.entry ? 'btn-outline' : 'vz-solid'}" data-act="date-msg" data-vid="${x.vid}">Скопировать сообщение</button>` : ''}</div></div>`;
 
     function listHtml() {
         const every = items(), all = every.filter(x => !x.archived), old = every.length - all.length;
@@ -195,11 +214,16 @@ const Visas = (() => {
         const byLimit = (a, b) => (a.limit || '9').localeCompare(b.limit || '9') || a.name.localeCompare(b.name);
         const order = Object.keys(STAGES), due = x => frro && dueCheck(x.reg);
         const checked = x => x.reg?.last_checked_at || (waiting(x.reg) ? '' : '9');
-        const rows = (S.filter === 'archive' ? every.filter(x => x.archived) : q ? every : all).filter(hit).sort({
+        const rank = x => x.alarm ? x.alarm.rank : 3, over = all.filter(x => x.alarm?.rank === 0).sort((a, b) => b.alarm.days - a.alarm.days);
+        const by = {
             stage: (a, b) => (order.indexOf(a.stage) - order.indexOf(b.stage)) || (due(b) - due(a)) || byLimit(a, b), limit: byLimit,
-            check: (a, b) => checked(a).localeCompare(checked(b)) || byLimit(a, b), name: (a, b) => a.name.localeCompare(b.name) }[S.sort]);
+            check: (a, b) => checked(a).localeCompare(checked(b)) || byLimit(a, b), name: (a, b) => a.name.localeCompare(b.name) }[S.sort];
+        const rows = (S.filter === 'archive' ? every.filter(x => x.archived) : q ? every : all).filter(hit).sort((a, b) => (rank(a) - rank(b)) || by(a, b));
         const strip = (k, c, icon, text) => `<button class="vz-check vz-${c} ${S.filter === k ? 'vz-on' : ''}" data-act="filter" data-to="${k}" aria-pressed="${S.filter === k}">${ico(icon, 'w-5 h-5')}<span>${text}</span></button>`;
-        return `<div class="vz-kinds" role="tablist">${Object.entries(KINDS).map(([k, ru]) => `<button role="tab" class="${S.kind === k ? 'vz-on' : ''}" aria-selected="${S.kind === k}" data-act="kind" data-to="${k}">${ru}</button>`).join('')}</div>
+        return `${over.length ? `<div class="vz-sos" role="alert">${ico('M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z', 'w-8 h-8')}
+                <div class="flex-1 min-w-0"><strong>Срок прошёл: ${plural(over.length, 'человек', 'человека', 'человек')}</strong><span>${over.map(x => `${e(x.name)} (${days(x.alarm.days)})`).join(', ')}. Действовать сегодня</span></div>
+                ${S.filter === 'urgent' ? '' : '<button class="btn btn-sm bg-white text-red-800 border-0" data-act="filter" data-to="urgent">Показать</button>'}</div>` : ''}
+            <div class="vz-kinds" role="tablist">${Object.entries(KINDS).map(([k, ru]) => `<button role="tab" class="${S.kind === k ? 'vz-on' : ''}" aria-selected="${S.kind === k}" data-act="kind" data-to="${k}">${ru}</button>`).join('')}</div>
             <div class="vz-tiles">${Object.entries(STAGES).map(([k, [, c]]) => `<button class="vz-tile vz-${c} ${S.filter === k ? 'vz-on' : ''}" data-act="filter" data-to="${k}" aria-pressed="${S.filter === k}">
                 <span class="vz-num">${count(k)}</span><span>${stageName(k)}</span></button>`).join('')}</div>
             <div class="vz-strips">            ${toCheck ? strip('check', 'amber', 'M12 6v6l4 2m5-2a9 9 0 11-18 0 9 9 0 0118 0z', `<b>Пора проверить портал: ${plural(toCheck, 'человек', 'человека', 'человек')}.</b> Не смотрели ${days(CHECK_DAYS)} или дольше`) : ''}
@@ -230,8 +254,8 @@ const Visas = (() => {
         if (!x.limit) return `<span class="opacity-70">${x.r ? 'срок неизвестен' : 'срок не внесён'}</span>`;
         const n = left(x.limit);
         if (!x.r) return `<b>${day(x.limit)}</b><span class="block text-xs opacity-70">${n < 0 ? 'прежняя виза, ' : 'виза, '}сейчас не у нас</span>`;
-        const c = n < 0 ? 'red' : n <= 30 ? 'amber' : '';
-        return `<b class="${c ? 'vz-text vz-' + c : ''}">${day(x.limit)}</b><span class="block text-xs ${c ? 'vz-text vz-' + c : 'opacity-70'}">${n < 0 ? `прошло ${days(-n)}` : `осталось ${days(n)}`}</span>`;
+        const c = x.alarm ? x.alarm.c : n < 0 ? 'red' : n <= 30 ? 'amber' : '';
+        return `<b class="${c ? 'vz-text vz-' + c : ''}">${day(x.limit)}</b><span class="block text-xs ${c ? 'vz-text vz-' + c : 'opacity-70'}">${n < 0 ? (guess(x.r) ? 'въезд не записан' : `прошло ${days(-n)}`) : `осталось ${days(n)}`}</span>`;
     }
 
     // Одно главное: что сделать сейчас. Остальное — в ветках
@@ -250,6 +274,7 @@ const Visas = (() => {
             x.ext.state === 'later' ? btn('trips', 'Въезд и билет', `data-vid="${x.vid}"`) : btn('ext-new', `Начать продление ${x.ext.next_no}`, `data-id="${p.id}"`, 'btn-primary')];
         if (frro && x.ext?.state === 'no_date') return ['Впишите, до какого числа продлили', btn('open', 'Вписать дату', `data-id="${p.id}" data-sec="app"`)];
         if (frro && x.ext?.state === 'new_visa') return [`Виза до ${day(x.ext.visa_end)}, продлевать больше нельзя: нужна новая`, ''];
+        if (x.late && x.alarm) return ['', ''];   // всё сказано крупно ниже
         if (x.late) return [label(r, r.issues.find(i => ISSUES[i][1])), btn('date-msg', 'Скопировать сообщение', `data-vid="${r.vaishnava_id}"`)];
         if (a?.status === 'draft' && (refusals(a).length || (frro && x.tour))) {
             const old = refusals(a)[0], why = [old ? `Отказ: ${old.remarks || 'причина не внесена'}` : 'Въезд по туристической визе', a.needs].filter(Boolean).join('. '), trips = btn('trips', 'Въезд и билет', `data-vid="${x.vid}"`);
@@ -279,7 +304,7 @@ const Visas = (() => {
         const on = S.open.has(x.key), [text, button] = nextHtml(x);
         const sub = [x.p && ![x.name, 'Без имени'].includes(latin(x.p)) ? latin(x.p) : '', x.r?.category, x.archived ? 'в архиве' : ''].filter(Boolean).join(' · ');
         const ini = x.name.split(/\s+/).filter(w => /^[A-ZА-ЯЁ]/i.test(w) && !/^(д|дд|дас|даси|деви)$/i.test(w)).slice(0, 2).map(w => w[0].toUpperCase()).join('');
-        return `<section class="vz-row vz-${STAGES[x.stage][1]} ${on ? 'vz-open' : ''}">
+        return `<section class="vz-row vz-${x.alarm ? `${x.alarm.c} vz-sosrow` : STAGES[x.stage][1]} ${on ? 'vz-open' : ''}">
             <div class="vz-head" data-act="toggle" data-key="${x.key}">
                 <button class="vz-chev" aria-expanded="${on}" aria-label="${e(x.name)}: ${on ? 'свернуть' : 'подробнее'}">${ico(CHEVRON)}</button>
                 <span class="vz-ava">${e(ini)}</span>
@@ -287,7 +312,7 @@ const Visas = (() => {
                 <div class="vz-apps">${statusHtml(x)}</div>
                 <div class="vz-limit text-sm">${limitHtml(x)}</div>
                 <div class="vz-next"><span class="text-sm">${e(text)}</span>${button}</div>
-            </div>${on ? treeHtml(x) : ''}</section>`;
+            </div>${x.alarm ? alarmHtml(x) : ''}${on ? treeHtml(x) : ''}</section>`;
     }
 
     // ---------- Ветки ----------
@@ -371,7 +396,7 @@ const Visas = (() => {
     function stayLeaves(x) {
         const { p, r, vid } = x, out = [], form = S.entries.find(f => f.vaishnava_id === vid);   // последняя Form III
         if (r) {
-            const n = r.limit_on ? left(r.limit_on) : null, lateC = n === null ? 'gray' : n < 0 ? 'red' : n <= 30 ? 'amber' : 'green';
+            const n = r.limit_on ? left(r.limit_on) : null, lateC = n === null ? 'gray' : n < 0 ? (guess(r) ? 'amber' : 'red') : n <= 30 ? 'amber' : 'green';
             out.push(leaf(lateC, `Крайний день ${n === null ? 'неизвестен' : day(r.limit_on)}`, n === null ? 'внесите срок визы' : `${WHY[r.limit_why]}${guess(r) ? ' или раньше: дата въезда не внесена' : ''}, ${n >= 0 ? `осталось ${days(n)}` : `прошло ${days(-n)}`}`));
             if (x.tour || r.entry_exact) out.push(leaf(r.entry_exact ? 'green' : 'amber', r.entry_exact ? `Въезд в Индию ${day(r.entry_on)}` : 'Дата въезда в Индию не внесена',
                 [r.entry_exact ? (x.tour && !/tourist|e-?tv/i.test(`${S.f3[vid]?.visa_type || ''} ${S.f3[vid]?.visa_subtype || ''}`) ? 'по туристической визе, не по той, что в Form III' : '') : `считаем от заезда к нам ${day(r.entry_on)}`, !r.entry_exact && form?.arrived_from ? `в Form III: ${day(form.arrival_date)}, откуда ${e(form.arrived_from)}` : '',

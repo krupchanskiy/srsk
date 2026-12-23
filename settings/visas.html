@@ -19,7 +19,13 @@
         .vz-red { --c: #dc2626; --bg: #fef2f2; --tx: #b91c1c; } .vz-blue { --c: #2563eb; --bg: #eff6ff; --tx: #1d4ed8; }
         .vz-amber { --c: #f59e0b; --bg: #fffbeb; --tx: #92400e; } .vz-green { --c: #10b981; --bg: #ecfdf5; --tx: #047857; }
         .vz-violet { --c: #8b5cf6; --bg: #f5f3ff; --tx: #6d28d9; } .vz-gray { --c: #9ca3af; --bg: #f3f4f6; --tx: #4b5563; }
+        .vz-orange { --c: #ea580c; --bg: #fff7ed; --tx: #9a3412; }
         .vz-text { color: var(--tx); }
+        /* Беда со сроком: плашка сверху и крупная строка у человека (ВГ 23.12) */
+        .vz-sos { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 16px 20px; margin-bottom: 16px; border-radius: 14px; background: #b91c1c; color: #fff; }
+        .vz-sos strong, .vz-alarm strong { display: block; font-size: 22px; line-height: 1.25; font-weight: 700; } .vz-sos span, .vz-alarm span { font-size: 14px; }
+        .vz-alarm { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 4px 16px 14px 90px; color: var(--tx); }
+        .vz-solid, .vz-solid:hover { background: var(--tx); border-color: var(--tx); color: #fff; }
         .vz-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--c); flex: none; }
         .vz-tiles { display: grid; grid-template-columns: repeat(7, 1fr); gap: 12px; }
         .vz-tile { display: flex; flex-direction: column; align-items: flex-start; padding: 12px 16px; border-radius: 14px; background: #fff; border: 2px solid transparent; border-top: 4px solid var(--c); font-size: 14px; text-align: left; transition: box-shadow .15s; }
@@ -36,6 +42,7 @@
         .vz-group { display: flex; align-items: center; gap: 8px; font-weight: 600; margin: 22px 0 8px; }
         .vz-list { display: grid; gap: 8px; }
         .vz-row { background: linear-gradient(90deg, var(--bg), #fff 65%); border-radius: 14px; border-left: 5px solid var(--c); box-shadow: 0 1px 2px rgb(0 0 0 / .06); overflow: hidden; }
+        .vz-sosrow { background: var(--bg); border: 2px solid var(--c); border-left-width: 8px; }
         .vz-open { box-shadow: 0 6px 20px rgb(0 0 0 / .1); }
         .vz-head { display: grid; grid-template-columns: 24px 40px minmax(170px, 1fr) 210px 135px minmax(330px, 1.9fr); align-items: center; gap: 12px; padding: 10px 14px; cursor: pointer; }
         .vz-head:hover { background: rgb(0 0 0 / .025); }
@@ -61,6 +68,7 @@
         @media (max-width: 640px) {
             .vz-kinds { display: flex; } .vz-kinds button { flex: 1; padding: 8px 6px; font-size: 14px; }
             .vz-tiles { grid-template-columns: repeat(6, 1fr); gap: 8px; } .vz-tile { grid-column: span 2; padding: 8px 10px; font-size: 13px; } .vz-num { font-size: 22px; }
+            .vz-alarm { padding-left: 16px; } .vz-sos strong, .vz-alarm strong { font-size: 19px; }
             .vz-head { grid-template-columns: 24px 1fr auto; gap: 8px; } .vz-ava { display: none; } .vz-apps, .vz-next { grid-column: 2 / -1; } .vz-limit { grid-column: 3; max-width: 120px; }
         }
     </style>
@@ -111,9 +119,9 @@
 <script src="../js/cache.js?v=2"></script>
 <script src="../js/utils.js?v=23"></script>
 <script src="../js/date-utils.js?v=5"></script>
-<script src="../js/layout.js?v=145"></script>
+<script src="../js/layout.js?v=146"></script>
 <script src="../js/visa-common.js?v=2"></script>
-<script src="../js/pages/visas.js?v=12"></script>
+<script src="../js/pages/visas.js?v=13"></script>
 <script>
     async function init() {
         await Layout.init({ module: 'admin', menuId: 'fin_visas', itemId: 'fin_visas' });

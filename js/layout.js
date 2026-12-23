@@ -1736,17 +1736,18 @@ async function initLayout(page = { module: null, menuId: 'kitchen', itemId: null
 
     // Обновляем бейдж неподтверждённых предоплат (в фоне, не блокирует рендер)
     if (currentModule === 'crm') { refreshPrepaymentsBadge(); refreshTasksBadge(); }
-    if (['admin', 'finance'].includes(currentModule) && window.currentUser?.is_superuser) showVisaReminder();
+    const home = /^\/(index\.html)?$/.test(location.pathname);
+    if ((home || ['admin', 'finance'].includes(currentModule)) && window.currentUser?.is_superuser) showVisaReminder(home);
 
     return { db, currentLang, currentLocation, currentModule, locations };
 }
 
 /** Управление и Финансы: заявки e-FRRO ждут ответа (950), сроки виз и паспортов у команды и волонтёров (952) — ВГ 22.12 */
-async function showVisaReminder() {
+async function showVisaReminder(home) {
     if (location.pathname.includes('/settings/visas')) return;   // там свой список
     const now = new Date(), iso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     const [apps, dates, again, ext] = await Promise.all([
-        db.from('visa_applications').select('last_checked_at, visa_people(data)').eq('kind', 'registration').in('status', ['submitted', 'action']),
+        db.from('visa_applications').select('last_checked_at, ext_no, visa_people(data, vaishnava_id)').eq('kind', 'registration').in('status', ['submitted', 'action']),
         db.rpc('visa_deadlines'),
         // отказ, срок ожидания прошёл — пора вписать новый въезд и подать заново (958)
         db.from('visa_applications').select('visa_people(data)').eq('kind', 'registration').eq('status', 'draft').lte('wait_until', iso),
@@ -1759,9 +1760,17 @@ async function showVisaReminder() {
     const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - 2);   // не смотрели 3 дня (ВГ 23.12)
     const due = apps.data.filter(a => !a.last_checked_at || new Date(a.last_checked_at) < start);
     const urgent = ['visa_over', 'visa_soon', 'stay_over', 'flight_over', 'passport_over', 'reg_soon'];
-    const late = dates.data.filter(r => r.issues.some(i => urgent.includes(i)));
+    // Срок прошёл — красным и крупно, везде и на главной; въезд не записан или продление подано — жёлтым «проверить» (ВГ 23.12)
+    const waits = new Set(apps.data.filter(a => a.ext_no).map(a => a.visa_people?.vaishnava_id));
+    const past = r => r.issues.includes('visa_over'), ask = r => past(r) && ((r.tourist && !r.entry_exact && r.limit_why !== 'visa') || waits.has(r.vaishnava_id));
+    const check = dates.data.filter(ask), over = dates.data.filter(r => !ask(r) && (past(r) || r.issues.includes('passport_over')));
+    const late = dates.data.filter(r => !check.includes(r) && !over.includes(r) && r.issues.some(i => urgent.includes(i)));
+    const esc = l => escapeHtml(l.map(r => r.who).join(', ')), link = '/settings/visas.html?tab=dates';
+    const alarm = (over.length ? `<a href="${link}" role="alert" class="block mb-4 rounded-xl px-5 py-4" style="background:#b91c1c;color:#fff"><strong class="block" style="font-size:22px;line-height:1.25">СРОК ПРОШЁЛ: ${esc(over)}</strong><span class="text-sm">Виза, пребывание или паспорт просрочены. Действовать сегодня, открыть «Визы»</span></a>` : '') +
+        (check.length ? `<a href="${link}" class="block mb-4 rounded-xl px-5 py-3" style="background:#fffbeb;border:2px solid #f59e0b;color:#92400e"><strong class="block text-lg">Срочно проверить срок в Индии: ${esc(check)}</strong><span class="text-sm">Срок по расчёту прошёл, но въезд не записан или продление на рассмотрении</span></a>` : '');
+    if (home) { main.insertAdjacentHTML('afterbegin', alarm); return; }   // на главной — только беда
     const bar = (href, text, names) => `<a href="${href}" class="alert alert-warning mb-4 text-sm flex"><span>⚠ ${text}: ${escapeHtml(names.filter(Boolean).join(', '))}</span></a>`;
-    main.insertAdjacentHTML('afterbegin',
+    main.insertAdjacentHTML('afterbegin', alarm +
         (late.length ? bar('../settings/visas.html?tab=dates', 'Сроки виз и паспортов', late.map(r => r.who)) : '') +
         (due.length ? bar('../settings/visas.html?tab=check', 'Проверить статус на e-FRRO', due.map(a => a.visa_people?.data?.surname)) : '') +
         (again.data.length ? bar('../settings/visas.html?tab=again', 'Подать в e-FRRO заново', again.data.map(a => a.visa_people?.data?.surname)) : '') +
