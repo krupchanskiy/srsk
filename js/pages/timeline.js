@@ -1302,15 +1302,19 @@ function warnNoServes(categoryId, ids) {
         Layout.showNotification(tf('timeline_serves_empty', 'Не отмечены ретриты волонтёра — его питание не попадёт в ретриты, в Себестоимости будет ⚠'), 'warning');
 }
 
-// Человек не выбран, но имя вписано — подсказка, что заведём черновую карточку
+// Человек не выбран, но имя вписано: есть похожие в справочнике — просим выбрать,
+// нет никого — предупреждаем, что заведём черновую карточку
 function updateBookingNewPersonHint() {
     const hint = document.getElementById('bookingNewPersonHint');
     if (!hint) return;
     const chosen = document.getElementById('bookingVaishnavId')?.value;
     const typed = document.getElementById('bookingVaishnavSearch')?.value.trim();
-    hint.textContent = !chosen && typed
-        ? tf('timeline_new_person_hint', 'Нет в справочнике — при сохранении будет заведена черновая карточка «{name}»').replace('{name}', typed)
-        : '';
+    const found = !chosen && typed ? findPeople(typed) : [];
+    if (chosen || !typed) hint.textContent = '';
+    else if (found.length) {
+        const names = found.slice(0, 3).map(v => getVaishnavFullName(v)).join(', ') + (found.length > 3 ? '…' : '');
+        hint.textContent = tf('timeline_person_in_directory', 'Есть в справочнике: {names} — выберите из списка').replace('{names}', () => names);
+    } else hint.textContent = tf('timeline_new_person_hint', 'Нет в справочнике — при сохранении будет заведена черновая карточка «{name}»').replace('{name}', () => typed);
     hint.classList.toggle('hidden', !hint.textContent);
 }
 
@@ -1426,8 +1430,8 @@ async function saveBookingEdit(form) {
         Layout.showNotification(tf('timeline_department_required', 'Выберите департамент: у волонтёра и команды он обязателен'), 'error');
         return;
     }
-    let vaishnavaId = form.vaishnava_id?.value || null;
     const typedName = document.getElementById('bookingVaishnavSearch')?.value.trim() || '';
+    let vaishnavaId = form.vaishnava_id?.value || soleSamePersonId(typedName);
     if (staff && !vaishnavaId && !typedName) {
         Layout.showNotification(tf('timeline_person_required', 'Укажите человека: выберите из справочника или впишите имя — заведём черновую карточку'), 'error');
         return;
@@ -1505,6 +1509,32 @@ async function saveBookingEdit(form) {
 }
 
 // ===== Поиск вайшнавов =====
+// Регистр, «ё», дефисы и лишние пробелы не важны: «нитья виласини» находит «Нитья-виласини»
+const personKey = s => (s || '').toLowerCase().replace(/ё/g, 'е').replace(/[\s\-–—]+/g, ' ').trim();
+
+function findPeople(query) {
+    const q = personKey(query);
+    if (!q) return [];
+    const phone = query.trim().toLowerCase();
+    return vaishnavas.filter(v => personKey(getVaishnavFullName(v)).includes(q) || (v.phone || '').toLowerCase().includes(phone));
+}
+
+// Карточки, у которых вписанное имя совпало целиком: духовное, гражданское или полное
+function samePeople(typed) {
+    const q = personKey(typed);
+    if (!q) return [];
+    return vaishnavas.filter(v => [v.spiritual_name, `${v.first_name || ''} ${v.last_name || ''}`, getVaishnavFullName(v)]
+        .some(name => personKey(name) === q));
+}
+
+// Имя вписали целиком, но из списка не выбрали: карточка одна — это она и есть (ВГ 23.12).
+// Одно слово («Анна») — слишком мало, чтобы решать за человека
+function soleSamePersonId(typed) {
+    if (!personKey(typed).includes(' ')) return null;
+    const same = samePeople(typed);
+    return same.length === 1 ? same[0].id : null;
+}
+
 function searchVaishnavas(query) {
     const suggestionsEl = document.getElementById('vaishnavaSuggestions');
     if (!query || query.length < 2) {
@@ -1512,12 +1542,7 @@ function searchVaishnavas(query) {
         return;
     }
 
-    const q = query.toLowerCase();
-    const matches = vaishnavas.filter(v => {
-        const name = getVaishnavFullName(v).toLowerCase();
-        const phone = (v.phone || '').toLowerCase();
-        return name.includes(q) || phone.includes(q);
-    }).slice(0, 10);
+    const matches = findPeople(query).slice(0, 10);
 
     if (matches.length === 0) {
         suggestionsEl.innerHTML = `<div class="p-3 text-gray-500 text-sm">${t('timeline_not_found')}</div>`;
@@ -1531,6 +1556,17 @@ function searchVaishnavas(query) {
         }).join('');
     }
     suggestionsEl.classList.remove('hidden');
+}
+
+// Имя правят руками — прежний выбор снимаем, иначе заселим того, кого выбрали раньше
+function onCheckinVaishnavInput(value) {
+    const idEl = document.getElementById('checkinVaishnavId');
+    if (idEl.value) {
+        idEl.value = '';
+        document.getElementById('guestFields').classList.remove('hidden');
+        updateCheckinDest();
+    }
+    searchVaishnavas(value);
 }
 
 function showVaishnavaSuggestions() {
@@ -2006,12 +2042,7 @@ function searchBookingVaishnavas(query) {
         suggestionsEl.classList.add('hidden');
         return;
     }
-    const q = query.toLowerCase();
-    const matches = vaishnavas.filter(v => {
-        const name = getVaishnavFullName(v).toLowerCase();
-        const phone = (v.phone || '').toLowerCase();
-        return name.includes(q) || phone.includes(q);
-    }).slice(0, 10);
+    const matches = findPeople(query).slice(0, 10);
 
     if (matches.length === 0) {
         suggestionsEl.innerHTML = `<div class="p-3 text-gray-500 text-sm">${t('timeline_not_found')}</div>`;
@@ -2021,6 +2052,26 @@ function searchBookingVaishnavas(query) {
         ).join('');
     }
     suggestionsEl.classList.remove('hidden');
+}
+
+// Имя правят руками — прежний выбор снимаем, иначе бронь запишется на того, кого выбрали раньше
+function onBookingVaishnavInput(value) {
+    const idEl = document.getElementById('bookingVaishnavId');
+    if (idEl.value) {
+        const contact = document.getElementById('bookingForm').contact_name;
+        const prev = vaishnavas.find(v => v.id === idEl.value);
+        if (prev && contact.value === getVaishnavName(prev)) contact.value = '';
+        idEl.value = '';
+    }
+    searchBookingVaishnavas(value);
+    updateBookingNewPersonHint();
+}
+
+// Ушли из поля, вписав имя целиком, — выбираем карточку сами
+function onBookingVaishnavChange(value) {
+    if (document.getElementById('bookingVaishnavId').value) return;
+    const id = soleSamePersonId(value);
+    if (id) selectBookingVaishnava(id);
 }
 
 function selectBookingVaishnava(id) {
@@ -2100,6 +2151,8 @@ function clearBookingVaishnavSelection() {
     updateBookingNewPersonHint();
 }
 
+// Щелчок по списку не уводит из поля — иначе раньше него сработает автовыбор по имени
+document.getElementById('bookingVaishnavaSuggestions')?.addEventListener('mousedown', ev => ev.preventDefault());
 document.getElementById('bookingVaishnavaSuggestions')?.addEventListener('click', ev => {
     const el = ev.target.closest('[data-action="select-booking-vaishnava"]');
     if (el) selectBookingVaishnava(el.dataset.id);
@@ -2164,13 +2217,14 @@ function syncBookingBeds() {
 // Люди брони по порядку мест: первый — из поля «Вайшнав», дальше — добавленные строки
 function bookingPeople() {
     const form = document.getElementById('bookingForm');
+    const mainName = document.getElementById('bookingVaishnavSearch')?.value.trim() || '';
     const people = [{
-        id: document.getElementById('bookingVaishnavId')?.value || null,
-        name: document.getElementById('bookingVaishnavSearch')?.value.trim() || ''
+        id: document.getElementById('bookingVaishnavId')?.value || soleSamePersonId(mainName),
+        name: mainName
     }];
     document.querySelectorAll('#bookingExtraPeople [data-person-row]').forEach(row => {
-        const id = row.querySelector('[data-role="id"]').value || null;
         const name = row.querySelector('[data-role="name"]').value.trim();
+        const id = row.querySelector('[data-role="id"]').value || soleSamePersonId(name);
         const check_in = row.querySelector('[data-role="in"]').value || null;
         const check_out = row.querySelector('[data-role="out"]').value || null;
         const times = ArrivalTime.toPlace(row.querySelector('[data-role="arrTime"]'), row.querySelector('[data-role="depTime"]'));
@@ -2209,7 +2263,10 @@ function resetCheckinPeople(show) {
 
 function checkinExtraPeople() {
     return [...document.querySelectorAll('#checkinExtraPeople [data-person-row]')]
-        .map(row => ({ id: row.querySelector('[data-role="id"]').value || null, name: row.querySelector('[data-role="name"]').value.trim() }))
+        .map(row => {
+            const name = row.querySelector('[data-role="name"]').value.trim();
+            return { id: row.querySelector('[data-role="id"]').value || soleSamePersonId(name), name };
+        })
         .filter(p => p.id || p.name);
 }
 
@@ -2223,10 +2280,9 @@ function checkinExtraPeople() {
         if (!row || ev.target.dataset.role !== 'name') return;
         row.querySelector('[data-role="id"]').value = '';
         const sug = row.querySelector('[data-role="suggestions"]');
-        const q = ev.target.value.trim().toLowerCase();
+        const q = ev.target.value.trim();
         if (q.length < 2) { sug.classList.add('hidden'); return; }
-        const matches = vaishnavas.filter(v =>
-            getVaishnavFullName(v).toLowerCase().includes(q) || (v.phone || '').toLowerCase().includes(q)).slice(0, 10);
+        const matches = findPeople(q).slice(0, 10);
         sug.innerHTML = matches.length
             ? matches.map(v => `<div class="p-2 hover:bg-base-200 cursor-pointer" data-action="select-booking-person" data-id="${v.id}">${e(getVaishnavFullName(v))}</div>`).join('')
             : `<div class="p-3 text-gray-500 text-sm">${e(tf('timeline_not_found_new_name', 'Нет в справочнике — сохраним просто имя'))}</div>`;
@@ -2612,6 +2668,13 @@ async function ensurePerson(vaishnavaId, typedName, service, categoryId, extra =
             if (error) console.error('service:', error);
         }
         return vaishnavaId;
+    }
+    // Такое имя уже есть — вторую карточку не заводим
+    const same = samePeople(typedName);
+    if (same.length) {
+        Layout.showNotification(tf('timeline_person_same_name', 'Уже есть в справочнике: {names}. Выберите человека из списка. Если это другой человек — допишите к имени отличие')
+            .replace('{names}', () => same.map(v => getVaishnavFullName(v)).join(', ')), 'error');
+        return null;
     }
     const status = !isStaffCategory(categoryId) ? 'guest'
         : categories.find(c => c.id === categoryId)?.slug === 'team' ? 'team' : 'volunteer';
