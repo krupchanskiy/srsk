@@ -3,7 +3,7 @@
 // (требование ВГ 22.12: шаг за шагом переносить анкету на портал). Видят только суперпользователи.
 // Стандартные ответы ШРСК лежат в базе (visa_defaults): поле пустое → берётся стандартное.
 const Visas = (() => {
-    const { STEPS, EXTRA, FORMS, ISSUES, LIMIT, prepare, kb } = VisaCommon;
+    const { STEPS, EXTRA, FORMS, ISSUES, LIMIT, prepare, fileName, kb } = VisaCommon;
     const e = s => Layout.escapeHtml(s == null ? '' : String(s));
     const $ = id => document.getElementById(id);
     const PORTAL = 'https://indianfrro.gov.in/efrro/sessions/user-login';
@@ -14,7 +14,7 @@ const Visas = (() => {
         .filter(([k, , , o]) => k[0] !== '_' && o.t !== 'file' && !known.has(k))
         .map(([k, ru, en, o]) => [k, en || ru, en ? ru : '', { date: o.t === 'date', long: o.t === 'rows' }]) };
     // Файлы, которые приходят с анкетой на визу и порталу FRRO не нужны
-    const VISA_DOCS = [{ type: 'education', ru: 'Диплом' }, { type: 'invitation', ru: 'Приглашение' }];
+    const VISA_DOCS = [{ type: 'invitation', ru: 'Приглашение', own: 1 }, { type: 'contract', ru: 'Контракт', own: 1 }, { type: 'education', ru: 'Диплом' }];
     // Чего не хватает для подачи: по обязательным вопросам, развилки не считаем
     const FRRO_NEED = STEPS.flatMap(s => s.fields).filter(f => f[3].req).map(f => f[0]);
     const VISA_NEED = FORMS.visa.sections.flatMap(([, list]) => list).filter(([k, , , o]) => k[0] !== '_' && o.req && !o.show && o.t !== 'file').map(f => f[0]);
@@ -107,6 +107,14 @@ const Visas = (() => {
     const missing = p => ALL.filter(f => f[3].req && !val(p, f[0]));
     const cyrillic = p => STEPS.flatMap(s => s.fields).filter(f => /[а-яё]/i.test(p.data[f[0]] || ''));
     const noDocs = p => DOCS.filter(d => !d.optional && !filesOf(p, d).length);
+    // По E2 (раньше E3) у каждого свои приглашение и контракт, храним оба (ВГ 23.12)
+    const isWork = p => /EMPLOY/i.test(S.f3[p.vaishnava_id]?.visa_type || p.data.visa_type || '');
+    const noOwn = p => isWork(p) ? VISA_DOCS.filter(d => d.own && !filesOf(p, d).length) : [];
+    // Обязательные файлы, которые человек обещал дослать и ещё не прислал (ВГ 23.12)
+    const owed = p => (p.data.files_later || '').split(',').filter(k => k && !S.files.some(f => f.person_id === p.id && f.doc_type === k));
+    const OWED = { photo: 'фото', passport_visa: 'паспорта и визы' };
+    const owedText = p => `Нет ${owed(p).map(k => OWED[k] || k).join(', ')}`;
+    const filesMessage = p => `Харе Кришна! Примите, пожалуйста, мои поклоны.\n\n📎 К вашей анкете не хватает файлов\n${FORMS[p.form_kind || 'registration'].sections.flatMap(s => s[1]).filter(f => owed(p).includes(f[0])).map(f => `• ${f[1].toLowerCase()}${f[3].hint ? `: ${f[3].hint}` : ''}`).join('\n')}\n\nПришлите, пожалуйста, сюда как файл, а не как фото: так не портится качество.`;
     const today = () => DateUtils.toISO(new Date());
     const waiting = a => a && (a.status === 'submitted' || a.status === 'action');
     const CHECK_DAYS = 3;   // раз в 3 дня пора смотреть портал (ВГ 23.12); так же в плашке layout.js
@@ -283,6 +291,7 @@ const Visas = (() => {
             if (a.wait_until > today() && !(r?.entry_exact && r.entry_on > DateUtils.toISO(new Date(a.created_at)))) return [`${why}. Подавать с ${day(a.wait_until)}`, btn('open', 'К анкете', `data-id="${p.id}" data-sec="form"`)];
             if (old) return ['Можно подавать заново', btn('open', 'К анкете', `data-id="${p.id}" data-sec="${frro ? 'form' : 'visa'}"`, 'btn-primary')];
         }
+        if (a?.status === 'draft' && owed(p).length) return [owedText(p), btn('files-msg', 'Скопировать сообщение', `data-id="${p.id}"`)];
         if (a?.status === 'draft') {
             const n = frro ? missing(p).length : VISA_NEED.filter(k => !val(p, k)).length;
             return [n ? `Не заполнено: ${n}` : 'Можно подавать', btn('open', 'К анкете', `data-id="${p.id}" data-sec="${frro ? 'form' : 'visa'}"`)];
@@ -390,6 +399,7 @@ const Visas = (() => {
         const f = S.f3[x.vid] || {}, type = f.visa_type || p?.data.visa_type, sub = f.visa_type ? f.visa_subtype : p?.data.visa_subtype, num = f.visa_number || p?.data.visa_number, to = x.r?.visa_expiry || x.limit;
         out.push(leaf(!to ? 'gray' : left(to) < 0 ? (x.r ? 'red' : 'gray') : left(to) <= 30 ? 'amber' : 'green', 'Виза в паспорте',
             [type ? e(`${type} ${sub || ''}`.trim()) : 'тип неизвестен', num ? `номер ${e(num)}` : '', to ? `до ${day(to)}` : 'срок неизвестен'].filter(Boolean).join(' · ')));
+        if (p && isWork(p)) { const no = noOwn(p); out.push(leaf(no.length ? 'amber' : 'green', 'Приглашение и контракт', no.length ? `нет: ${no.map(d => d.ru.toLowerCase()).join(', ')}` : 'загружены', small('open', 'К документам', `data-id="${p.id}" data-sec="visadocs"`))); }
         return out;
     }
 
@@ -459,6 +469,7 @@ const Visas = (() => {
     function docsHtml(p) {
         return `<details id="sec-docs" class="bg-base-100 rounded-lg" open>
             <summary class="p-4 cursor-pointer font-semibold">7. Upload Documents <span class="font-normal opacity-70">— документы в порядке портала</span></summary>
+            ${owed(p).length ? `<div class="mx-4 mb-2 flex flex-wrap items-center gap-2 text-sm text-error">⚠ ${e(owedText(p))}<button class="btn btn-xs btn-outline" data-act="files-msg" data-id="${p.id}">Скопировать сообщение</button></div>` : ''}
             <div class="px-4 pb-4 divide-y divide-base-200">${DOCS.map(d => {
                 const list = filesOf(p, d);
                 return `<div class="py-2 grid sm:grid-cols-[260px_1fr_auto] gap-2 items-start">
@@ -468,8 +479,8 @@ const Visas = (() => {
             }).join('')}</div></details>`;
     }
 
-    const visaDocsHtml = p => `<div class="bg-base-100 rounded-lg p-4"><div class="font-semibold">Документы для визы</div>${VISA_DOCS.map(d =>
-        `<div class="py-2 grid sm:grid-cols-[260px_1fr_auto] gap-2"><div class="text-sm">${d.ru}</div><div>${filesOf(p, d).map(fileHtml).join('') || '<span class="text-sm opacity-70">нет файла</span>'}</div>${uploadBtn(d)}</div>`).join('')}</div>`;
+    const visaDocsHtml = p => `<div id="sec-visadocs" class="bg-base-100 rounded-lg p-4"><div class="font-semibold">Документы для визы</div>${VISA_DOCS.map(d =>
+        `<div class="py-2 grid sm:grid-cols-[260px_1fr_auto] gap-2"><div class="text-sm">${d.ru}</div><div>${filesOf(p, d).map(fileHtml).join('') || `<span class="text-sm ${d.own && isWork(p) ? 'text-error' : 'opacity-70'}">${d.own && isWork(p) ? '⚠ ' : ''}нет файла</span>`}</div>${uploadBtn(d)}</div>`).join('')}</div>`;
 
     function appHtml(p) {
         const steps = stepsOf(p.id), a = steps.find(x => x.id === S.app) || steps[0], next = extOf(p);
@@ -933,13 +944,14 @@ ${kind === 'visa' ? '• загранпаспорт и внутренний па
             const out = await prepare(files, type);
             for (const [i, blob] of out.entries()) {
                 const ext = type === 'photo' ? 'jpg' : 'pdf';
-                const n = S.files.filter(f => f.doc_type === type && f.person_id === (p?.id || null)).length + i + 1;
-                const who = p ? norm(p.data.surname).replace(/[^A-Z]/g, '') || 'PERSON' : 'SRSK';
+                // второй файл того же вида за день — с номером
+                const data = p && Object.fromEntries(['surname', 'given_name'].map(k => [k, val(p, k)]));
+                let n = i + 1; while (S.files.some(f => f.file_name === fileName(data, type, ext, n))) n++;
                 const path = `${p?.id || 'common'}/${crypto.randomUUID()}.${ext}`;
                 const up = await Layout.db.storage.from('visa-files').upload(path, blob, { contentType: ext === 'jpg' ? 'image/jpeg' : 'application/pdf' });
                 if (up.error) throw up.error;
                 const ins = await Layout.db.from('visa_files').insert({ person_id: p?.id || null, doc_type: type, application_id: input.dataset.forApp || null,
-                    file_name: `${who}_${type}${n > 1 ? '_' + n : ''}.${ext}`, storage_path: path, size_bytes: blob.size });
+                    file_name: fileName(data, type, ext, n), storage_path: path, size_bytes: blob.size });
                 if (ins.error) { await Layout.db.storage.from('visa-files').remove([path]); throw ins.error; }
             }
             Layout.showNotification(`Загружено: ${out.map(b => kb(b.size)).join(', ')}`, 'success');
@@ -1077,6 +1089,7 @@ ${kind === 'visa' ? '• загранпаспорт и внутренний па
             }); break;
             case 'date-msg': copy(dateMessage(S.dates.find(r => r.vaishnava_id === b.dataset.vid))); break;
             case 'trips': openTrips(b.dataset.vid); break;
+            case 'files-msg': copy(filesMessage(p)); break;
             case 'form-link': copy(formUrl(b.dataset.kind)); break;
             case 'form-msg': copy(formMessage(b.dataset.kind)); break;
             case 'form-code':

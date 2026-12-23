@@ -1,6 +1,7 @@
 // ==================== fin-cleanup ====================
 // Фоновая чистка непривязанных файлов finance-files старше 24ч
-// (ТЗ 4.13 / Guide 13.2). Вызывается pg_cron'ом (миграция 199)
+// (ТЗ 4.13 / Guide 13.2) и файлов анкет «Визы», которые загрузили,
+// но анкету за 2 дня не отправили (миграция 965). Вызывается pg_cron'ом (миграция 199)
 // с заголовком x-cleanup-key; секрет живёт только в vault —
 // функция сверяет его через RPC fin_private_cleanup_secret.
 // Deploy: mcp deploy_edge_function / supabase functions deploy
@@ -22,30 +23,28 @@ Deno.serve(async (req) => {
     });
   }
 
-  // кандидаты: файлы старше суток без строки fin_attachments
-  const { data: files, error } = await supa.rpc("fin_private_unbound_files");
-  if (error) {
-    return new Response(JSON.stringify({ ok: false, error: error.message }), {
-      status: 500,
-      headers: { "Content-Type": "application/json" },
-    });
-  }
-
-  let removed = 0;
-  const names = (files ?? []).map((f: { name: string }) => f.name);
-  for (let i = 0; i < names.length; i += 100) {
-    const batch = names.slice(i, i + 100);
-    const { error: delErr } = await supa.storage.from("finance-files").remove(batch);
-    if (delErr) {
-      return new Response(
-        JSON.stringify({ ok: false, error: delErr.message, removed }),
-        { status: 500, headers: { "Content-Type": "application/json" } },
-      );
+  // Хранилища по очереди: сбой в одном не мешает другому
+  const result: Record<string, unknown> = {};
+  let ok = true;
+  for (const [bucket, rpc] of [
+    ["finance-files", "fin_private_unbound_files"],
+    ["visa-files", "visa_private_unbound_files"],
+  ]) {
+    const { data: files, error } = await supa.rpc(rpc);
+    let failed = error?.message, removed = 0;
+    const names = (files ?? []).map((f: { name: string }) => f.name);
+    for (let i = 0; i < names.length && !failed; i += 100) {
+      const batch = names.slice(i, i + 100);
+      const { error: delErr } = await supa.storage.from(bucket).remove(batch);
+      if (delErr) failed = delErr.message;
+      else removed += batch.length;
     }
-    removed += batch.length;
+    if (failed) ok = false;
+    result[bucket] = { candidates: names.length, removed, ...(failed ? { error: failed } : {}) };
   }
 
-  return new Response(JSON.stringify({ ok: true, candidates: names.length, removed }), {
+  return new Response(JSON.stringify({ ok, ...result }), {
+    status: ok ? 200 : 500,
     headers: { "Content-Type": "application/json" },
   });
 });

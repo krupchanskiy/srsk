@@ -1,7 +1,7 @@
 // ==================== АНКЕТА ПО ССЫЛКЕ (миграция 951) ====================
 // Открывают люди без входа в ШРСК. Вопросы и ветки — VisaCommon.FORMS.
 (async () => {
-    const { FORMS, prepare, kb } = VisaCommon;
+    const { FORMS, prepare, fileName, kb } = VisaCommon;
     const kind = new URLSearchParams(location.search).get('f') === 'visa' ? 'visa' : 'registration';
     const form = FORMS[kind], code = location.hash.slice(1);
     const ALL = form.sections.flatMap(s => s[1]);
@@ -33,7 +33,8 @@
             `<label class="flex items-center gap-2 py-2 cursor-pointer"><input type="radio" class="radio" name="${id}" data-k="${k}" value="${x}" ${v === x ? 'checked' : ''}>${t}</label>`).join('')}</div>`;
         if (o.t === 'select') return `<select id="${id}" data-k="${k}" class="select select-bordered w-full"><option value="">Выберите</option>${o.opts.map(([x, t]) => `<option value="${e(x)}" ${v === x ? 'selected' : ''}>${e(t)}</option>`).join('')}</select>`;
         if (o.t === 'file') return `<input id="${id}" type="file" data-file="${k}" ${o.many ? 'multiple' : ''} accept="${k === 'photo' ? 'image/*' : 'image/*,application/pdf'}" class="file-input file-input-bordered w-full">
-            <div class="text-sm mt-1" data-files="${k}">${fileList(k)}</div>`;
+            <div class="text-sm mt-1" data-files="${k}">${fileList(k)}</div>
+            ${o.req ? `<label class="flex items-center gap-2 py-2 cursor-pointer text-sm"><input type="checkbox" class="checkbox checkbox-sm" data-later="${k}" ${D['_later_' + k] ? 'checked' : ''}>${e(o.later || 'Не получается прикрепить — пришлю позже')} Ванамали Гопалу в личку в Телеграме</label>` : ''}`;
         if (o.t === 'rows') return `<div class="space-y-3">${rowsOf(k).map((r, i) => `<div class="border border-base-300 rounded-lg p-3 grid sm:grid-cols-2 gap-2">
                 ${o.cols.map((c, j) => `<label class="text-sm">${e(c)}<input class="input input-bordered w-full uppercase" data-row="${k}" data-i="${i}" data-j="${j}" value="${e(r[j])}"></label>`).join('')}
                 ${rowsOf(k).length > 1 ? `<button type="button" class="btn btn-ghost btn-sm justify-self-start" data-del="${k}" data-i="${i}">Убрать</button>` : ''}</div>`).join('')}
@@ -67,9 +68,13 @@
             rows[t.dataset.i][t.dataset.j] = t.value; D[t.dataset.row] = rows;
         } else if (t.dataset.file) {
             files[t.dataset.file] = [...t.files]; delete uploaded[t.dataset.file];
+            if (t.files.length && D['_later_' + t.dataset.file]) { delete D['_later_' + t.dataset.file]; box.querySelector(`[data-later="${t.dataset.file}"]`).checked = false; }
             box.querySelector(`[data-files="${t.dataset.file}"]`).innerHTML = fileList(t.dataset.file);
+        } else if (t.dataset.later) {
+            const k = t.dataset.later;   // отметили «позже» — файл, который не открылся, больше не мешает отправить
+            D['_later_' + k] = t.checked ? 'Yes' : ''; delete files[k]; delete uploaded[k]; redraw(k);
         } else return;
-        const err = box.querySelector(`[data-err="${t.dataset.k || t.dataset.row || t.dataset.file}"]`);
+        const err = box.querySelector(`[data-err="${t.dataset.k || t.dataset.row || t.dataset.file || t.dataset.later}"]`);
         if (err) err.textContent = '';
         keep(); branches();
     });
@@ -84,8 +89,8 @@
 
     function check(f) {
         const [k, , , o] = f;
-        const v = o.t === 'rows' ? rowsText(f) : o.t === 'file' ? (files[k]?.length ? 'x' : '') : clean(D[k]);
-        if (!v) return o.req ? (o.t === 'yesno' || o.t === 'select' ? 'Выберите ответ' : o.t === 'file' ? 'Добавьте файл' : 'Заполните поле') : '';
+        const v = o.t === 'rows' ? rowsText(f) : o.t === 'file' ? (files[k]?.length || D['_later_' + k] ? 'x' : '') : clean(D[k]);
+        if (!v) return o.req ? (o.t === 'yesno' || o.t === 'select' ? 'Выберите ответ' : o.t === 'file' ? 'Добавьте файл или отметьте «пришлю позже»' : 'Заполните поле') : '';
         if (o.full && rowsOf(k).some(r => r.some(clean) && o.cols.some((c, j) => !clean(r[j])))) return 'Заполните строку до конца';
         if (!o.any && !['file', 'password'].includes(o.t) && /[а-яё]/i.test(v)) return 'Напишите латинскими буквами';
         if (o.t === 'email' && !/^\S+@\S+\.\S+$/.test(v)) return 'Проверьте почту';
@@ -119,25 +124,29 @@
             }
             if (data.email) data.email = data.email.toLowerCase();
             if (D._em_same === 'Yes') Object.assign(data, { em_address: data.home_address, em_city: data.home_city, em_country: data.home_country });
-            const who = data.surname.replace(/[^A-Z]/g, '') || 'PERSON';
+            const later = live.filter(x => x[3].t === 'file' && !files[x[0]]?.length && D['_later_' + x[0]]).map(x => x[0]);
+            if (later.length) data.files_later = later.join(',');
             for (const f of live.filter(x => x[3].t === 'file' && files[x[0]]?.length)) {
                 const k = f[0], type = f[3].upload || k;
                 if (uploaded[k]) continue;   // уже загружено прошлой попыткой
                 const done = [];
-                for (const [i, blob] of (await prepare(files[k], type)).entries()) {
+                const blobs = await prepare(files[k], type).catch(err => { throw new Error(err.message + (f[3].req ? '. Не получается — отметьте под файлом «пришлю позже»' : '')); });
+                for (const [i, blob] of blobs.entries()) {
                     const ext = type === 'photo' ? 'jpg' : 'pdf', path = `form/${code}/${id}/${crypto.randomUUID()}.${ext}`;
                     const up = await db.storage.from('visa-files').upload(path, blob, { contentType: ext === 'jpg' ? 'image/jpeg' : 'application/pdf' });
-                    if (up.error) throw new Error(`Файл «${f[1]}» не загрузился. Нажмите «Отправить» ещё раз`);
-                    done.push({ type, path, name: `${who}_${type}${i ? '_' + (i + 1) : ''}.${ext}` });
+                    if (up.error) throw new Error(`Файл «${f[1]}» не загрузился. Нажмите «Отправить» ещё раз${f[3].req ? ' или отметьте под файлом «пришлю позже»' : ''}`);
+                    done.push({ type, path, name: fileName(data, type, ext, i + 1) });
                 }
                 uploaded[k] = done;
             }
             const cabinet = D._cabinet === 'Yes';
             const { error } = await db.rpc('visa_form_submit', { p_code: code, p_kind: kind, p_id: id, p_data: data,
                 p_login: cabinet ? D._login : null, p_password: cabinet ? D._password : null, p_files: Object.values(uploaded).flat() });
+            if (/bad_file/.test(error?.message)) Object.keys(uploaded).forEach(k => delete uploaded[k]);   // вкладка ждала дольше 2 дней, файлы убраны — загрузятся заново
             if (error) throw new Error(/form_closed/.test(error.message) ? 'Ссылку закрыли. Попросите новую.' : 'Анкета не отправилась. Проверьте связь и нажмите «Отправить» ещё раз');
             sessionStorage.removeItem(DRAFT); D = {};
-            box.innerHTML = '<div class="alert alert-success mt-4">Анкета отправлена. Спасибо! Страницу можно закрыть.</div>';
+            box.innerHTML = '<div class="alert alert-success mt-4">Анкета отправлена. Спасибо! Страницу можно закрыть.</div>'
+                + (later.length ? '<p class="mt-4">Файлы, которых не было в анкете и которые вы ещё не присылали, отправьте Ванамали Гопалу в личку в Телеграме. Лучше как файл, а не как фото: так не портится качество.</p>' : '');
             scrollTo(0, 0);
         } catch (err) {
             errBox.textContent = err.message; btn.disabled = false; btn.textContent = 'Отправить';

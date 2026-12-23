@@ -118,6 +118,7 @@ const VisaCommon = (() => {
     // Вопрос: [ключ, по-русски, как на портале, { t: вид, req, hint, show: ответы → показывать ли, cols, upload }]
     // Ключ с «_» — только развилка внутри анкеты, в базу не уходит. Скрытое по ветке не спрашиваем и не отправляем.
     const YN = 'yesno';
+    const work = d => /EMPLOY/i.test(d.visa_type || '');   // приглашение и контракт — только для E2
     const is = (k, v) => d => d[k] === v;
     const yes = k => is(k, 'Yes');
     const NATION = [['Birth', 'По рождению'], ['Naturalization', 'Получено позже']];
@@ -205,8 +206,10 @@ const VisaCommon = (() => {
                 ['_with', 'С вами едет семья или спутники?', 'Accompanying Person', { t: YN, req: 1 }],
                 ['accompanying', 'Кто с вами', 'Accompanying Person Details', { t: 'rows', req: 1, show: yes('_with'), cols: ['Фамилия и имя', 'Номер паспорта', 'Кем приходится', 'Гражданство'] }]]],
             ['Документы', [
-                ['photo', 'Фото', 'Photo', { t: 'file', req: 1, hint: 'анфас, светлый фон, без обработки' }],
-                ['passport_visa', 'Паспорт и виза', 'Passport and Visa', { t: 'file', req: 1, many: 1, hint: 'разворот с фото, виза, штамп въезда — можно несколько файлов' }]]],
+                ['photo', 'Фото', 'Photo', { t: 'file', req: 1, hint: 'анфас, светлый фон, без обработки', later: 'Уже присылал(а) для визы или пришлю позже' }],
+                ['passport_visa', 'Паспорт и виза', 'Passport and Visa', { t: 'file', many: 1, hint: 'если скан есть под рукой. Если нет — принесите паспорт, отсканируем сами' }],
+                ['invitation', 'Приглашение', 'Invitation', { t: 'file', many: 1, show: work, hint: 'по которому получали визу, если есть под рукой' }],
+                ['contract', 'Контракт', 'Contract', { t: 'file', many: 1, show: work, hint: 'если есть под рукой' }]]],
             ['Кабинет e-FRRO', [
                 ['_cabinet', 'У вас уже есть кабинет на сайте e-FRRO?', '', { t: YN, req: 1, hint: 'если нет — ничего делать не нужно, мы оформим' }],
                 ['_login', 'Логин', 'Username', { any: 1, req: 1, show: yes('_cabinet') }],
@@ -363,6 +366,13 @@ const VisaCommon = (() => {
         throw new Error('Не уместилось в 1 МБ. Загрузите страницы несколькими файлами');
     }
 
+    // Имя файла сразу говорит, чей он, что это и когда пришёл (ВГ 23.12): MAKAROV_NIKITA_photo_2026-12-23.jpg
+    function fileName(data, type, ext, n = 1) {
+        const w = s => (s || '').toUpperCase().replace(/[^A-Z]+/g, '');
+        const who = [w(data?.surname), w(data?.given_name)].filter(Boolean).join('_') || 'PERSON';
+        return `${data ? who : 'SRSK'}_${type}_${new Date().toLocaleDateString('sv-SE')}${n > 1 ? '_' + n : ''}.${ext}`;
+    }
+
     // Файлы человека → то, что примет портал: фото JPG или PDF, каждый до 1 МБ
     async function prepare(files, type) {
         if (type === 'photo') return [await photoFile(files[0])];
@@ -373,5 +383,5 @@ const VisaCommon = (() => {
         return out;
     }
 
-    return { STEPS, EXTRA, FORMS, ISSUES, LIMIT, prepare, kb };
+    return { STEPS, EXTRA, FORMS, ISSUES, LIMIT, prepare, fileName, kb };
 })();
