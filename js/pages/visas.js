@@ -3,7 +3,7 @@
 // (требование ВГ 22.12: шаг за шагом переносить анкету на портал). Видят только суперпользователи.
 // Стандартные ответы ШРСК лежат в базе (visa_defaults): поле пустое → берётся стандартное.
 const Visas = (() => {
-    const { STEPS, EXTRA, FORMS, ISSUES, LIMIT, prepare, fileName, kb } = VisaCommon;
+    const { REGISTER, STEPS, EXTRA, FORMS, ISSUES, LIMIT, prepare, fileName, kb } = VisaCommon;
     const e = s => Layout.escapeHtml(s == null ? '' : String(s));
     const $ = id => document.getElementById(id);
     const PORTAL = 'https://indianfrro.gov.in/efrro/sessions/user-login';
@@ -113,10 +113,15 @@ const Visas = (() => {
     const isWork = p => /EMPLOY/i.test(S.f3[p.vaishnava_id]?.visa_type || p.data.visa_type || '');
     const noOwn = p => isWork(p) ? VISA_DOCS.filter(d => d.own && !filesOf(p, d).length) : [];
     // Обязательные файлы, которые человек обещал дослать и ещё не прислал (ВГ 23.12)
-    const owed = p => (p.data.files_later || '').split(',').filter(k => k && !S.files.some(f => f.person_id === p.id && f.doc_type === k));
-    const OWED = { photo: 'фото', passport_visa: 'паспорта и визы' };
+    const owedFiles = p => (p.data.files_later || '').split(',').filter(k => k && !S.files.some(f => f.person_id === p.id && f.doc_type === k));
+    // Анкету FRRO прислал, а на e-FRRO не зарегистрировался: без его логина не подать (ВГ 24.12)
+    const noLogin = p => p.form_kind === 'registration' && !p.portal_login && appOf(p.id)?.status === 'draft';
+    const owed = p => [...owedFiles(p), ...(noLogin(p) ? ['login'] : [])];
+    const OWED = { photo: 'фото', passport_visa: 'паспорта и визы', login: 'логина e-FRRO' };
     const owedText = p => `Нет ${owed(p).map(k => OWED[k] || k).join(', ')}`;
-    const filesMessage = p => `Харе Кришна! Примите, пожалуйста, мои поклоны.\n\n📎 К вашей анкете не хватает файлов\n${FORMS[p.form_kind || 'registration'].sections.flatMap(s => s[1]).filter(f => owed(p).includes(f[0])).map(f => `• ${f[1].toLowerCase()}${f[3].hint ? `: ${f[3].hint}` : ''}`).join('\n')}\n\nПришлите, пожалуйста, сюда как файл, а не как фото: так не портится качество.`;
+    const filesMessage = p => ['Харе Кришна! Примите, пожалуйста, мои поклоны.',
+        noLogin(p) && `🔑 Нужна ваша регистрация на сайте e-FRRO\n${REGISTER}\nВпишите свою почту, введите код с сайта, придумайте логин и пароль. Потом пришлите их, пожалуйста, мне лично. Без них мы не сможем подать заявку.`,
+        owedFiles(p).length && `📎 К вашей анкете не хватает файлов\n${owedFiles(p).map(k => [p.form_kind || 'registration', 'visa'].flatMap(x => FORMS[x].sections.flatMap(s => s[1])).find(f => f[0] === k)).filter(Boolean).map(f => `• ${f[1].toLowerCase()}${f[3].hint ? `: ${f[3].hint}` : ''}`).join('\n')}\n\nПришлите, пожалуйста, сюда как файл, а не как фото: так не портится качество.`].filter(Boolean).join('\n\n');
     const today = () => DateUtils.toISO(new Date());
     const waiting = a => a && (a.status === 'submitted' || a.status === 'action');
     const CHECK_DAYS = 3;   // раз в 3 дня пора смотреть портал (ВГ 23.12); так же в плашке layout.js
@@ -222,6 +227,9 @@ const Visas = (() => {
             title: rest < 0 ? 'Срок регистрации FRRO прошёл' : rest ? `Подать на регистрацию FRRO: осталось ${days(rest)}` : 'Подать на регистрацию FRRO: сегодня последний день',
             text: `${r.entry_exact ? 'Въехал' : 'Заселился'} ${day(r.entry_on)}, прошло ${days(n)}. Подать до ${day(by)}${r.entry_exact ? '' : '. Въезд не записан: он мог быть раньше'}${r.issues.includes('no_type') ? '. Тип визы неизвестен: если туристическая, отметьте это, регистрация не нужна' : ''}` };
     }
+    // Тип визы неизвестен — не гадаем: спросить, до срока регистрации (ВГ 24.12, 976)
+    const typeAlarm = r => ({ rank: 2.5, c: 'amber', type: 1, title: 'Узнать тип визы',
+        text: `Заселился ${day(r.entry_on)}. Если виза не туристическая, подать на регистрацию FRRO нужно до ${day(regBy(r))}${r.entry_exact ? '' : ' или раньше: въезд не записан'}` });
 
     // Беда со сроком (ВГ 23.12): красное — прошёл точно; жёлтое — въезд не записан или продление подано; оранжевое — 14 дней и меньше
     function alarmOf(p, r) {
@@ -236,6 +244,7 @@ const Visas = (() => {
             text: `${WHY[r.limit_why][0].toUpperCase()}${WHY[r.limit_why].slice(1)} ${day(r.limit_on)}, просрочено ${days(-n)}` };
         if (r.issues.includes('passport_over')) return { rank: 0, c: 'red', title: 'ЗАГРАНПАСПОРТ ПРОСРОЧЕН', days: -left(r.passport_expiry), text: `Действовал до ${day(r.passport_expiry)}` };
         if (r.issues.includes('reg_due')) return regAlarm(r);
+        if (r.issues.includes('type_due')) return typeAlarm(r);
         if (r.issues.includes('visa_soon') && n <= 14) return { rank: 2, c: 'orange', title: n ? `Осталось ${r.entry_src === 'guess' && guess(r) ? 'не больше ' : ''}${days(n)}` : 'Сегодня последний день', entry: guess(r),
             text: `${guess(r) ? `${fromWhat(r)} ${WHY[r.limit_why]}` : `${WHY[r.limit_why][0].toUpperCase()}${WHY[r.limit_why].slice(1)}`} ${day(r.limit_on)}${guess(r) ? '. Штампа нет, точный срок неизвестен' : ''}. ${r.issues.includes('flight_over') ? 'Билет на более позднюю дату' : r.flight_on ? `Билет на ${day(r.flight_on)}` : r.has_ticket ? 'Рейс указан' : 'Обратного билета нет'}${r.tourist && r.issues.includes('no_visa') ? '. Срок самой визы не внесён, он может закончиться раньше' : ''}` };
         return null;
@@ -243,6 +252,7 @@ const Visas = (() => {
     const alarmHtml = x => `<div class="vz-alarm"><div class="flex-1 min-w-0"><strong>${x.alarm.title}</strong><span>${x.alarm.text}${x.alarm.rank === 2 && planOf(x.r) ? `. Говорил: ${PLANS[planOf(x.r)].toLowerCase()}` : ''}</span></div>
         <div class="flex flex-wrap gap-2">${x.alarm.rank === 2 && x.tour ? `<button class="btn btn-sm vz-solid" data-act="ticket" data-vid="${x.vid}">Есть билет</button>` : ''}
         ${x.alarm.reg ? (x.p ? `<button class="btn btn-sm vz-solid" data-act="open" data-id="${x.p.id}" data-sec="form">К анкете</button>` : `<button class="btn btn-sm vz-solid" data-act="card-new" data-vid="${x.vid}">Завести карточку</button>`) + `<button class="btn btn-sm btn-outline" data-act="trips" data-vid="${x.vid}">Въезд и билет</button>` : ''}
+        ${x.alarm.type ? handledSelect(x.p, x.vid) : ''}
         ${x.alarm.entry ? `<button class="btn btn-sm ${x.alarm.rank === 2 ? 'btn-outline' : 'vz-solid'}" data-act="trips" data-vid="${x.vid}">Штамп о въезде</button>` : ''}
         ${dateLines(x.r).length ? `<button class="btn btn-sm ${x.alarm.entry || x.alarm.reg || x.tour ? 'btn-outline' : 'vz-solid'}" data-act="date-msg" data-vid="${x.vid}">Скопировать сообщение</button>` : ''}</div></div>`;
 
@@ -868,16 +878,38 @@ const Visas = (() => {
 
     // ==================== АНКЕТЫ ПО ССЫЛКЕ (951) ====================
     const formUrl = kind => `${location.origin}/visa-form.html?f=${kind === 'visa' ? 'visa' : 'frro'}#${S.defaults.form_code}`;
-    const formMessage = kind => `Харе Кришна! Примите, пожалуйста, мои поклоны.
+    const formMessage = kind => kind === 'visa' ? `Харе Кришна! Примите, пожалуйста, мои поклоны.
 
-📝 ${FORMS[kind].title}
+📝 ${FORMS.visa.title}
 Заполните, пожалуйста, анкету по ссылке и нажмите «Отправить»:
 ${formUrl(kind)}
 
 📎 Подготовьте заранее
-${kind === 'visa' ? '• загранпаспорт и внутренний паспорт\n• квадратное фото на белом фоне, не старше месяца\n• диплом, приглашение и контракт, если они уже есть' : '• загранпаспорт с визой и штампом въезда\n• фото анфас на светлом фоне'}
+• загранпаспорт и внутренний паспорт
+• квадратное фото на белом фоне, не старше месяца
+• диплом, приглашение и контракт, если они уже есть
 
-Пишите латинскими буквами, как в загранпаспорте.`;
+Пишите латинскими буквами, как в загранпаспорте.` : `Харе Кришна! Примите, пожалуйста, мои поклоны.
+
+Чтобы зарегистрировать вас в FRRO по вашей визе, нам нужна ваша помощь. На подачу без штрафа даётся всего 14 дней со дня въезда в Индию, поэтому не откладывайте, пожалуйста.
+
+1️⃣ Передайте паспорт в первый же день по приезде
+Как только приедете, первым делом принесите Ванамали Гопалу загранпаспорт с визой и штампом въезда. Он нужен, чтобы оформить форму C и подать вас на регистрацию.
+
+2️⃣ Зарегистрируйтесь на сайте e-FRRO
+${REGISTER}
+• впишите свою почту, индийский номер не обязателен
+• введите код, который пришлёт сайт
+• придумайте логин и пароль и запишите их
+Если вы уже регистрировались там раньше, этот шаг не нужен.
+
+3️⃣ Заполните нашу анкету и нажмите «Отправить»
+${formUrl(kind)}
+• пишите латинскими буквами, как в загранпаспорте
+• в конце впишите логин и пароль от e-FRRO
+• приложите фото анфас на светлом фоне, если не присылали его с анкетой на визу
+
+Саму заявку на сайте e-FRRO заполнять не нужно, это сделаем мы.`;
 
     // Пришедшие анкеты, новые сверху (ВГ 23.12: не видел, куда они попадают)
     function receivedHtml() {

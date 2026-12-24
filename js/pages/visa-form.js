@@ -1,7 +1,7 @@
 // ==================== АНКЕТА ПО ССЫЛКЕ (миграция 951) ====================
 // Открывают люди без входа в ШРСК. Вопросы и ветки — VisaCommon.FORMS.
 (async () => {
-    const { FORMS, prepare, fileName, kb } = VisaCommon;
+    const { FORMS, REGISTER, prepare, fileName, kb } = VisaCommon;
     const kind = new URLSearchParams(location.search).get('f') === 'visa' ? 'visa' : 'registration';
     const form = FORMS[kind], code = location.hash.slice(1);
     const ALL = form.sections.flatMap(s => s[1]);
@@ -22,6 +22,7 @@
     // Черновик живёт только в этой вкладке; пароль и файлы в него не попадают
     let D = {}, id = crypto.randomUUID();
     try { D = JSON.parse(sessionStorage.getItem(DRAFT) || '{}'); } catch (err) { D = {}; }
+    const PASSPORT_NOTE = 'Прикреплять не нужно. В первый же день по приезде передайте паспорт Ванамали Гопалу: он сделает скан, оформит форму C и подаст на регистрацию. На регистрацию без штрафа даётся всего 14 дней со дня въезда.';
     const files = {}, uploaded = {};
     const shown = f => !f[3].show || f[3].show(D);
     const keep = () => { const { _password, ...rest } = D; try { sessionStorage.setItem(DRAFT, JSON.stringify(rest)); } catch (err) { /* без черновика */ } };
@@ -34,7 +35,13 @@
         if (o.t === 'select') return `<select id="${id}" data-k="${k}" class="select select-bordered w-full"><option value="">Выберите</option>${o.opts.map(([x, t]) => `<option value="${e(x)}" ${v === x ? 'selected' : ''}>${e(t)}</option>`).join('')}</select>`;
         if (o.t === 'file') return `<input id="${id}" type="file" data-file="${k}" ${o.many ? 'multiple' : ''} accept="${k === 'photo' ? 'image/*' : 'image/*,application/pdf'}" class="file-input file-input-bordered w-full">
             <div class="text-sm mt-1" data-files="${k}">${fileList(k)}</div>
-            ${o.req ? `<label class="flex items-center gap-2 py-2 cursor-pointer text-sm"><input type="checkbox" class="checkbox checkbox-sm" data-later="${k}" ${D['_later_' + k] ? 'checked' : ''}>${e(o.later || 'Не получается прикрепить — пришлю позже')} Ванамали Гопалу в личку в Телеграме</label>` : ''}`;
+            ${o.req ? `<label class="flex items-center gap-2 py-2 cursor-pointer text-sm"><input type="checkbox" class="checkbox checkbox-sm" data-later="${k}" ${D['_later_' + k] ? 'checked' : ''}>Не получается прикрепить — пришлю позже Ванамали Гопалу в личку в Телеграме</label>` : ''}`;
+        if (o.t === 'passport') return `<p>${PASSPORT_NOTE}</p>`;
+        if (o.t === 'register') return `<ol class="list-decimal pl-5 space-y-1 my-2"><li>Откройте страницу регистрации и впишите свою почту. Индийский номер не обязателен.</li>
+                <li>Нажмите «Get OTP» и введите код, который пришлёт сайт.</li><li>Придумайте логин и пароль и запишите их.</li>
+                <li>Вернитесь сюда, выберите выше «Да» и впишите логин и пароль.</li></ol>
+            <a class="btn btn-primary btn-sm" href="${REGISTER}" target="_blank" rel="noopener">Открыть регистрацию e-FRRO</a>
+            <p class="text-sm mt-2">Не закрывайте эту вкладку, ответы в ней сохранятся. Если сейчас не получается, отправьте анкету так, а логин и пароль пришлите потом Ванамали Гопалу лично.</p>`;
         if (o.t === 'rows') return `<div class="space-y-3">${rowsOf(k).map((r, i) => `<div class="border border-base-300 rounded-lg p-3 grid sm:grid-cols-2 gap-2">
                 ${o.cols.map((c, j) => `<label class="text-sm">${e(c)}<input class="input input-bordered w-full uppercase" data-row="${k}" data-i="${i}" data-j="${j}" value="${e(r[j])}"></label>`).join('')}
                 ${rowsOf(k).length > 1 ? `<button type="button" class="btn btn-ghost btn-sm justify-self-start" data-del="${k}" data-i="${i}">Убрать</button>` : ''}</div>`).join('')}
@@ -125,6 +132,7 @@
             if (data.email) data.email = data.email.toLowerCase();
             if (D._em_same === 'Yes') Object.assign(data, { em_address: data.home_address, em_city: data.home_city, em_country: data.home_country });
             const later = live.filter(x => x[3].t === 'file' && !files[x[0]]?.length && D['_later_' + x[0]]).map(x => x[0]);
+            if (D._photo_sent === 'Yes') later.push('photo');   // раздел проверит, есть ли фото на самом деле
             if (later.length) data.files_later = later.join(',');
             for (const f of live.filter(x => x[3].t === 'file' && files[x[0]]?.length)) {
                 const k = f[0], type = f[3].upload || k;
@@ -146,7 +154,9 @@
             if (error) throw new Error(/form_closed/.test(error.message) ? 'Ссылку закрыли. Попросите новую.' : 'Анкета не отправилась. Проверьте связь и нажмите «Отправить» ещё раз');
             sessionStorage.removeItem(DRAFT); D = {};
             box.innerHTML = '<div class="alert alert-success mt-4">Анкета отправлена. Спасибо! Страницу можно закрыть.</div>'
-                + (later.length ? '<p class="mt-4">Файлы, которых не было в анкете и которые вы ещё не присылали, отправьте Ванамали Гопалу в личку в Телеграме. Лучше как файл, а не как фото: так не портится качество.</p>' : '');
+                + (kind === 'registration' && !cabinet ? `<p class="mt-4"><b>Осталось зарегистрироваться на сайте e-FRRO</b> и прислать логин и пароль Ванамали Гопалу лично. Без них мы не сможем подать заявку.</p><a class="btn btn-primary btn-sm mt-2" href="${REGISTER}" target="_blank" rel="noopener">Открыть регистрацию e-FRRO</a>` : '')
+                + (kind === 'registration' ? '<p class="mt-4"><b>Передайте паспорт с визой и штампом въезда Ванамали Гопалу в первый же день по приезде.</b> На регистрацию без штрафа даётся всего 14 дней со дня въезда.</p>' : '')
+                + (live.some(x => x[3].req && later.includes(x[0])) ? '<p class="mt-4">Файлы, которых не было в анкете, отправьте Ванамали Гопалу в личку в Телеграме. Лучше как файл, а не как фото: так не портится качество.</p>' : '');
             scrollTo(0, 0);
         } catch (err) {
             errBox.textContent = err.message; btn.disabled = false; btn.textContent = 'Отправить';

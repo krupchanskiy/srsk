@@ -206,12 +206,14 @@ const VisaCommon = (() => {
                 ['_with', 'С вами едет семья или спутники?', 'Accompanying Person', { t: YN, req: 1 }],
                 ['accompanying', 'Кто с вами', 'Accompanying Person Details', { t: 'rows', req: 1, show: yes('_with'), cols: ['Фамилия и имя', 'Номер паспорта', 'Кем приходится', 'Гражданство'] }]]],
             ['Документы', [
-                ['photo', 'Фото', 'Photo', { t: 'file', req: 1, hint: 'анфас, светлый фон, без обработки', later: 'Уже присылал(а) для визы или пришлю позже' }],
-                ['passport_visa', 'Паспорт и виза', 'Passport and Visa', { t: 'file', many: 1, hint: 'если скан есть под рукой. Если нет — принесите паспорт, отсканируем сами' }],
+                ['_photo_sent', 'Уже присылали нам фото с анкетой на визу?', '', { t: YN, req: 1, hint: 'если да, второй раз не нужно' }],
+                ['photo', 'Фото', 'Photo', { t: 'file', req: 1, show: is('_photo_sent', 'No'), hint: 'анфас, светлый фон, без обработки' }],
+                ['_passport_note', 'Паспорт с визой и штампом въезда', '', { t: 'passport' }],
                 ['invitation', 'Приглашение', 'Invitation', { t: 'file', many: 1, show: work, hint: 'по которому получали визу, если есть под рукой' }],
                 ['contract', 'Контракт', 'Contract', { t: 'file', many: 1, show: work, hint: 'если есть под рукой' }]]],
             ['Кабинет e-FRRO', [
-                ['_cabinet', 'У вас уже есть кабинет на сайте e-FRRO?', '', { t: YN, req: 1, hint: 'если нет — ничего делать не нужно, мы оформим' }],
+                ['_cabinet', 'Вы уже зарегистрировались на сайте e-FRRO?', '', { t: YN, req: 1, hint: 'заявку подаём от вашего имени, поэтому нужны ваши логин и пароль' }],
+                ['_register', 'Зарегистрируйтесь, пожалуйста', '', { t: 'register', show: is('_cabinet', 'No') }],
                 ['_login', 'Логин', 'Username', { any: 1, req: 1, show: yes('_cabinet') }],
                 ['_password', 'Пароль', 'Password', { t: 'password', any: 1, req: 1, show: yes('_cabinet') }]]]
         ] },
@@ -302,6 +304,7 @@ const VisaCommon = (() => {
         visa_over: ['Срок пребывания прошёл', 1], stay_over: ['Выезд записан позже срока', 0], flight_over: ['Билет позже срока', 0],   // срочно — с visa_soon, за 30 дней (ВГ 23.12)
         visa_soon: ['Срок пребывания заканчивается', 1], passport_over: ['Паспорт закончился', 1], reg_soon: ['Регистрация FRRO заканчивается', 1],
         reg_due: ['Пора подавать на регистрацию', 1], left_check: ['Улетел?', 1], fly_soon: ['Скоро улетает', 0], away: ['Улетел, ждём новый штамп', 0],
+        type_due: ['Узнать тип визы', true],
         no_ticket: ['Обратного билета нет', 0], passport_year: ['Паспорту меньше года, пора менять', 0],
         dates_differ: ['Разные даты здесь и в контакте', 0], no_entry: ['Нет штампа о въезде', 0], no_type: ['Тип визы неизвестен', 0], no_visa: ['Срок визы неизвестен', 0], no_passport: ['Срок паспорта неизвестен', 0]
     };
@@ -384,5 +387,6 @@ const VisaCommon = (() => {
         return out;
     }
 
-    return { STEPS, EXTRA, FORMS, ISSUES, LIMIT, prepare, fileName, kb };
+    const REGISTER = 'https://indianfrro.gov.in/efrro/sessions/user-registration';   // проверено 24.12.2026
+    return { REGISTER, STEPS, EXTRA, FORMS, ISSUES, LIMIT, prepare, fileName, kb };
 })();

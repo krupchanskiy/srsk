@@ -1810,9 +1810,12 @@ async function showVisaReminder(home) {
     const since = r => Math.round((new Date(iso + 'T00:00:00') - new Date(r.entry_on + 'T00:00:00')) / 86400000);
     const regs = dates.data.filter(r => r.issues.includes('reg_due') && since(r) >= 7).sort((a, b) => since(b) - since(a));
     const regBar = regs.length ? `<a href="${link}" role="alert" class="block mb-4 rounded-xl px-5 py-4" style="${since(regs[0]) >= 10 ? 'background:#b91c1c;color:#fff' : 'background:#fff7ed;border:2px solid #ea580c;color:#9a3412'}"><strong class="block" style="font-size:22px;line-height:1.25">ПОДАТЬ НА РЕГИСТРАЦИЮ FRRO: ${esc(regs)}</strong><span class="text-sm">${regs.map(r => { const n = 13 - since(r); return `${escapeHtml(r.who)}: ${n < 0 ? `срок прошёл, дней назад: ${-n}` : n ? `осталось дней: ${n}` : 'сегодня последний день'}`; }).join('; ')}. На подачу даётся 14 дней после въезда</span></a>` : '';
+    // Тип визы неизвестен — жёлтым «узнать», а не тревога о регистрации (ВГ 24.12, 976)
+    const ask5 = dates.data.filter(r => r.issues.includes('type_due'));
+    const typeBar = ask5.length ? `<a href="${link}" class="block mb-4 rounded-xl px-5 py-3" style="background:#fffbeb;border:2px solid #f59e0b;color:#92400e"><strong class="block text-lg">Узнать тип визы: ${ask5.map(r => `${escapeHtml(r.who)}, заселился ${r.entry_on.slice(8)}.${r.entry_on.slice(5, 7)}`).join('; ')}</strong><span class="text-sm">Если виза не туристическая, на регистрацию FRRO даётся 14 дней после въезда</span></a>` : '';
     // Финансы: всё целиком — только на «Главной» и ДДС, на рабочих вкладках лишь просроченное и регистрация (ВГ 24.12)
     if (/\/finance\/(?!((index|dds)(\.html)?)?$)/.test(location.pathname)) { main.insertAdjacentHTML('afterbegin', regBar + red); return; }
-    if (home) { main.insertAdjacentHTML('afterbegin', regBar + alarm); return; }   // на главной — только беда
+    if (home) { main.insertAdjacentHTML('afterbegin', regBar + typeBar + alarm); return; }   // на главной — только беда
     // Осталось 7 дней и меньше — открыто; остальное свёрнуто в одну строку со счётчиками (ВГ 24.12)
     const w = new Date(); w.setDate(w.getDate() + 7);
     const week = `${w.getFullYear()}-${String(w.getMonth() + 1).padStart(2, '0')}-${String(w.getDate()).padStart(2, '0')}`;
@@ -1829,7 +1832,7 @@ async function showVisaReminder(home) {
         ['again', 'подать заново', 'Подать в e-FRRO заново', again.data.map(a => a.visa_people?.data?.surname || '?')],
         ['renew', 'продлить', 'Пора продлевать визу', renew.filter(x => x.apply_by > week).map(renewName)],
     ].filter(x => x[3].length);
-    main.insertAdjacentHTML('afterbegin', regBar + alarm +
+    main.insertAdjacentHTML('afterbegin', regBar + typeBar + alarm +
         bar('dates', 'Срок виз: осталось 7 дней и меньше', late.filter(near).map(r => `${r.who} (до ${dm(near(r))})`)) +
         bar('renew', 'Срочно подать на продление визы', renew.filter(x => x.apply_by <= week).map(renewName)) +
         (rest.length ? `<details class="group mb-4 rounded-xl text-sm" style="background:#fffbeb;border:1px solid #f59e0b;color:#92400e"><summary class="flex items-center gap-2 px-4 py-3 cursor-pointer"><span class="flex-1"><b>⚠ Визы, нужно сделать:</b> ${rest.map(x => `${x[1]} <b>${x[3].length}</b>`).join(' · ')}</span><svg class="w-5 h-5 shrink-0 group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5"/></svg></summary><div class="px-4 pb-3">${rest.map(x => `<a href="../settings/visas.html?tab=${x[0]}" class="block py-2" style="border-top:1px solid #fde68a"><b class="underline">${x[2]}: ${x[3].length}</b><br>${escapeHtml(x[3].join(', '))}</a>`).join('')}</div></details>` : ''));
