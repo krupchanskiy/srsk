@@ -717,6 +717,20 @@ function приёмыВсем(room, дни, k, on) {
     renderForms();
 }
 
+// Кто платит за номер — прямо в общем блоке; только если у всех одни даты (иначе доли разные)
+function плательщикHtml(ff) {
+    const key = ключНомера(ff[0].v);
+    if (ff.some(f => f.extraBed || ключНомера(f.v) !== key)) return '';
+    const платит = плательщикНомера(ff[0].v);
+    // один человек в номере может быть с карточкой, остальные — места брони без имён
+    const имя = (f, i) => ff.some(x => x !== f && x.v.name === f.v.name) ? `${f.v.name} (${i + 1})` : f.v.name;
+    const кн = (вкл, attrs, текст) => `<button type="button" class="btn btn-xs ${вкл ? 'btn-primary' : 'btn-outline'}" aria-pressed="${вкл}" ${attrs}>${текст}</button>`;
+    return `<div class="flex flex-wrap items-center gap-1 mt-2">За номер платит:
+        ${кн(!платит, `data-gc-payer="" data-key="${e(key)}"`, 'каждый за себя')}
+        ${ff.map((f, i) => кн(платит === f.v.resident_id, `data-gc-payer="${f.v.resident_id}"`, e(имя(f, i)))).join('')}
+    </div>`;
+}
+
 function группыHtml() {
     return группыНомеров().map(([room, ff]) => {
         const св = свойНомер(ff), вв = сВыездом(ff);
@@ -737,6 +751,7 @@ function группыHtml() {
                 ${доплата > 0 ? `<button type="button" class="btn btn-outline btn-xs ml-1" data-gc-room-act="nolate">Убрать доплату всем</button>` : ''}
                 ${снята ? `<button type="button" class="link link-primary text-xs ml-1" data-gc-room-act="late">вернуть доплату по расчёту</button>` : ''}
             </div>` : ''}
+            ${плательщикHtml(ff)}
             ${питаниеВсемHtml(ff)}
         </div>`;
     }).join('');
@@ -790,6 +805,10 @@ function personHtml(rid, f) {
     if (f.person.mode === 'linked') {
         return `<div class="text-xs opacity-70 mb-2">Карточка: <b>${e(f.v.name)}</b></div>`;
     }
+    // за номер платит сосед, своего начислять нечего — визит закроется без карточки
+    if (карточкаНеНужна(f)) {
+        return `<div class="text-xs opacity-70 mb-2">Карточка не нужна — за номер платит ${e(forms[плательщикНомера(f.v)].v.name)}</div>`;
+    }
     const cands = f.person.candidates || [];
     const событ = c => (c.events || []).slice(0, 4).map(x => `${e(x.name)} ${x.from ? DateUtils.formatShort(DateUtils.parseDate(x.from)) : ''}`).join(', ');
     return `<div class="border border-warning/40 bg-warning/5 rounded-lg p-2 mb-2">
@@ -805,9 +824,9 @@ function personHtml(rid, f) {
         </label>
         <div class="grid grid-cols-2 md:grid-cols-5 gap-1 mt-1 ${f.person.mode === 'new' ? '' : 'hidden'}">
             ${[['spiritual_name', 'Духовное имя'], ['first_name', 'Имя'], ['last_name', 'Фамилия'], ['phone', 'Телефон'], ['email', 'Почта']]
-                .map(([k, ph]) => `<input type="${k === 'email' ? 'email' : 'text'}" class="input input-bordered input-xs" placeholder="${ph}${k === 'phone' || k === 'email' ? ' *' : ''}"
+                .map(([k, ph]) => `<input type="${k === 'email' ? 'email' : 'text'}" class="input input-bordered input-xs" placeholder="${ph}"
                     data-gc-np="${rid}" data-k="${k}" value="${e(f.person.np?.[k] || '')}">`).join('')}
-            <div class="col-span-2 md:col-span-5 text-[11px] opacity-60">* нужен телефон или почта — иначе тёзку не отличить</div>
+            <div class="col-span-2 md:col-span-5 text-[11px] opacity-60">Телефон и почта — если есть. Без них заведётся черновая карточка, как в шахматке</div>
         </div>
     </div>`;
 }
@@ -1007,6 +1026,33 @@ function renderTotal() {
 }
 
 // ==================== СОХРАНЕНИЕ ====================
+const карточкаНеНужна = f => !f.recalc && !режимИзменений(f) && заНомерПлатитДругой(f) && расчёт(f).итого <= 0;
+
+// Вписанное имя — против дублей: то же имя у двоих в окне или похожая карточка в справочнике.
+// Похожих показываем один раз; осталась «Новая карточка» и нажали ещё раз — значит, другой человек
+const имяНовой = f => ['spiritual_name', 'first_name', 'last_name'].map(k => (f.person.np[k] || '').trim()).filter(Boolean).join(' ');
+async function новаяНеДубль(f) {
+    const имя = имяНовой(f);
+    const тёзка = [...selected].map(rid => forms[rid]).find(x => x !== f && !x.payOnly && !x.freeOn && x.person.mode === 'new'
+        && !карточкаНеНужна(x) && имяНовой(x).toLowerCase() === имя.toLowerCase());
+    if (тёзка) {
+        Layout.showNotification(`«${имя}» вписан у двоих — впишите разные имена или нажмите «Весь номер платит этот гость»`, 'warning');
+        return false;
+    }
+    if (f.person.asked === имя) return true;
+    const { data, error } = await Layout.db.rpc('fin_guest_person_candidates',
+        { p_name: имя, p_phone: f.person.np.phone || null, p_email: f.person.np.email || null });
+    if (error) { Layout.handleError(error, 'Справочник'); return false; }
+    const новые = (data || []).filter(c => !(f.person.candidates || []).some(x => x.id === c.id));
+    f.person.asked = имя;
+    if (!новые.length) return true;
+    f.person.candidates = data;
+    renderForms();
+    document.querySelector(`[data-gc-form="${f.v.resident_id}"]`)?.scrollIntoView({ block: 'start' });
+    Layout.showNotification(`«${имя}» уже есть в справочнике — выберите карточку. Если это другой человек, нажмите «Начислить» ещё раз`, 'warning');
+    return false;
+}
+
 const заНомерПлатитДругой = f => { const p = !f.extraBed && плательщикНомера(f.v); return !!p && p !== f.v.resident_id; };
 
 async function save() {
@@ -1019,11 +1065,12 @@ async function save() {
             if (!f.freeReason.trim()) { Layout.showNotification(`${f.v.name}: укажите причину «без оплаты»`, 'warning'); return; }
             continue;
         }
+        if (карточкаНеНужна(f)) continue;
         if (f.person.mode === 'existing' && !f.person.id) { Layout.showNotification(`${f.v.name}: выберите карточку`, 'warning'); return; }
         if (f.person.mode === 'new') {
             const np = f.person.np;
             if (!(np.spiritual_name || np.first_name).trim()) { Layout.showNotification(`${f.v.name}: нужно имя`, 'warning'); return; }
-            if (!(np.phone || np.email).trim()) { Layout.showNotification(`${f.v.name}: нужен телефон или почта`, 'warning'); return; }
+            if (!await новаяНеДубль(f)) return;
         }
         if (f.recalc) {
             if (!(f.recalcReason || '').trim()) { Layout.showNotification(`${f.v.name}: укажите причину перерасчёта`, 'warning'); return; }
@@ -1089,6 +1136,9 @@ OK — изменить даты всей брони, Отмена — толь�
         if (!f.recalc && расчёт(f).итого <= 0 && заНомерПлатитДругой(f)) {
             if (!await call('fin_guest_set_no_charge', { resident_id: rid,
                 reason: `Номер оплачивает ${forms[плательщикНомера(v)].v.name}` })) return;
+            // время выезда и снятое питание — в шахматку и на кухню, как у плательщика
+            if (f.depTime !== f.depTimeSaved && !await call('fin_set_departure_time', { resident_id: rid, departure_time: f.depTime || null })) return;
+            if (f.base && f.meals.length && !await сохранитьПропуски(f.meals, f.base)) return;
             selected.delete(rid);
             continue;
         }
