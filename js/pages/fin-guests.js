@@ -611,7 +611,9 @@ function питаниеДняВыезда(f) {
     if (!d || f.v.late_checkout) return;
     const h = f.depTime ? parseInt(f.depTime, 10) : null;
     const b = h === null ? true : h >= ArrivalTime.BH, l = h !== null && h >= ArrivalTime.LH;
-    for (const list of [f.meals, f.base, f.mealsAll, f.baseAll]) {
+    // питание в окне сняли целиком — время выезда галочки не возвращает (ВГ 24.12)
+    const снято = f.base?.some(m => m.b || m.l) && !f.meals.some(m => m.b || m.l);
+    for (const list of снято ? [f.base, f.mealsAll, f.baseAll] : [f.meals, f.base, f.mealsAll, f.baseAll]) {
         const m = (list || []).find(x => x.d === d);
         if (m) { m.b = b; m.l = l; }
     }
@@ -661,6 +663,94 @@ const отметка = (rid, f, k) => {
     return FinAgreement.badge(f.ag?.[п.field], п.fmt(п.calc(f)), `data-gc-agr="${rid}" data-k="${k}"`);
 };
 
+// ==================== ДЛЯ ВСЕХ В НОМЕРЕ СРАЗУ (ВГ 24.12) ====================
+// Отмечено двое и больше из одного номера — цена, делитель и поздний выезд ставятся всем
+// одним действием и одним подтверждением; хранится, как и раньше, договорённостью у каждого
+function группыНомеров() {
+    const m = new Map();
+    for (const rid of selected) {
+        const f = forms[rid];
+        if (!f || f.payOnly || f.freeOn || !f.v.room_id) continue;
+        if (!m.has(f.v.room_id)) m.set(f.v.room_id, []);
+        m.get(f.v.room_id).push(f);
+    }
+    return [...m.entries()].filter(([, ff]) => ff.length > 1);
+}
+const группаНомера = room => группыНомеров().find(([id]) => id === room)?.[1] || [];
+const свойНомер = ff => ff.filter(f => !f.extraBed);                       // на доп. кровати цена своя
+const сВыездом = ff => ff.filter(f => f.v.check_out && !f.leaveOut);
+const ктоНомер = ff => `${ff[0].v.building || ''} №${ff[0].v.room}: ${ff.map(f => f.v.name).join(', ')}`;
+// Общее значение; у людей разное — null
+const общее = (ff, get) => ff.length && ff.every(f => get(f) === get(ff[0])) ? get(ff[0]) : null;
+
+function группыHtml() {
+    return группыНомеров().map(([room, ff]) => {
+        const св = свойНомер(ff), вв = сВыездом(ff);
+        const цена = общее(св, f => f.roomPrice), чел = общее(св, f => f.people), время = общее(вв, f => f.depTime);
+        const доплата = round2(вв.reduce((a, f) => a + расчёт(f).доплата, 0));
+        const снята = вв.some(f => f.ag?.late_fee && Number(f.ag.late_fee.value) === 0);
+        return `<div class="border border-primary/40 bg-primary/5 rounded-xl p-3 mb-3 text-sm" data-gc-room="${room}">
+            <div class="font-semibold mb-2">Для всех в номере сразу <span class="font-normal opacity-70">· ${e(ff[0].v.building || '')} №${e(String(ff[0].v.room))} · ${ff.length} чел.</span></div>
+            ${св.length > 1 ? `<div class="flex flex-wrap items-center gap-1 mb-2">
+                Номер за сутки <input type="number" min="0" step="50" class="input input-bordered input-xs w-24" data-gc-room-k="price" aria-label="Цена номера за сутки для всех" value="${цена ?? ''}" placeholder="разная">
+                ÷ <input type="number" min="1" step="1" class="input input-bordered input-xs w-20" data-gc-room-k="people" aria-label="На сколько человек делить для всех" value="${чел ?? ''}" placeholder="разное"> чел.
+                <button type="button" class="btn btn-primary btn-xs ml-1" data-gc-room-act="price">Поставить всем</button>
+            </div>` : ''}
+            ${вв.length ? `<div class="flex flex-wrap items-center gap-1">
+                Уезжают в ~ <input type="time" step="900" class="input input-bordered input-xs w-24" data-gc-room-k="time" aria-label="Время выезда для всех" value="${e(время || '')}">
+                ${время === null ? '<span class="text-xs opacity-70">сейчас у всех разное</span>' : ''}
+                · поздний выезд: <b>${доплата > 0 ? inr(доплата) : 'без доплаты'}</b>${доплата > 0 ? ' за всех' : ''}
+                ${доплата > 0 ? `<button type="button" class="btn btn-outline btn-xs ml-1" data-gc-room-act="nolate">Убрать доплату всем</button>` : ''}
+                ${снята ? `<button type="button" class="link link-primary text-xs ml-1" data-gc-room-act="late">вернуть доплату по расчёту</button>` : ''}
+            </div>` : ''}
+        </div>`;
+    }).join('');
+}
+
+// Сохранить каждому: своё значение — договорённость, совпало с расчётом — договорённость снимается
+async function поставитьВсем(ff, k, value, comment) {
+    const п = ПОЛЯ[k];
+    for (const f of ff) {
+        const calc = п.calc(f);
+        if (k === 'roomPrice' && !f.roomPriceCalc) f.roomPrice = value;   // цены нет в Тарифах — не договорённость
+        const снять = value === null || value === calc || (k === 'roomPrice' && !f.roomPriceCalc);
+        if (снять ? !f.ag[п.field] : f.ag[п.field] && Number(f.ag[п.field].value) === value) continue;
+        const ag = await FinAgreement.save(f.v.resident_id, п.field, снять ? null : calc, снять ? null : value, comment);
+        if (!ag) return false;
+        f.ag = ag;
+        применитьДоговорённости(f);
+    }
+    return true;
+}
+
+async function ценаВсем(room, цена, чел) {
+    const ff = свойНомер(группаНомера(room));
+    if (!(цена > 0) || !(чел >= 1)) { Layout.showNotification('Впишите цену номера и на сколько человек делить', 'warning'); return; }
+    // подтверждение — только если хоть у кого-то отличается от расчёта
+    const своё = ff.filter(f => чел !== f.peopleCalc || (f.roomPriceCalc && цена !== f.roomPriceCalc));
+    let c = '';
+    if (своё.length) {
+        c = await FinAgreement.ask({ who: ктоНомер(ff), what: 'Номер за сутки, всем',
+            calcText: [...new Set(своё.map(f => `${inr(f.roomPriceCalc)} ÷ ${f.peopleCalc}`))].join('; '), valueText: `${inr(цена)} ÷ ${чел}` });
+        if (c === null) return;
+    }
+    if (await поставитьВсем(ff, 'roomPrice', цена, c)) await поставитьВсем(ff, 'people', чел, c);
+    renderForms();
+}
+
+async function доплатаВсем(room, убрать) {
+    let ff = сВыездом(группаНомера(room));
+    let c = '';
+    if (убрать) {
+        ff = ff.filter(f => расчёт(f).доплата > 0);
+        c = await FinAgreement.ask({ who: ктоНомер(ff), what: 'Доплата за поздний выезд, всем',
+            calcText: inr(round2(ff.reduce((a, f) => a + расчёт(f).доплатаРасчёт, 0))), valueText: 'без доплаты' });
+        if (c === null) return;
+    }
+    await поставитьВсем(ff, 'lateFee', убрать ? 0 : null, c);
+    renderForms();
+}
+
 function personHtml(rid, f) {
     if (f.person.mode === 'linked') {
         return `<div class="text-xs opacity-70 mb-2">Карточка: <b>${e(f.v.name)}</b></div>`;
@@ -689,7 +779,7 @@ function personHtml(rid, f) {
 
 function renderForms() {
     const wrap = document.getElementById('gcForms');
-    wrap.innerHTML = [...selected].map(rid => {
+    wrap.innerHTML = группыHtml() + [...selected].map(rid => {
         const f = forms[rid];
         if (!f) return '';
         const r = расчёт(f);
@@ -760,7 +850,7 @@ function renderForms() {
             ${v.check_out && !f.leaveOut ? `<div class="flex flex-wrap items-center gap-1 text-sm -mt-2 mb-3">
                 Уезжает ${дата(v.check_out)} в ~ <input type="time" step="900" class="input input-bordered input-xs w-24" data-gc-f="${rid}" data-k="depTime" value="${e(f.depTime)}">
                 · поздний выезд: <span class="opacity-70">${f.depTime ? FinAgreement.lateLabel(r.поздний) : 'время не указано'}</span>
-                ${r.доплатаРасчёт > 0 || f.ag?.late_fee ? `= <input type="number" min="0" step="50" class="input input-bordered input-xs w-24" data-gc-f="${rid}" data-k="lateFee" value="${r.доплата}"> ${отметка(rid, f, 'lateFee')}` : ''}
+                ${r.доплатаРасчёт > 0 || f.ag?.late_fee ? `= <input type="number" min="0" step="50" class="input input-bordered input-xs w-24" data-gc-f="${rid}" data-k="lateFee" value="${r.доплата}"> ${r.доплата > 0 ? `<button type="button" class="link link-primary text-xs" data-gc-nolate="${rid}">убрать доплату</button>` : ''} ${отметка(rid, f, 'lateFee')}` : ''}
                 <div class="w-full text-xs opacity-60">До 14:00 — без доплаты, 14:00–19:00 — ½ суток, после 19:00 — сутки (цена ночи этого человека)</div>
             </div>` : ''}
             ${v.check_out ? `<div class="flex flex-wrap items-center gap-1 text-xs -mt-2 mb-3">
@@ -1142,6 +1232,17 @@ function init() {
             renderForms();
             return;
         }
+        const всем = ev.target.closest('[data-gc-room-act]');
+        if (всем) {
+            const блок = всем.closest('[data-gc-room]'), room = блок.dataset.gcRoom;
+            const поле = k => Number(блок.querySelector(`[data-gc-room-k="${k}"]`).value) || 0;
+            всем.disabled = true;   // от двойного нажатия; окно перерисуется после записи
+            (всем.dataset.gcRoomAct === 'price' ? ценаВсем(room, поле('price'), поле('people'))
+                : доплатаВсем(room, всем.dataset.gcRoomAct === 'nolate')).finally(() => { всем.disabled = false; });
+            return;
+        }
+        const безДоплаты = ev.target.closest('[data-gc-nolate]');
+        if (безДоплаты) { договорённость(безДоплаты.dataset.gcNolate, 'lateFee', 0); return; }
         const дел = ev.target.closest('[data-gc-people]');
         if (дел) { договорённость(дел.dataset.gcPeople, 'people', Number(дел.dataset.n)); return; }
         const агр = ev.target.closest('[data-gc-agr]');
@@ -1154,7 +1255,11 @@ function init() {
     });
     forms_?.addEventListener('change', ev => {
         const el = ev.target;
-        if (el.dataset.gcMeal) {
+        if (el.dataset.gcRoomK) {
+            if (el.dataset.gcRoomK !== 'time') return;   // цена и делитель — по кнопке «Поставить всем»
+            for (const f of сВыездом(группаНомера(el.closest('[data-gc-room]').dataset.gcRoom))) { f.depTime = el.value; питаниеДняВыезда(f); }
+            renderForms();
+        } else if (el.dataset.gcMeal) {
             const f = forms[el.dataset.gcMeal];
             f.meals[Number(el.dataset.i)][el.dataset.m] = el.checked;
             renderForms();
