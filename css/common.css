@@ -273,26 +273,19 @@ html.nav-compact #submenuBar {
     grid-column: 1 / -1;
 }
 
-/* Меню колонками по смыслу (Финансы): заголовок группы — цветная плашка,
-   чтобы с первого взгляда читалась структура, а не список (ВГ 24.12) */
+/* Меню колонками по смыслу: заголовок цветом раздела с линией под ним, без рамок
+   и закраски; светлый фон — только у текущей страницы (ВГ 24.12) */
 #mobileNav.nav-groups {
     grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 1rem;
-    align-items: stretch;
+    gap: 1.25rem;
     padding: 1rem 0.5rem;
 }
-.nav-group {
-    border: 1px solid #d1d5db;
-    border-radius: 0.75rem;
-    overflow: hidden;
-    padding-bottom: 0.375rem;
-}
 .nav-group-title {
-    background: var(--current-color-text, var(--current-color));
-    color: #fff;
+    color: var(--current-color-text, var(--current-color));
+    border-bottom: 2px solid currentColor;
     font-size: 1.125rem;
     font-weight: 700;
-    padding: 0.5rem 1rem;
+    padding: 0.25rem 1rem 0.5rem;
     margin-bottom: 0.375rem;
 }
 .nav-group-link {
@@ -310,10 +303,10 @@ html.nav-compact #submenuBar {
     color: var(--current-color-text, var(--current-color));
 }
 .nav-group-link:hover {
-    background: #f3f4f6;
+    background: oklch(var(--bc) / 0.06);
 }
 .nav-group-link.active {
-    background: color-mix(in srgb, var(--current-color) 14%, white);
+    background: color-mix(in srgb, var(--current-color) 14%, oklch(var(--b1)));
     color: var(--current-color-text, var(--current-color));
     font-weight: 700;
 }
