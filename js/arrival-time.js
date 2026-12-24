@@ -135,5 +135,21 @@ const ArrivalTime = (() => {
         return s;
     }
 
-    return { BH, LH, NIGHT, isNight, missedOnArrival, set, get, toPlace, fromPlace, label };
+    // Первый и последний день завтрака и обеда — те же правила, что у кухни (eating_detail, 670/730).
+    // Даты 'YYYY-MM-DD', a/d — как из get(); последний день null — выезд не указан
+    function meals(from, to, a = {}, d = {}) {
+        const shift = (iso, n) => { const x = DateUtils.parseDate(iso); x.setDate(x.getDate() + n); return DateUtils.toISO(x); };
+        const ah = hour(a.time), dh = hour(d.time);
+        const next = shift(from, 1);
+        const night = !a.legacy && isNight(a.time);
+        const early = a.legacy || (ah !== null && !night && (ah < BH || (a.keep && ah < LH)));
+        const noLunch = night || (!a.legacy && ah !== null && ah >= LH && !a.keep);
+        const prev = to && shift(to, -1);
+        return {
+            breakfast: [early ? from : next, to && !d.legacy && dh !== null && dh < BH ? prev : to],
+            lunch: [noLunch ? next : from, to && !d.legacy && (dh === null || dh < LH) ? prev : to]
+        };
+    }
+
+    return { BH, LH, NIGHT, isNight, missedOnArrival, meals, set, get, toPlace, fromPlace, label };
 })();

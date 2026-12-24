@@ -247,7 +247,9 @@ async function loadTimelineData() {
             .gte('d', startDateStr)
             .lte('d', endDateStr)
     ]);
-    await loadRoomStatuses(roomsRes.data || []);
+    // Статус номера — только у наших зданий: внешние гостиницы убирают сами (ВГ 24.12)
+    const внешниеЗдания = new Set((buildingsData || []).filter(b => b.is_temporary).map(b => b.id));
+    await loadRoomStatuses((roomsRes.data || []).filter(r => !внешниеЗдания.has(r.building_id)));
     mealSkipsMap = new Map();
     for (const sk of (skipsRes.data || [])) {
         if (!mealSkipsMap.has(sk.resident_id)) mealSkipsMap.set(sk.resident_id, new Map());
@@ -623,7 +625,7 @@ async function loadTimelineData() {
                         id: res.id,
                         name: guestName || '—',
                         // Департамент места (ВГ 02.10) — на плашке «Имя · Кухня» и в поиске
-                        dept: departmentName(res.department_id),
+                        dept: isStaffCategory(res.category_id) ? departmentName(res.department_id) : '',
                         // Примечание брони или места — значок на плашке, текст в подсказке (ТЗ 01.10, п. 6)
                         note: res.notes || res.bookings?.notes || '',
                         startDay,
@@ -1139,7 +1141,8 @@ function showCheckinForm() {
 
     // «+ Добавить» в блоке «Самостоятельное проживание» — та же форма, но без номера
     const isSelf = !!modalContext.isSelf;
-    resetCheckinPeople(isSelf);
+    // Доп. кровать — одно место, остальным можно вписать семью
+    resetCheckinPeople(!modalContext.extraBed);
     document.getElementById('checkinTitle').textContent = isSelf ? selfBlockLabel(modalContext.selfKind) : t('timeline_checkin_title');
     // Из блока команды — сразу категория «Команда», её можно сменить на «Волонтёр»
     if (isSelf && modalContext.selfKind === 'team') {
@@ -1217,6 +1220,7 @@ function showBookingForm() {
     document.getElementById('bookingDateOut').value =
         document.getElementById('modalCheckOut').value;
 
+    openMainCard('booking');
     // Гость и ретрит: чистый старт на каждое открытие
     const bookingRetreatSel = document.getElementById('bookingRetreat');
     if (bookingRetreatSel) delete bookingRetreatSel.dataset.touched;
@@ -1257,17 +1261,220 @@ const STAFF_CATEGORY_SLUGS = ['team', 'volunteer', 'visiting_volunteer'];
 const isStaffCategory = id => STAFF_CATEGORY_SLUGS.includes(categories.find(c => c.id === id)?.slug);
 const departmentName = id => { const d = id && departments.find(x => x.id === id); return d ? Layout.getName(d) : ''; };
 
-// «Заселить»: департамент виден и обязателен у волонтёра и команды
-function toggleCheckinDept() {
-    const staff = isStaffCategory(document.getElementById('checkinCategory')?.value);
-    document.getElementById('checkinDeptRow')?.classList.toggle('hidden', !staff);
+// Что значит департамент у места: 'staff' — служит в нём (обязателен); 'payer' — гость, необязательное
+// «за чей счёт прасад» (ВГ 24.12, мигр. 975); 'none' — не нужен (в ретрите прасад считает ретрит)
+function deptMode(categoryId, retreatId) {
+    if (isStaffCategory(categoryId)) return 'staff';
+    const slug = categories.find(c => c.id === categoryId)?.slug || 'guest';
+    return ['guest', 'vip'].includes(slug) && !retreatId ? 'payer' : 'none';
 }
 
+// Поле департамента под категорию. Сменился смысл поля — прежний департамент сбрасываем, чтобы
+// департамент служения молча не стал плательщиком
+function applyDeptMode(sel, mode, staffDefault) {
+    if (sel.dataset.mode && sel.dataset.mode !== mode) { sel.value = ''; delete sel.dataset.manual; }
+    sel.dataset.mode = mode;
+    if (mode === 'staff' && !sel.value) sel.value = staffDefault || '';
+}
+const cardDepartment = id => (id && vaishnavas.find(v => v.id === id)?.department_id) || '';
+const deptModeLabel = mode => mode === 'payer' ? tf('timeline_prasad_payer', 'За чей счёт прасад') : tf('department', 'Департамент');
+
+// Роль первого человека формы: prefix — booking | checkin
+function toggleRoleFields(prefix, rowId) {
+    const sel = document.getElementById(prefix + 'Department');
+    const row = document.getElementById(rowId);
+    if (!sel || !row) return;
+    const mode = deptMode(document.getElementById(prefix + 'Category')?.value, document.getElementById(prefix + 'Retreat')?.value);
+    applyDeptMode(sel, mode, cardDepartment(document.getElementById(prefix + 'VaishnavId')?.value));
+    row.classList.toggle('hidden', mode === 'none');
+    sel.closest('.form-control').querySelector('.label-text').textContent = deptModeLabel(mode);
+    document.getElementById(prefix + 'Service').closest('.form-control').classList.toggle('hidden', mode !== 'staff');
+    syncPersonRoles(prefix);
+}
+
+const toggleCheckinDept = () => toggleRoleFields('checkin', 'checkinDeptRow');
+
 function toggleBookingStaffFields() {
-    const staff = isStaffCategory(document.getElementById('bookingCategory')?.value);
-    document.getElementById('bookingStaffFields')?.classList.toggle('hidden', !staff);
+    toggleRoleFields('booking', 'bookingStaffFields');
     renderBookingServes();
     updateBookingNewPersonHint();
+}
+['booking', 'checkin'].forEach(prefix => document.getElementById(prefix + 'Department')
+    ?.addEventListener('change', () => syncPersonRoles(prefix)));
+
+// ===== Роль у каждого добавленного человека (ВГ 24.12): семья едет вместе, а служат по-разному =====
+const personRoleHtml = () => `<div class="grid grid-cols-2 gap-3 mt-3" data-role="roleBox">
+        <label><span class="sf-label">${e(tf('timeline_category', 'Категория'))}</span>
+            <select data-role="cat" class="select select-bordered select-sm w-full">${document.getElementById('bookingCategory').innerHTML}</select></label>
+        <label><span class="sf-label" data-role="deptLabel"></span>
+            <select data-role="dept" class="select select-bordered select-sm w-full">${document.getElementById('bookingDepartment').innerHTML}</select></label>
+        <label><span class="sf-label">${e(tf('service', 'Служение'))}</span>
+            <input type="text" data-role="service" class="input input-bordered input-sm w-full" placeholder="${e(tf('timeline_service_placeholder', 'Например: повар'))}" /></label>
+    </div>`;
+
+// Карточка добавленного человека: шапка (сворачивает), имя, роль; у брони — ещё «свои даты»
+function addPersonCard(prefix, extraHtml = '') {
+    const row = document.createElement('div');
+    row.className = 'sf-card open';
+    row.dataset.personRow = '1';
+    row.dataset.personCard = '1';
+    row.innerHTML = `<button type="button" class="sf-head" data-action="card-toggle"></button>
+        <div class="sf-body">
+            <div class="relative flex gap-1">
+                <input type="hidden" data-role="id" />
+                <input type="text" data-role="name" class="input input-bordered input-sm w-full" autocomplete="off"
+                       placeholder="${e(tf('timeline_name_or_new', 'Имя: выберите из списка или впишите новое'))}" />
+                <button type="button" class="btn btn-ghost btn-sm" data-action="remove-booking-person">${e(tf('timeline_remove_person', 'Убрать'))}</button>
+                <div data-role="suggestions" class="hidden absolute z-50 top-full left-0 right-8 bg-base-100 shadow-lg rounded-lg mt-1 max-h-48 overflow-y-auto border"></div>
+            </div>${personRoleHtml()}${extraHtml}
+        </div>`;
+    // Заполненных сворачиваем в строку, пустых оставляем открытыми
+    document.querySelectorAll(`[data-people="${prefix}"] [data-person-card]`).forEach(c => {
+        if (c.querySelector('[data-role="name"], input[type="text"][id$="VaishnavSearch"]').value.trim()) c.classList.remove('open');
+    });
+    document.getElementById(prefix + 'ExtraPeople').appendChild(row);
+    syncPersonRole(row, prefix);
+    return row;
+}
+
+// ===== Вид карточки заселения и брони (ВГ 24.12) =====
+// Строка «с какого дня завтрак и обед» — по правилам кухни (ArrivalTime.meals = eating_detail)
+function mealDatesText(prefix, from, to, inEl, outEl, withTimeHint = true) {
+    const form = document.getElementById(prefix + 'Form');
+    const byGroup = form.querySelector('[data-by-group="1"]');
+    if (!from || byGroup) return '';
+    if (form.meal_type?.value === 'self' || (!form.breakfast.checked && !form.lunch.checked)) {
+        return tf('timeline_meals_none', 'Кухня этого человека не считает');
+    }
+    const m = ArrivalTime.meals(from, to || null, ArrivalTime.get(inEl), ArrivalTime.get(outEl));
+    const part = (name, on, [a, b]) => {
+        if (!on) return `${name}: ${tf('timeline_meal_off', 'нет')}`;
+        if (b && a > b) return `${name}: ${tf('timeline_meal_off', 'нет')}`;
+        if (a === b) return `${name}: ${DateUtils.formatShort(a)}`;
+        return b ? `${name}: ${DateUtils.formatShort(a)} — ${DateUtils.formatShort(b)}`
+            : `${name}: ${tf('timeline_meal_from', 'с')} ${DateUtils.formatShort(a)}`;
+    };
+    const text = `${part(tf('breakfast', 'Завтрак'), form.breakfast.checked, m.breakfast)} · ${part(tf('lunch', 'Обед'), form.lunch.checked, m.lunch)}`;
+    return text + (withTimeHint && !ArrivalTime.get(inEl).time
+        ? `. ${tf('timeline_arrival_time_missing', 'Время заезда не указано')}` : '');
+}
+
+function personCardHead(card, prefix) {
+    const main = !card.dataset.personRow;
+    const q = role => card.querySelector(`[data-role="${role}"]`);
+    const el = id => document.getElementById(prefix + id);
+    const name = (main ? el('VaishnavSearch') : q('name')).value.trim();
+    const catId = (main ? el('Category') : q('cat')).value;
+    const deptId = (main ? el('Department') : q('dept')).value;
+    const service = (main ? el('Service') : q('service')).value.trim();
+    const mode = deptMode(catId, el('Retreat').value);
+    const cat = categories.find(c => c.id === catId) || categories.find(c => c.slug === 'guest');
+    const sub = [];
+    if (mode === 'staff') sub.push(deptId ? departmentName(deptId) : tf('timeline_dept_missing', 'департамент не указан'), service);
+    if (mode === 'payer' && deptId) sub.push(`${tf('timeline_prasad_payer', 'За чей счёт прасад')}: ${departmentName(deptId)}`);
+    if (q('own')?.checked) {
+        const t = r => ArrivalTime.get(q(r)).time;
+        const d = (r, time) => q(r).value ? DateUtils.formatShort(q(r).value) + (time ? ` ~${time.slice(0, 5)}` : '') : '…';
+        sub.push(`${d('in', t('arrTime'))} — ${d('out', t('depTime'))}`);
+    }
+    const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || '?';
+    card.querySelector('.sf-head').innerHTML = `<span class="sf-ava">${e(initials)}</span>
+        <span class="flex-1 min-w-0"><span class="block font-medium truncate">${e(name || tf('timeline_no_name_yet', 'Имя не указано'))}</span>
+            <span class="block sf-sub truncate">${e(sub.filter(Boolean).join(' · '))}</span></span>
+        ${cat ? `<span class="sf-cat"><i style="background:${Utils.isValidColor(cat.color) ? cat.color : '#ccc'}"></i>${e(Layout.getName(cat))}</span>` : ''}
+        <svg class="sf-chev w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>`;
+}
+
+// Всё, что выводится из полей: шапки людей, дни прасада, содержимое свёрнутого, итог внизу
+function refreshStayForm(prefix) {
+    const form = document.getElementById(prefix + 'Form');
+    const people = document.querySelector(`[data-people="${prefix}"]`);
+    const cards = [...people.querySelectorAll('[data-person-card]')];
+    people.classList.toggle('single', cards.length === 1);
+    cards.forEach(c => {
+        personCardHead(c, prefix);
+        const own = c.querySelector('[data-role="own"]');
+        if (own) c.querySelector('[data-role="meals"]').textContent = own.checked
+            ? mealDatesText(prefix, c.querySelector('[data-role="in"]').value, c.querySelector('[data-role="out"]').value,
+                c.querySelector('[data-role="arrTime"]'), c.querySelector('[data-role="depTime"]'), false) : '';
+    });
+    const from = form.check_in.value, to = form.check_out.value;
+    form.querySelector('[data-meal-dates]').textContent = mealDatesText(prefix, from, to,
+        document.getElementById(prefix + 'ArrivalTime'), document.getElementById(prefix + 'DepartureTime'));
+
+    const more = prefix === 'booking'
+        ? [form.contact_name.value, form.contact_phone.value, form.contact_telegram.value, form.name.value, form.notes.value]
+        : [form.notes.value];
+    form.querySelector('.sf-more-sum').textContent = more.map(v => v.trim()).filter(Boolean).join(' · ') || tf('timeline_not_filled', 'не заполнено');
+
+    // Мест может быть больше, чем вписанных людей — считаем места
+    const n = prefix === 'booking' && !modalContext?.editResidentId
+        ? Math.max(parseInt(form.beds_count.value) || 1, cards.length) : cards.length;
+    const nights = from && to && to >= from
+        ? Math.round((DateUtils.parseDate(to) - DateUtils.parseDate(from)) / 86400000) : null;
+    form.querySelector('.sf-total').textContent = `${tf('timeline_group_people', 'Людей')}: ${n}`
+        + (nights === null ? '' : ` · ${tf('timeline_nights', 'ночей')}: ${nights}`);
+}
+['booking', 'checkin'].forEach(prefix => {
+    const form = document.getElementById(prefix + 'Form');
+    ['input', 'change'].forEach(type => form.addEventListener(type, () => refreshStayForm(prefix)));
+    form.addEventListener('click', ev => {
+        const head = ev.target.closest('[data-action="card-toggle"]');
+        if (head) head.closest('[data-person-card]').classList.toggle('open');
+    });
+    // Незаполненное обязательное поле в свёрнутом блоке — раскрываем, иначе браузер молча не сохранит
+    form.addEventListener('invalid', ev => {
+        ev.target.closest('details')?.setAttribute('open', '');
+        ev.target.closest('[data-person-card]')?.classList.add('open');
+    }, true);
+});
+
+// Контакт свёрнут: не указан — это первый человек брони
+function fillBookingContact() {
+    const contact = document.getElementById('bookingContactName');
+    if (contact.required && !contact.value.trim()) contact.value = document.getElementById('bookingVaishnavSearch').value.trim();
+}
+
+// Пока роль не правили руками (и она не взята из карточки), она как у первого человека
+function syncPersonRole(row, prefix) {
+    const cat = row.querySelector('[data-role="cat"]'), dept = row.querySelector('[data-role="dept"]');
+    if (!cat) return;
+    const mainCat = document.getElementById(prefix + 'Category').value;
+    const mainDept = document.getElementById(prefix + 'Department').value;
+    if (cat.dataset.manual !== '1') cat.value = mainCat;
+    const mode = deptMode(cat.value, document.getElementById(prefix + 'Retreat')?.value);
+    applyDeptMode(dept, mode, '');
+    if (mode === 'staff' && dept.dataset.manual !== '1') {
+        dept.value = cardDepartment(row.querySelector('[data-role="id"]').value)
+            || (isStaffCategory(mainCat) ? mainDept : '') || '';
+    }
+    dept.closest('label').classList.toggle('hidden', mode === 'none');
+    row.querySelector('[data-role="deptLabel"]').textContent = deptModeLabel(mode);
+    row.querySelector('[data-role="service"]').closest('label').classList.toggle('hidden', mode !== 'staff');
+}
+function syncPersonRoles(prefix) {
+    document.querySelectorAll(`#${prefix}ExtraPeople [data-person-row]`).forEach(row => syncPersonRole(row, prefix));
+    refreshStayForm(prefix);
+}
+
+function readPersonRole(row, prefix) {
+    const category_id = row.querySelector('[data-role="cat"]').value || null;
+    const mode = deptMode(category_id, document.getElementById(prefix + 'Retreat')?.value);
+    return {
+        category_id,
+        department_id: mode === 'none' ? null : (row.querySelector('[data-role="dept"]').value || null),
+        service: mode === 'staff' ? (row.querySelector('[data-role="service"]').value.trim() || null) : null
+    };
+}
+
+// Волонтёр или команда без департамента — назвать, у кого не указан
+function rolesHaveDepartment(people) {
+    const bad = people.find(p => isStaffCategory(p.category_id) && !p.department_id);
+    if (!bad) return true;
+    document.querySelectorAll('#actionModal [data-person-card]').forEach(c => c.classList.add('open'));
+    Layout.showNotification((bad.name ? bad.name + ': ' : '')
+        + tf('timeline_department_required', 'Выберите департамент: у волонтёра и команды он обязателен'), 'error');
+    return false;
 }
 
 // ===== «Волонтёр ретрита» (мигр. 697, ВГ + Ачинтья Кришна 15.10) =====
@@ -1275,11 +1482,14 @@ function toggleBookingStaffFields() {
 // приезд — расход в себестоимости прасада этих ретритов. Список — ретриты в даты брони + уже отмеченные.
 const categorySlug = id => categories.find(c => c.id === id)?.slug;
 const isServesCategory = id => categorySlug(id) === 'retreat_volunteer';
+// Список ретритов общий на бронь; нужен, если «Волонтёр ретрита» хоть кто-то из людей
+const bookingHasServes = () => [document.getElementById('bookingCategory'),
+    ...document.querySelectorAll('#bookingExtraPeople [data-role="cat"]')].some(s => isServesCategory(s?.value));
 function renderBookingServes(selected) {
     const box = document.getElementById('bookingServesFields');
     const list = document.getElementById('bookingServesList');
     if (!box || !list) return;
-    const on = isServesCategory(document.getElementById('bookingCategory')?.value);
+    const on = bookingHasServes();
     box.classList.toggle('hidden', !on);
     if (!on && !selected) return;
     const keep = new Set(selected || [...list.querySelectorAll('input:checked')].map(i => i.value));
@@ -1294,7 +1504,7 @@ function renderBookingServes(selected) {
               <span>${e(Layout.getName(r))} <span class="opacity-60">${e(DateUtils.formatRange(r.start_date, r.end_date))}</span></span></label>`).join('')
         : `<div class="text-sm opacity-60">${e(tf('timeline_serves_none', 'В даты брони ретритов нет'))}</div>`;
 }
-const bookingServesIds = () => isServesCategory(document.getElementById('bookingCategory')?.value)
+const bookingServesIds = () => bookingHasServes()
     ? [...document.querySelectorAll('#bookingServesList input:checked')].map(i => i.value) : [];
 // Ретриты не отмечены — сохранить можно, но себестоимость покажет ⚠ (решение ВГ 15.10)
 function warnNoServes(categoryId, ids) {
@@ -1322,8 +1532,8 @@ function updateBookingNewPersonHint() {
 // Кнопка «Изменить» в окне проживания открывает ту же форму «Бронирование» с заполненными
 // полями: категория, человек, департамент и служение, даты, ретрит, прасад, примечания,
 // название и контакт брони. Номер меняется кнопкой «Перенос» — там подбор свободных мест.
-// У брони на несколько мест категория, ретрит, департамент и прасад меняются у всех мест,
-// даты и человек — только у этого места.
+// У брони на несколько мест ретрит и прасад меняются у всех мест; роль (категория, департамент,
+// служение), даты и человек — только у этого места (ВГ 24.12).
 function setBookingEditMode(on, isLiving) {
     document.getElementById('bookingSubmit').textContent = on ? tf('save', 'Сохранить') : t('add_booking');
     if (on) document.getElementById('bookingTitle').textContent = isLiving
@@ -1389,9 +1599,9 @@ async function openBookingEdit() {
     } else {
         document.getElementById('bookingVaishnavSearch').value = res.guest_name || '';
     }
+    toggleBookingStaffFields();
     document.getElementById('bookingDepartment').value = res.department_id || '';
     document.getElementById('bookingService').value = res.vaishnavas?.service || '';
-    toggleBookingStaffFields();
     renderBookingServes(res.serves_retreat_ids || []);
 
     // Бронь на несколько мест — подсказка, что меняется у всех
@@ -1402,7 +1612,10 @@ async function openBookingEdit() {
             .eq('booking_id', res.booking_id).neq('status', 'cancelled');
         modalContext.bookingPlaces = count || 1;
         if (count > 1) {
-            hint.textContent = tf('timeline_edit_group_hint', 'В брони {n} мест: категория, ретрит, департамент и прасад изменятся у всех мест, даты и человек — только у этого места.').replace('{n}', count);
+            hint.textContent = (res.vaishnava_id || res.guest_name
+                ? tf('timeline_edit_group_hint', 'В брони {n} мест: ретрит и прасад изменятся у всех мест; категория, департамент, служение, даты и человек — только у этого места.')
+                : tf('timeline_edit_group_hint_unnamed', 'В брони {n} мест: ретрит и прасад изменятся у всех мест, категория и департамент — у всех мест без имени, даты — только у этого места.')
+            ).replace('{n}', count);
             hint.classList.remove('hidden');
         }
     }
@@ -1424,7 +1637,9 @@ async function saveBookingEdit(form) {
         Layout.showNotification(retreatDatesMismatchText(), 'warning');
     }
     const staff = isStaffCategory(categoryId);
-    const departmentId = staff ? (form.department_id?.value || null) : (res.department_id || null);
+    // Поле скрыто (ретрит, группа…) — департамент не трогаем, пока категория прежняя
+    const departmentId = deptMode(categoryId, retreatId) !== 'none' ? (form.department_id?.value || null)
+        : categoryId === res.category_id ? (res.department_id || null) : null;
     const service = staff ? (form.service?.value.trim() || null) : null;
     if (staff && !departmentId) {
         Layout.showNotification(tf('timeline_department_required', 'Выберите департамент: у волонтёра и команды он обязателен'), 'error');
@@ -1482,9 +1697,17 @@ async function saveBookingEdit(form) {
         // Общее для брони — у остальных её мест
         if ((modalContext.bookingPlaces || 1) > 1) {
             const { error: grpError } = await Layout.db.from('residents')
-                .update({ category_id: categoryId, retreat_id: retreatId, department_id: departmentId, breakfast, lunch, serves_retreat_ids: servesIds })
+                .update({ retreat_id: retreatId, breakfast, lunch })
                 .eq('booking_id', res.booking_id).neq('id', res.id).neq('status', 'cancelled');
             if (grpError) Layout.handleError(grpError, tf('timeline_edit_booking', 'Изменить бронь'));
+            // Роль у каждого своя (ВГ 24.12); одинаковая она только у мест без имени
+            if (!vaishnavaId && !typedName) {
+                const { error: roleError } = await Layout.db.from('residents')
+                    .update({ category_id: categoryId, department_id: departmentId, serves_retreat_ids: servesIds })
+                    .eq('booking_id', res.booking_id).neq('id', res.id).neq('status', 'cancelled')
+                    .is('vaishnava_id', null).is('guest_name', null);
+                if (roleError) Layout.handleError(roleError, tf('timeline_edit_booking', 'Изменить бронь'));
+            }
         }
         // Даты брони пересчитает база по местам (миграции 583/584)
         const { error: bError } = await Layout.db.from('bookings').update({
@@ -1545,7 +1768,7 @@ function searchVaishnavas(query) {
     const matches = findPeople(query).slice(0, 10);
 
     if (matches.length === 0) {
-        suggestionsEl.innerHTML = `<div class="p-3 text-gray-500 text-sm">${t('timeline_not_found')}</div>`;
+        suggestionsEl.innerHTML = `<div class="p-3 text-gray-500 text-sm">${e(tf('timeline_new_person_hint', 'Нет в справочнике — при сохранении будет заведена черновая карточка «{name}»').replace('{name}', () => query))}</div>`;
     } else {
         suggestionsEl.innerHTML = matches.map(v => {
             const name = getVaishnavFullName(v);
@@ -1561,6 +1784,8 @@ function searchVaishnavas(query) {
 // Имя правят руками — прежний выбор снимаем, иначе заселим того, кого выбрали раньше
 function onCheckinVaishnavInput(value) {
     const idEl = document.getElementById('checkinVaishnavId');
+    // Не выбрали из списка — это имя нового человека
+    document.getElementById('checkinGuestName').value = value.trim();
     if (idEl.value) {
         idEl.value = '';
         document.getElementById('guestFields').classList.remove('hidden');
@@ -1583,12 +1808,11 @@ function selectVaishnava(id) {
     document.getElementById('checkinVaishnavSearch').value = name;
     document.getElementById('vaishnavaSuggestions').classList.add('hidden');
     document.getElementById('clearVaishnava').classList.remove('hidden');
-    // Скрываем поля нового гостя
+    // Телефон — только у нового гостя
     document.getElementById('guestFields').classList.add('hidden');
     document.getElementById('checkinGuestName').value = '';
     // Департамент — из карточки человека, если у места он не указан
-    const deptSel = document.getElementById('checkinDepartment');
-    if (deptSel && !deptSel.value && v?.department_id) deptSel.value = v.department_id;
+    toggleCheckinDept();
     const serviceEl = document.getElementById('checkinService');
     if (serviceEl && !serviceEl.value && v?.service) serviceEl.value = v.service;
     updateCheckinDest();
@@ -1639,6 +1863,7 @@ function showRetreatWarn(prefix) {
     const bad = retreatDatesMismatch(sel.value, from, to);
     warn.textContent = bad ? retreatDatesMismatchText() : '';
     warn.classList.toggle('hidden', !bad);
+    refreshStayForm(prefix);
 }
 
 // Пока кэш переводов у пользователя не обновился, показываем русский текст, а не имя ключа
@@ -2085,9 +2310,7 @@ function selectBookingVaishnava(id) {
     const form = document.getElementById('bookingForm');
     if (form && !form.contact_name.value.trim()) form.contact_name.value = name;
     // Департамент — из карточки человека (одна база команды, ВГ 08.10); выбранный вручную не перебиваем
-    const deptSel = document.getElementById('bookingDepartment');
-    if (deptSel && !deptSel.value && v?.department_id) deptSel.value = v.department_id;
-    updateBookingNewPersonHint();
+    toggleBookingStaffFields();
     suggestBookingRetreat();
     suggestBookingCategory(id);
 }
@@ -2161,51 +2384,39 @@ document.getElementById('bookingVaishnavaSuggestions')?.addEventListener('click'
 // ===== Несколько человек в одной брони (ВГ 02.10) =====
 // Под первым «Вайшнавом» — «+ ещё человек»: каждое имя занимает своё место брони,
 // число мест подтягивается под число людей. Из справочника — поиском, нет там — просто имя.
-// У каждого добавленного свои заезд и выезд (ВГ 08.10): сначала общие даты брони,
-// правят только тому, кто едет иначе. Первый человек и безымянные места — по общим датам.
+// Даты и время — как у всей брони; кто едет иначе — «Свои даты и время» (ВГ 08.10, 24.12)
 function addBookingPersonRow() {
-    const box = document.getElementById('bookingExtraPeople');
-    if (!box) return;
-    const form = document.getElementById('bookingForm');
-    const row = document.createElement('div');
-    row.className = 'mt-2';
-    row.dataset.personRow = '1';
-    row.innerHTML = `<div class="relative flex gap-1">
-            <input type="hidden" data-role="id" />
-            <input type="text" data-role="name" class="input input-bordered input-sm w-full" autocomplete="off"
-                   placeholder="${e(tf('timeline_search_by_name', 'Поиск по имени...'))}" />
-            <button type="button" class="btn btn-ghost btn-xs self-center" data-action="remove-booking-person">✕</button>
-            <div data-role="suggestions" class="hidden absolute z-50 top-full left-0 right-8 bg-base-100 shadow-lg rounded-lg mt-1 max-h-48 overflow-y-auto border"></div>
+    const row = addPersonCard('booking', `
+        <label class="flex items-center gap-2 mt-3 cursor-pointer text-sm">
+            <input type="checkbox" data-role="own" class="checkbox checkbox-sm" />
+            <span>${e(tf('timeline_own_dates', 'Свои даты и время'))}</span>
+        </label>
+        <div class="sf-when mt-2 hidden" data-role="ownBox">
+            <div><span class="sf-label">${e(tf('check_in', 'Заезд'))}</span>
+                <input type="date" data-role="in" class="input input-bordered input-sm w-full" />
+                <div data-role="arrTime" data-arrival-time="in"></div></div>
+            <div><span class="sf-label">${e(tf('check_out', 'Выезд'))}</span>
+                <input type="date" data-role="out" class="input input-bordered input-sm w-full" />
+                <div data-role="depTime" data-arrival-time="out"></div></div>
         </div>
-        <div class="flex items-center gap-1 mt-1 pr-8 text-xs opacity-80">
-            <span>${e(tf('check_in', 'Заезд'))}</span>
-            <input type="date" data-role="in" class="input input-bordered input-xs flex-1 min-w-0" value="${e(form.check_in.value)}" />
-            <span>${e(tf('check_out', 'Выезд'))}</span>
-            <input type="date" data-role="out" class="input input-bordered input-xs flex-1 min-w-0" value="${e(form.check_out.value)}" />
-        </div>
-        <div class="grid grid-cols-2 gap-1 pr-8">
-            <div data-role="arrTime" data-arrival-time="in"></div>
-            <div data-role="depTime" data-arrival-time="out"></div>
-        </div>`;
-    box.appendChild(row);
+        <div class="sf-meals" data-role="meals"></div>`);
     row.querySelector('[data-role="arrTime"]')._dateEl = row.querySelector('[data-role="in"]');
-    ArrivalTime.set(row.querySelector('[data-role="arrTime"]'));
-    ArrivalTime.set(row.querySelector('[data-role="depTime"]'));
     syncBookingBeds();
+    refreshStayForm('booking');
     row.querySelector('[data-role="name"]').focus();
 }
 
-// Общие даты сменили — у строк, где даты не правили руками, они идут следом
-function syncBookingPersonDates() {
+// Включили «свои даты» — начинаем с общих дат и времени
+function toggleOwnDates(row) {
     const form = document.getElementById('bookingForm');
-    document.querySelectorAll('#bookingExtraPeople [data-person-row]').forEach(row => {
-        const din = row.querySelector('[data-role="in"]'), dout = row.querySelector('[data-role="out"]');
-        if (din.dataset.manual !== '1') din.value = form.check_in.value;
-        if (dout.dataset.manual !== '1') dout.value = form.check_out.value;
-    });
+    const on = row.querySelector('[data-role="own"]').checked;
+    row.querySelector('[data-role="ownBox"]').classList.toggle('hidden', !on);
+    if (!on) return;
+    row.querySelector('[data-role="in"]').value = form.check_in.value;
+    row.querySelector('[data-role="out"]').value = form.check_out.value;
+    ArrivalTime.set(row.querySelector('[data-role="arrTime"]'), ArrivalTime.get(document.getElementById('bookingArrivalTime')));
+    ArrivalTime.set(row.querySelector('[data-role="depTime"]'), ArrivalTime.get(document.getElementById('bookingDepartureTime')));
 }
-document.getElementById('bookingDateIn')?.addEventListener('change', syncBookingPersonDates);
-document.getElementById('bookingDateOut')?.addEventListener('change', syncBookingPersonDates);
 
 // Мест не меньше, чем людей; больше — если вписали вручную (едут ещё безымянные)
 function syncBookingBeds() {
@@ -2220,42 +2431,41 @@ function bookingPeople() {
     const mainName = document.getElementById('bookingVaishnavSearch')?.value.trim() || '';
     const people = [{
         id: document.getElementById('bookingVaishnavId')?.value || soleSamePersonId(mainName),
-        name: mainName
+        name: mainName,
+        category_id: form.category_id?.value || null,
+        department_id: deptMode(form.category_id?.value, form.retreat_id?.value) === 'none' ? null : (form.department_id?.value || null),
+        service: isStaffCategory(form.category_id?.value) ? (form.service?.value.trim() || null) : null
     }];
     document.querySelectorAll('#bookingExtraPeople [data-person-row]').forEach(row => {
         const name = row.querySelector('[data-role="name"]').value.trim();
         const id = row.querySelector('[data-role="id"]').value || soleSamePersonId(name);
-        const check_in = row.querySelector('[data-role="in"]').value || null;
-        const check_out = row.querySelector('[data-role="out"]').value || null;
-        const times = ArrivalTime.toPlace(row.querySelector('[data-role="arrTime"]'), row.querySelector('[data-role="depTime"]'));
+        // Без «своих дат» — даты и время общие (null подставит saveBooking)
+        const own = row.querySelector('[data-role="own"]').checked;
+        const check_in = own ? row.querySelector('[data-role="in"]').value || null : null;
+        const check_out = own ? row.querySelector('[data-role="out"]').value || null : null;
+        const times = own ? ArrivalTime.toPlace(row.querySelector('[data-role="arrTime"]'), row.querySelector('[data-role="depTime"]')) : null;
         // Безымянное место тоже берём, если у него свои даты или время (ВГ 08.10)
-        const ownDates = check_in !== form.check_in.value || check_out !== form.check_out.value
-            || !!times.arrival_time || !!times.departure_time;
-        if (id || name || ownDates) people.push({ id, name, check_in, check_out, times });
+        if (id || name || own) people.push({ id, name, check_in, check_out, times, ...readPersonRole(row, 'booking') });
     });
     return people;
 }
 
-// Строки «+ ещё человек» в форме заселения (самостоятельное проживание, ВГ 06.12):
-// только имя — даты, категория, департамент и служение общие
+// «+ ещё человек» в форме заселения: имя и роль, даты общие (ВГ 06.12; в номер — тоже, 24.12)
 function addCheckinPersonRow() {
-    const box = document.getElementById('checkinExtraPeople');
-    if (!box) return;
-    const row = document.createElement('div');
-    row.className = 'mt-2';
-    row.dataset.personRow = '1';
-    row.innerHTML = `<div class="relative flex gap-1">
-            <input type="hidden" data-role="id" />
-            <input type="text" data-role="name" class="input input-bordered input-sm w-full" autocomplete="off"
-                   placeholder="${e(tf('timeline_search_by_name', 'Поиск по имени...'))}" />
-            <button type="button" class="btn btn-ghost btn-xs self-center" data-action="remove-booking-person">✕</button>
-            <div data-role="suggestions" class="hidden absolute z-50 top-full left-0 right-8 bg-base-100 shadow-lg rounded-lg mt-1 max-h-48 overflow-y-auto border"></div>
-        </div>`;
-    box.appendChild(row);
+    const row = addPersonCard('checkin');
+    refreshStayForm('checkin');
     row.querySelector('[data-role="name"]').focus();
 }
 
+// Новое открытие формы: первый человек раскрыт, редкое свёрнуто
+function openMainCard(prefix) {
+    document.querySelector(`[data-people="${prefix}"] [data-person-card]`).classList.add('open');
+    document.getElementById(prefix + 'More').open = false;
+    document.querySelector('#actionModal .modal-box').scrollTop = 0;
+}
+
 function resetCheckinPeople(show) {
+    openMainCard('checkin');
     const box = document.getElementById('checkinExtraPeople');
     if (box) box.innerHTML = '';
     document.getElementById('checkinAddPerson')?.classList.toggle('hidden', !show);
@@ -2265,15 +2475,21 @@ function checkinExtraPeople() {
     return [...document.querySelectorAll('#checkinExtraPeople [data-person-row]')]
         .map(row => {
             const name = row.querySelector('[data-role="name"]').value.trim();
-            return { id: row.querySelector('[data-role="id"]').value || soleSamePersonId(name), name };
+            return { id: row.querySelector('[data-role="id"]').value || soleSamePersonId(name), name, ...readPersonRole(row, 'checkin') };
         })
         .filter(p => p.id || p.name);
 }
 
 ['bookingExtraPeople', 'checkinExtraPeople'].forEach(boxId => {
     const box = document.getElementById(boxId);
+    const prefix = boxId.replace('ExtraPeople', '');
     box?.addEventListener('change', ev => {
-        if (['in', 'out'].includes(ev.target.dataset.role)) ev.target.dataset.manual = '1';
+        if (['cat', 'dept'].includes(ev.target.dataset.role)) {
+            ev.target.dataset.manual = '1';
+            syncPersonRole(ev.target.closest('[data-person-row]'), prefix);
+            if (prefix === 'booking') renderBookingServes();
+        }
+        if (ev.target.dataset.role === 'own') toggleOwnDates(ev.target.closest('[data-person-row]'));
     });
     box?.addEventListener('input', ev => {
         const row = ev.target.closest('[data-person-row]');
@@ -2291,13 +2507,19 @@ function checkinExtraPeople() {
     box?.addEventListener('click', ev => {
         const row = ev.target.closest('[data-person-row]');
         if (!row) return;
-        if (ev.target.closest('[data-action="remove-booking-person"]')) { row.remove(); if (boxId === 'bookingExtraPeople') syncBookingBeds(); return; }
+        if (ev.target.closest('[data-action="remove-booking-person"]')) { row.remove(); if (boxId === 'bookingExtraPeople') syncBookingBeds(); refreshStayForm(prefix); return; }
         const pick = ev.target.closest('[data-action="select-booking-person"]');
         if (pick) {
             const v = vaishnavas.find(x => x.id === pick.dataset.id);
             row.querySelector('[data-role="id"]').value = pick.dataset.id;
             row.querySelector('[data-role="name"]').value = v ? getVaishnavName(v) : '';
             row.querySelector('[data-role="suggestions"]').classList.add('hidden');
+            // Команда или волонтёр по карточке — подставляем, выбранное вручную не перебиваем
+            const cat = row.querySelector('[data-role="cat"]');
+            const own = ['team', 'volunteer'].includes(v?.status) ? BOOKING_STATUS_CATEGORY[v.status] : null;
+            if (own && cat.dataset.manual !== '1') { cat.value = own; cat.dataset.manual = '1'; }
+            syncPersonRole(row, prefix);
+            refreshStayForm(prefix);
         }
     });
     box && document.addEventListener('click', ev => {
@@ -2375,6 +2597,7 @@ function resetBookingRetreatAuto() {
 
 async function applyBookingRetreat() {
     // При правке брони ничего не подставляем — только питание по заявке группы
+    toggleBookingStaffFields();
     if (modalContext?.editResidentId) return applyBookingMealGroup();
     const form = document.getElementById('bookingForm');
     const retreatId = form.retreat_id.value;
@@ -2447,6 +2670,7 @@ function setPrasadByGroup(mealGroup, form, checks, note, mealTypeSel) {
         : mealGroup
         ? `Питание отдельно от проживания: кухня считает по заявке «${e(mealGroup.name)}» в <a class="link link-primary" href="../vaishnavas/groups.html" target="_blank">«Питании по заявке»</a>. Лишний едок — добавьте его в числа заявки.`
         : '';
+    refreshStayForm(form.id.replace('Form', ''));
 }
 
 // Контактное лицо: из справочника — телефон и телеграм из карточки; иначе просто имя
@@ -2497,8 +2721,9 @@ async function offerRetreatContact(retreatId, contactId) {
 function clearVaishnavSelection() {
     document.getElementById('checkinVaishnavId').value = '';
     document.getElementById('checkinVaishnavSearch').value = '';
+    document.getElementById('checkinGuestName').value = '';
     document.getElementById('clearVaishnava').classList.add('hidden');
-    // Показываем поля нового гостя
+    // Телефон нового гостя
     document.getElementById('guestFields').classList.remove('hidden');
     updateCheckinDest();
     const sel = document.getElementById('checkinRetreat');
@@ -2548,7 +2773,7 @@ async function saveCheckin(e) {
     const data = {
         room_id: modalContext.roomId,
         category_id: form.category_id.value || null,
-        vaishnava_id: form.vaishnava_id.value || null,
+        vaishnava_id: form.vaishnava_id.value || soleSamePersonId(form.guest_name.value),
         guest_name: form.guest_name.value || null,
         guest_phone: form.guest_phone?.value || null,
         check_in: form.check_in.value,
@@ -2590,15 +2815,10 @@ async function saveCheckin(e) {
     // Волонтёр и команда — департамент обязателен, как в брони; у остальных место его не меняет
     const staff = isStaffCategory(data.category_id);
     const service = staff ? (form.service?.value.trim() || null) : null;
-    if (staff) {
-        data.department_id = form.department_id.value || null;
-        if (!data.department_id) {
-            Layout.showNotification(tf('timeline_department_required', 'Выберите департамент: у волонтёра и команды он обязателен'), 'error');
-            return;
-        }
-    }
+    if (deptMode(data.category_id, data.retreat_id) !== 'none') data.department_id = form.department_id.value || null;
     // Ещё люди (самостоятельное проживание) — те же даты и поля, каждый своей записью
     const extraPeople = modalContext.isConversion ? [] : checkinExtraPeople();
+    if (!rolesHaveDepartment([data, ...extraPeople])) return;
     const chosenIds = [data.vaishnava_id, ...extraPeople.map(p => p.id)].filter(Boolean);
     if (new Set(chosenIds).size !== chosenIds.length) {
         Layout.showNotification(tf('timeline_person_twice', 'Один и тот же человек выбран дважды'), 'error');
@@ -2619,10 +2839,11 @@ async function saveCheckin(e) {
     }
     const extraRows = [];
     for (const p of extraPeople) {
-        const id = await ensurePerson(p.id, p.name, service, data.category_id);
+        const id = await ensurePerson(p.id, p.name, p.service, p.category_id);
         if (!id) return;
-        // «Куда едет» — только у первого: у остальных пусто, допишут при выселении
-        extraRows.push({ ...data, vaishnava_id: id, guest_name: null, guest_phone: null, next_destination: null });
+        // «Куда едет» и примечание поварам — только у первого
+        extraRows.push({ ...data, vaishnava_id: id, guest_name: null, guest_phone: null, next_destination: null, kitchen_note: null,
+            category_id: p.category_id || data.category_id, department_id: p.department_id });
     }
 
     let error;
@@ -2735,18 +2956,13 @@ async function saveBooking(e) {
     // Волонтёр и команда (ВГ 02.10): департамент обязателен; человек — из справочника,
     // а если его там нет, по вписанному имени заводим черновую карточку
     const staff = isStaffCategory(bookingCategoryId);
-    const departmentId = staff ? (form.department_id?.value || null) : null;
-    const service = staff ? (form.service?.value.trim() || null) : null;
-    if (staff && !departmentId) {
-        Layout.showNotification(tf('timeline_department_required', 'Выберите департамент: у волонтёра и команды он обязателен'), 'error');
-        return;
-    }
+    if (!rolesHaveDepartment(people)) return;
     if (staff && !people[0].id && !people[0].name) {
         Layout.showNotification(tf('timeline_person_required', 'Укажите человека: выберите из справочника или впишите имя — заведём черновую карточку'), 'error');
         return;
     }
     const servesIds = bookingServesIds();
-    warnNoServes(bookingCategoryId, servesIds);
+    if (bookingHasServes()) warnNoServes(categories.find(c => c.slug === 'retreat_volunteer')?.id, servesIds);
 
     // Ночи ретрита «весь Гостевой дом» — осознанное подтверждение (668); у людей могут быть свои даты
     const houseRows = [{ check_in: form.check_in.value, check_out: form.check_out.value }, ...people]
@@ -2757,8 +2973,8 @@ async function saveBooking(e) {
     // У каждого вписанного имени — черновая карточка (842): и у команды, и у гостя
     for (const p of people) {
         if (!p.id && !p.name) continue;   // безымянное место со своими датами — карточка не нужна
-        if (!staff && p.id) continue;
-        p.id = await ensurePerson(p.id, p.name, service, bookingCategoryId);
+        if (!isStaffCategory(p.category_id) && p.id) continue;
+        p.id = await ensurePerson(p.id, p.name, p.service, p.category_id);
         if (!p.id) return;
     }
     const bookingVaishnavaId = people[0].id;
@@ -2795,23 +3011,24 @@ async function saveBooking(e) {
     const residents = [];
     for (let i = 0; i < bedsCount; i++) {
         const person = people[i];
+        const role = person || people[0];   // безымянные места — как у первого
         residents.push({
             room_id: modalContext.roomId,
             booking_id: booking.id,
             vaishnava_id: person?.id || null,
             guest_name: person && !person.id ? (person.name || null) : null,
-            // Пусто — не передаём, чтобы сработал default колонки («Гость»)
-            ...(bookingCategoryId ? { category_id: bookingCategoryId } : {}),
+            // Роль у каждого своя (ВГ 24.12); пусто — «Гость»
+            category_id: role.category_id || categories.find(c => c.slug === 'guest')?.id,
             // Департамент — у каждого места; у места с человеком база пишет его в историю служения
-            department_id: departmentId,
-            serves_retreat_ids: servesIds,
+            department_id: role.department_id,
+            serves_retreat_ids: isServesCategory(role.category_id) ? servesIds : [],
             // Ретрит с брони: без него место не свяжется ни с регистрацией,
             // ни с долгом при выезде
             retreat_id: bookingRetreatId,
             check_in: person?.check_in || form.check_in.value,
             check_out: person?.check_out || form.check_out.value,
-            // Время — у каждого своё; первый и безымянные — по общему (670)
-            ...(i === 0 || !person ? mainTimes : person.times),
+            // Время — общее, у кого «свои даты» — своё (670)
+            ...(person?.times || mainTimes),
             // Примечание поварам — одно на бронь, у первого места
             kitchen_note: i === 0 ? kitchenNote : null,
             // Доп. кровать мероприятия (854) — одна на номер: первое место брони
@@ -3100,7 +3317,7 @@ function openResidentModal(guestData, buildingName, roomName) {
                </select>`
             : `<span class="font-medium">${e(departmentName(res.department_id) || '—')}</span>`;
         infoHtml += `<div class="flex justify-between items-center gap-2 py-1 border-b">
-            <span class="text-gray-500">${tf('department', 'Департамент')}:</span>
+            <span class="text-gray-500">${e(deptModeLabel(isStaffCategory(res.category_id) ? 'staff' : 'payer'))}:</span>
             ${control}
         </div>`;
     }
@@ -3800,7 +4017,7 @@ async function deleteResident() {
 }
 
 // Сменить департамент места прямо из окна проживания (ВГ 02.10).
-// У брони на несколько мест меняем у всех её мест — департамент у брони один
+// Только у этого человека (ВГ 24.12); у места без имени — у всех безымянных мест брони
 async function setResidentDepartment(sel) {
     if (!currentResident || !canEditTimeline()) return;
     const res = currentResident.rawData;
@@ -3813,7 +4030,8 @@ async function setResidentDepartment(sel) {
     }
     sel.disabled = true;
     const q = Layout.db.from('residents').update({ department_id: departmentId });
-    const { error } = await (res.booking_id ? q.eq('booking_id', res.booking_id) : q.eq('id', currentResident.id));
+    const { error } = await (res.booking_id && !res.vaishnava_id && !res.guest_name
+        ? q.eq('booking_id', res.booking_id).is('vaishnava_id', null).is('guest_name', null) : q.eq('id', res.id));
     sel.disabled = false;
     if (error) {
         sel.value = res.department_id || '';
@@ -5366,10 +5584,10 @@ async function convertToCheckin() {
     else delete retreatSel.dataset.touched;
     const catSel = document.getElementById('checkinCategory');
     if (res.category_id && catSel?.querySelector(`option[value="${res.category_id}"]`)) catSel.value = res.category_id;
-    document.getElementById('checkinDepartment').value = res.department_id || '';
-    document.getElementById('checkinService').value = res.vaishnavas?.service || '';
     resetCheckinPeople(false);
     toggleCheckinDept();
+    document.getElementById('checkinDepartment').value = res.department_id || '';
+    document.getElementById('checkinService').value = res.vaishnavas?.service || '';
     const notes = res.notes || res.bookings?.notes;
     if (notes) document.querySelector('#checkinForm [name="notes"]').value = notes;
     const hint = document.getElementById('checkinRetreatHint');
@@ -5493,13 +5711,16 @@ function showSearchMatch(scroll) {
 function scrollToSearchBar(bar) {
     const container = document.getElementById('tableContainer');
     if (!container) return;
+    // Найденный — в скрытой внешней гостинице: показать её строки, прокрутка приведёт к его датам
+    const temp = bar.closest('tr')?.dataset.tempBuilding;
+    if (temp) container.querySelectorAll(`tr[data-temp-building="${temp}"]`).forEach(tr => tr.classList.remove('temp-out'));
     const c = container.getBoundingClientRect();
     const b = bar.getBoundingClientRect();
     const stickyW = container.querySelector('thead th.sticky-col')?.offsetWidth || 0;
     const headH = container.querySelector('thead')?.offsetHeight || 0;
     const top = container.scrollTop + (b.top - c.top) - headH - (c.height - headH - b.height) / 2;
     const left = container.scrollLeft + (b.left - c.left) - stickyW - 40;
-    container.scrollTo({ top: Math.max(0, top), left: Math.max(0, left), behavior: 'smooth' });
+    container.scrollTo({ top: Math.max(0, top), left: Math.max(0, left), behavior: temp ? 'instant' : 'smooth' });
 }
 
 function stepTimelineSearch(dir) {
@@ -5605,6 +5826,23 @@ function syncScroll() {
 
     tableContainer.addEventListener('scroll', () => {
         retreatsScroll.style.transform = `translateX(-${tableContainer.scrollLeft}px)`;
+        updateTempBuildings();
+    });
+}
+
+// Внешняя гостиница видна, только пока на экране есть даты, когда в ней кто-то живёт или забронирован
+// (ВГ 24.12): загружено 3 месяца вперёд, и мартовские брони держали её строки пустыми уже в декабре.
+// Долистали до этих дат — строки появляются
+function updateTempBuildings() {
+    const box = document.getElementById('tableContainer');
+    if (!box?.clientWidth) return;
+    const label = box.querySelector('thead th.sticky-col')?.offsetWidth || 0;
+    const day = box.querySelector('.row-dates th.day-start')?.offsetWidth || CELL_WIDTH * 2;
+    const from = box.scrollLeft / day, to = (box.scrollLeft + box.clientWidth - label) / day;
+    timelineData.buildings.filter(b => b.isTemporary).forEach(b => {
+        const busy = b.rooms.some(r => r.beds.some(bed => bed.guests.some(g =>
+            !g.isCleaning && g.startDay < to && g.endDay + 1 > from)));
+        box.querySelectorAll(`tr[data-temp-building="${b.id}"]`).forEach(tr => tr.classList.toggle('temp-out', !busy));
     });
 }
 
@@ -5661,6 +5899,7 @@ function renderTable() {
 
     // Здания
     timelineData.buildings.forEach(building => {
+        const buildingStart = html.length;
         const buildingCollapsed = collapsedBuildings.has(building.id);
         const arrowClass = buildingCollapsed ? 'collapsed' : '';
 
@@ -5701,8 +5940,8 @@ function renderTable() {
             html += `<span class="toggle-arrow ${roomArrowClass}">▼</span> ${t('timeline_room')} ${room.name}`;
             const stShown = rStatus === 'active' && dirtyPlaces ? 'dirty' : rStatus;
             // Значок рядом с номером, справа кнопка «Действие», под номером — что с ним (ВГ 18.12)
-            html += ` <span class="room-st-mark room-st-${stShown}">${roomStatusIcon(stShown)}</span>`;
-            if (canEditTimeline())
+            if (rst) html += ` <span class="room-st-mark room-st-${stShown}">${roomStatusIcon(stShown)}</span>`;
+            if (rst && canEditTimeline())
                 html += `<button type="button" class="room-st-action" data-action="room-status" data-room-id="${room.id}" title="${e(tf('timeline_room_status_change', 'Изменить статус'))}">${e(tf('timeline_room_action', 'Статус'))}</button>`;
             if (stShown !== 'active') html += `<div class="room-st-sub room-st-${stShown}">(${e(roomStatusLabel(stShown))})</div>`;
             // Мероприятие с «Доп. кроватями» в видимом периоде (854) — кнопка поставить её в номер
@@ -5929,6 +6168,8 @@ function renderTable() {
                 html += '</tr>';
             });
         });
+        if (building.isTemporary) html = html.slice(0, buildingStart)
+            + html.slice(buildingStart).replaceAll('<tr class="', `<tr data-temp-building="${building.id}" class="`);
     });
 
     // Разделитель «Самостоятельное проживание» на всю ширину: отделяет живущих в номерах
@@ -5938,6 +6179,7 @@ function renderTable() {
 
     html += '</tbody>';
     table.innerHTML = html;
+    updateTempBuildings();
 
     // Повторно применить подсветку поиска после перерисовки
     if (_searchQuery) applySearchHighlight();
@@ -6260,7 +6502,7 @@ function renderSelfGroupHtml(kind) {
         // Бронь без номера: заезд ещё не отмечен — пунктиром, как бронь в номерах
         const booked = !res.fromCrm && !res.arrived_at;
         const dates = `${DateUtils.formatShort(res.check_in)} — ${res.check_out ? DateUtils.formatShort(res.check_out) : '…'}`;
-        const dept = departmentName(res.department_id);
+        const dept = isStaffCategory(res.category_id) ? departmentName(res.department_id) : '';
         const note = res.notes || res.bookings?.notes || '';
         const title = [name, dept, cat ? Layout.getName(cat) : '', retreat ? Layout.getName(retreat) : '', dates, meals,
             booked ? t('timeline_booking') : '', res.fromCrm ? crmHint : '', note].filter(Boolean).join(' · ');

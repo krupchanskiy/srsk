@@ -63,21 +63,9 @@ function ensureDialog() {
                         <select id="gbRetreat" class="select select-bordered select-sm w-full"></select>
                         <span id="gbRetreatWarn" class="text-xs text-warning mt-1 hidden"></span>
                     </label>
-                    <label class="form-control" data-group-only>
+                    <label class="form-control sm:col-span-2" data-group-only>
                         <span class="label-text font-medium mb-1">${e(tf('timeline_group_name', 'Название группы'))}</span>
                         <input id="gbName" class="input input-bordered input-sm w-full" />
-                    </label>
-                    <label class="form-control">
-                        <span class="label-text font-medium mb-1">${e(tf('booking_contact_name', 'Контактное лицо'))}</span>
-                        <input id="gbContactName" class="input input-bordered input-sm w-full" />
-                    </label>
-                    <label class="form-control">
-                        <span class="label-text font-medium mb-1">${e(tf('booking_contact_phone', 'Телефон'))}</span>
-                        <input id="gbContactPhone" class="input input-bordered input-sm w-full" />
-                    </label>
-                    <label class="form-control">
-                        <span class="label-text font-medium mb-1">Telegram</span>
-                        <input id="gbContactTelegram" class="input input-bordered input-sm w-full" />
                     </label>
                     <div class="grid grid-cols-3 gap-3 sm:col-span-2">
                         <!-- Примерное время заезда/выезда всей брони (мигр. 670, ВГ 20.10) -->
@@ -115,11 +103,8 @@ function ensureDialog() {
                         <!-- Группа присылает числа по дням — заявка «По дням» прямо отсюда (ВГ, 03.11.2026) -->
                         <button type="button" class="btn btn-xs btn-outline" data-gb="meal-request" data-group-only>${e(tf('timeline_meal_by_request', 'По заявке — числа по дням'))}</button>
                     </div>
+                    <div id="gbMealDates" class="sm:col-span-2 text-sm -mt-1"></div>
                     <div id="gbMealNote" class="sm:col-span-2 text-xs opacity-80 hidden"></div>
-                    <label class="form-control sm:col-span-2">
-                        <span class="label-text font-medium mb-1">${e(tf('booking_notes', 'Примечания'))}</span>
-                        <input id="gbNotes" class="input input-bordered input-sm w-full" />
-                    </label>
                 </div>
 
                 <div class="flex flex-wrap items-center gap-3 text-xs mt-4 mb-2 opacity-80">
@@ -139,6 +124,32 @@ function ensureDialog() {
                     <span class="text-xs opacity-70">${e(tf('timeline_self_add_hint', 'без номера — живёт вне ашрама'))}</span>
                     <div id="gbSelfNames" class="w-full"></div>
                 </div>
+
+                <!-- Контакт и примечания свёрнуты, заполненное видно в строке (ВГ 24.12) -->
+                <details id="gbMore" class="mt-4 rounded-lg border border-gray-300">
+                    <summary class="flex items-center gap-3 px-3 py-2 cursor-pointer">
+                        <span class="font-medium text-sm">${e(tf('timeline_contact_and_notes_short', 'Контакт и примечания'))}</span>
+                        <span id="gbMoreSum" class="flex-1 min-w-0 truncate text-right text-sm text-gray-600"></span>
+                    </summary>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 px-3 pb-3">
+                    <label class="form-control">
+                        <span class="label-text font-medium mb-1">${e(tf('booking_contact_name', 'Контактное лицо'))}</span>
+                        <input id="gbContactName" class="input input-bordered input-sm w-full" />
+                    </label>
+                    <label class="form-control">
+                        <span class="label-text font-medium mb-1">${e(tf('booking_contact_phone', 'Телефон'))}</span>
+                        <input id="gbContactPhone" class="input input-bordered input-sm w-full" />
+                    </label>
+                    <label class="form-control">
+                        <span class="label-text font-medium mb-1">Telegram</span>
+                        <input id="gbContactTelegram" class="input input-bordered input-sm w-full" />
+                    </label>
+                    <label class="form-control sm:col-span-3">
+                        <span class="label-text font-medium mb-1">${e(tf('booking_notes', 'Примечания'))}</span>
+                        <input id="gbNotes" class="input input-bordered input-sm w-full" />
+                    </label>
+                    </div>
+                </details>
             </div>
 
             <div id="gbList" class="hidden overflow-y-auto flex-1 pr-1">
@@ -204,6 +215,7 @@ function ensureDialog() {
     });
     let pasteTimer;
     $('gbPaste').addEventListener('input', () => { clearTimeout(pasteTimer); pasteTimer = setTimeout(renderList, 250); });
+    ['input', 'change'].forEach(type => $('gbMain').addEventListener(type, renderSummaries));
     $('gbRetreat').addEventListener('change', () => applyRetreat());
     $('gbIn').addEventListener('change', onDatesChanged);
     $('gbOut').addEventListener('change', onDatesChanged);
@@ -398,6 +410,7 @@ async function applyMealGroup() {
         ? `Питание отдельно от проживания: кухня считает по заявке «${e(mg.name)}» в <a class="link link-primary" href="../vaishnavas/groups.html" target="_blank">«Питании по заявке»</a>.`
             + ` <button type="button" class="btn btn-xs btn-outline ml-1" data-gb="meal-open">${e(tf('timeline_meal_open', 'Открыть заявку'))}</button>`
         : '';
+    renderSummaries();
 }
 
 // Заявка «По дням» поверх брони: новая — с ретритом, датами, названием и числом мест брони;
@@ -522,7 +535,25 @@ function seatTotals() {
     return { inRooms, self, total: inRooms + self };
 }
 
+// Свёрнутый контакт и дни прасада — строкой, без раскрытия
+function renderSummaries() {
+    $('gbMoreSum').textContent = ['gbContactName', 'gbContactPhone', 'gbContactTelegram', 'gbNotes']
+        .map(id => $(id).value.trim()).filter(Boolean).join(' · ') || tf('timeline_not_filled', 'не заполнено');
+    const from = $('gbIn').value, to = $('gbOut').value;
+    const hidden = $('gbMeals').classList.contains('hidden') || !from || !($('gbBreakfast').checked || $('gbLunch').checked);
+    $('gbMealDates').classList.toggle('hidden', hidden);
+    if (hidden) return;
+    const a = ArrivalTime.get($('gbArrTime'));
+    const m = ArrivalTime.meals(from, to || null, a, ArrivalTime.get($('gbDepTime')));
+    const part = (name, on, [x, y]) => `${name}: ` + (!on || (y && x > y) ? tf('timeline_meal_off', 'нет')
+        : x === y ? DateUtils.formatShort(x)
+        : y ? `${DateUtils.formatShort(x)} — ${DateUtils.formatShort(y)}` : `${tf('timeline_meal_from', 'с')} ${DateUtils.formatShort(x)}`);
+    $('gbMealDates').textContent = `${part(tf('breakfast', 'Завтрак'), $('gbBreakfast').checked, m.breakfast)} · ${part(tf('lunch', 'Обед'), $('gbLunch').checked, m.lunch)}`
+        + (a.time ? '' : `. ${tf('timeline_arrival_time_missing', 'Время заезда не указано')}`);
+}
+
 function renderCounter() {
+    renderSummaries();
     if (S.mode === 'person') {
         const roomId = Object.keys(S.picks).find(k => S.picks[k]);
         const room = roomId && S.rooms.find(r => r.id === roomId);
@@ -1131,6 +1162,7 @@ async function open(opts = {}) {
     $('gbPaste').value = '';
     S.assign = []; S.manual = []; S.listPeople = []; S.rows = null; S.mapSig = null; S.together = {};
     showList(false);
+    $('gbMore').open = false;
     $('gbTitle').textContent = person ? tf('timeline_person_title', 'Бронирование: человек или семья')
         : opts.bookingId ? tf('timeline_group_edit', 'Расселение группы')
         : tf('timeline_group_title', 'Регистрация группы');
