@@ -1768,22 +1768,31 @@ async function showVisaReminder(home) {
     const esc = l => escapeHtml(l.map(r => r.who).join(', ')), link = '/settings/visas.html?tab=dates';
     const alarm = (over.length ? `<a href="${link}" role="alert" class="block mb-4 rounded-xl px-5 py-4" style="background:#b91c1c;color:#fff"><strong class="block" style="font-size:22px;line-height:1.25">СРОК ПРОШЁЛ: ${esc(over)}</strong><span class="text-sm">Виза, пребывание или паспорт просрочены. Действовать сегодня, открыть «Визы»</span></a>` : '') +
         (check.length ? `<a href="${link}" class="block mb-4 rounded-xl px-5 py-3" style="background:#fffbeb;border:2px solid #f59e0b;color:#92400e"><strong class="block text-lg">Срочно проверить срок в Индии: ${esc(check)}</strong><span class="text-sm">Срок по расчёту прошёл, но въезд не записан или продление на рассмотрении</span></a>` : '');
-    const fly = dates.data.filter(r => r.issues.includes('fly_soon')).map(r => r.who), blank = dates.data.filter(r => r.issues.includes('no_entry')).length;
     // Регистрация FRRO: 14 дней после въезда. С 7-го дня — самой первой плашкой везде, с 10-го красная (ВГ 23.12)
     const since = r => Math.round((new Date(iso + 'T00:00:00') - new Date(r.entry_on + 'T00:00:00')) / 86400000);
     const regs = dates.data.filter(r => r.issues.includes('reg_due') && since(r) >= 7).sort((a, b) => since(b) - since(a));
     const regBar = regs.length ? `<a href="${link}" role="alert" class="block mb-4 rounded-xl px-5 py-4" style="${since(regs[0]) >= 10 ? 'background:#b91c1c;color:#fff' : 'background:#fff7ed;border:2px solid #ea580c;color:#9a3412'}"><strong class="block" style="font-size:22px;line-height:1.25">ПОДАТЬ НА РЕГИСТРАЦИЮ FRRO: ${esc(regs)}</strong><span class="text-sm">${regs.map(r => { const n = 13 - since(r); return `${escapeHtml(r.who)}: ${n < 0 ? `срок прошёл, дней назад: ${-n}` : n ? `осталось дней: ${n}` : 'сегодня последний день'}`; }).join('; ')}. На подачу даётся 14 дней после въезда</span></a>` : '';
     if (home) { main.insertAdjacentHTML('afterbegin', regBar + alarm); return; }   // на главной — только беда
-    const bar = (href, text, names) => `<a href="${href}" class="alert alert-warning mb-4 text-sm flex"><span>⚠ ${text}: ${escapeHtml(names.filter(Boolean).join(', '))}</span></a>`;
-    const noVisa = dates.data.filter(r => r.issues.includes('no_visa') && (r.tourist || r.entry_on <= iso)).map(r => r.who);
+    // Осталось 7 дней и меньше — открыто; остальное свёрнуто в одну строку со счётчиками (ВГ 24.12)
+    const w = new Date(); w.setDate(w.getDate() + 7);
+    const week = `${w.getFullYear()}-${String(w.getMonth() + 1).padStart(2, '0')}-${String(w.getDate()).padStart(2, '0')}`;
+    const dm = d => `${d.slice(8)}.${d.slice(5, 7)}`, has = i => dates.data.filter(r => r.issues.includes(i));
+    const near = r => [r.issues.includes('visa_soon') && r.limit_on, r.issues.includes('reg_soon') && r.registration_until].filter(d => d && d <= week).sort()[0];
+    const renewName = x => `${who.data?.find(p => p.id === x.person_id)?.data?.surname || '?'} (подать до ${dm(x.apply_by)})`;
+    const bar = (tab, text, names) => names.length ? `<a href="../settings/visas.html?tab=${tab}" class="alert alert-warning mb-4 text-sm flex"><span>⚠ ${text}: ${escapeHtml(names.join(', '))}</span></a>` : '';
+    const rest = [
+        ['dates', 'сроки', 'Сроки виз и паспортов', late.filter(r => !near(r)).map(r => r.who)],
+        ['fly', 'скоро улетают', 'Скоро улетают', has('fly_soon').map(r => r.who)],
+        ['stamp', 'нет штампа', 'Нет штампа о въезде в Индию, срок неизвестен', has('no_entry').map(r => r.who)],
+        ['visa', 'не внесён срок', 'Не внесён срок визы', has('no_visa').filter(r => r.tourist || r.entry_on <= iso).map(r => r.who)],
+        ['check', 'проверить e-FRRO', 'Проверить статус на e-FRRO', due.map(a => a.visa_people?.data?.surname || '?')],
+        ['again', 'подать заново', 'Подать в e-FRRO заново', again.data.map(a => a.visa_people?.data?.surname || '?')],
+        ['renew', 'продлить', 'Пора продлевать визу', renew.filter(x => x.apply_by > week).map(renewName)],
+    ].filter(x => x[3].length);
     main.insertAdjacentHTML('afterbegin', regBar + alarm +
-        (late.length ? bar('../settings/visas.html?tab=dates', 'Сроки виз и паспортов', late.map(r => r.who)) : '') +
-        (fly.length ? bar('../settings/visas.html?tab=fly', 'Скоро улетают', fly) : '') +
-        (blank ? bar('../settings/visas.html?tab=stamp', 'Нет штампа о въезде в Индию, срок неизвестен', [`${blank} чел.`]) : '') +
-        (noVisa.length ? bar('../settings/visas.html?tab=visa', 'Не внесён срок визы', noVisa) : '') +
-        (due.length ? bar('../settings/visas.html?tab=check', 'Проверить статус на e-FRRO', due.map(a => a.visa_people?.data?.surname)) : '') +
-        (again.data.length ? bar('../settings/visas.html?tab=again', 'Подать в e-FRRO заново', again.data.map(a => a.visa_people?.data?.surname)) : '') +
-        (renew.length ? bar('../settings/visas.html?tab=renew', 'Пора продлевать визу', renew.map(x => `${who.data?.find(p => p.id === x.person_id)?.data?.surname || '?'} (подать до ${x.apply_by.slice(8)}.${x.apply_by.slice(5, 7)})`)) : ''));
+        bar('dates', 'Срок виз: осталось 7 дней и меньше', late.filter(near).map(r => `${r.who} (до ${dm(near(r))})`)) +
+        bar('renew', 'Срочно подать на продление визы', renew.filter(x => x.apply_by <= week).map(renewName)) +
+        (rest.length ? `<details class="group mb-4 rounded-xl text-sm" style="background:#fffbeb;border:1px solid #f59e0b;color:#92400e"><summary class="flex items-center gap-2 px-4 py-3 cursor-pointer"><span class="flex-1"><b>⚠ Визы, нужно сделать:</b> ${rest.map(x => `${x[1]} <b>${x[3].length}</b>`).join(' · ')}</span><svg class="w-5 h-5 shrink-0 group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5"/></svg></summary><div class="px-4 pb-3">${rest.map(x => `<a href="../settings/visas.html?tab=${x[0]}" class="block py-2" style="border-top:1px solid #fde68a"><b class="underline">${x[2]}: ${x[3].length}</b><br>${escapeHtml(x[3].join(', '))}</a>`).join('')}</div></details>` : ''));
 }
 
 /** Универсальная система уведомлений */

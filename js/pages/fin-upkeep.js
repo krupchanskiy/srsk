@@ -438,7 +438,7 @@ function hiredSummary(u) {
     const people = u.hired_rows || [];
     const top = formula(`Наёмные рабочие (${e(mLabel(u.month))})`, total, [
         `= ${list.map(h => `${e(h.department)} <b>${inr(h.amount)}</b>`).join(' + ')}`,
-        `${people.length} чел. по листам проходной. Это не долг Стройке: каждый департамент заплатил сам.`]) + sentence(`
+        `${people.length} чел. по листам проходной. Рабочим заплатила Стройка, расход записан на департаменты; в долг за свет и обслуживание эта сумма не входит.`]) + sentence(`
         <div class="text-sm opacity-70">Здесь только показ: деньги уже в расходах своих департаментов (кухня — в цене порции, уборка — в цене проживания), второй раз в «Поддержание» не складываются. Проводка — на странице <a class="link" href="gate.html">«Оплаты с проходной»</a>.</div>`);
     const rows = list.map((h, i) => barRow({ key: 'h:' + h.department, label: e(h.department) + (h.posted ? '' : ' <span class="badge badge-warning badge-sm">не проведён</span>'),
         amount: h.amount, total, color: PAL[i % PAL.length], inside: `${h.people} чел. · ${pctOf(h.amount, total)} %`,
