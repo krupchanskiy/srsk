@@ -683,6 +683,40 @@ const ктоНомер = ff => `${ff[0].v.building || ''} №${ff[0].v.room}: ${
 // Общее значение; у людей разное — null
 const общее = (ff, get) => ff.length && ff.every(f => get(f) === get(ff[0])) ? get(ff[0]) : null;
 
+// Общее питание: только дни, которые есть в ленте у всех (даты разные — остальное у каждого ниже)
+const сПитанием = ff => ff.filter(f => f.meals.length);
+const общиеДни = ff => ff.length > 1 ? ff[0].meals.map(m => m.d).filter(d => ff.every(f => f.meals.some(m => m.d === d))) : [];
+const приём = (f, d) => f.meals.find(m => m.d === d);
+
+function питаниеВсемHtml(все) {
+    const ff = сПитанием(все), дни = общиеДни(ff);
+    if (!дни.length) return '';
+    const безПитания = все.filter(f => !f.meals.length).map(f => f.v.name);
+    const естьДругие = ff.some(f => f.meals.length > дни.length);
+    const галка = (d, k, назв) => {
+        const сколько = ff.filter(f => приём(f, d)[k]).length;
+        return `<label class="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" class="checkbox checkbox-xs" data-gc-room-meal="${d}" data-m="${k}" ${сколько === ff.length ? 'checked' : ''} ${сколько && сколько < ff.length ? 'data-part' : ''}> ${назв}${сколько && сколько < ff.length ? ` <span class="opacity-70">${сколько} из ${ff.length}</span>` : ''}</label>`;
+    };
+    const кнопки = (k, назв) => `<span>${назв}:
+        <button type="button" class="link link-primary" data-gc-room-meals="${k}" data-on="1">всем</button> ·
+        <button type="button" class="link link-primary" data-gc-room-meals="${k}" data-on="0">никому</button></span>`;
+    return `<div class="mt-3">
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs mb-1"><span class="font-semibold uppercase opacity-60">Питание</span>
+            ${кнопки('b', 'завтраки')} ${кнопки('l', 'обеды')}</div>
+        <div class="flex flex-wrap gap-1">${дни.map(d => `<div class="border border-base-300 bg-base-100 rounded-lg px-2 py-1 text-xs">
+            <div class="font-medium">${дата(d)}</div>${галка(d, 'b', 'завтрак')}${галка(d, 'l', 'обед')}</div>`).join('')}</div>
+        ${естьДругие ? '<div class="text-xs opacity-70 mt-1">Даты у людей разные: здесь только общие дни, остальные — у каждого ниже</div>' : ''}
+        ${безПитания.length ? `<div class="text-xs opacity-70 mt-1">Без питания, не затронет: ${e(безПитания.join(', '))}</div>` : ''}
+    </div>`;
+}
+
+function приёмыВсем(room, дни, k, on) {
+    const ff = сПитанием(группаНомера(room));
+    for (const d of дни || общиеДни(ff)) for (const f of ff) { const m = приём(f, d); if (m) m[k] = on; }
+    renderForms();
+}
+
 function группыHtml() {
     return группыНомеров().map(([room, ff]) => {
         const св = свойНомер(ff), вв = сВыездом(ff);
@@ -703,6 +737,7 @@ function группыHtml() {
                 ${доплата > 0 ? `<button type="button" class="btn btn-outline btn-xs ml-1" data-gc-room-act="nolate">Убрать доплату всем</button>` : ''}
                 ${снята ? `<button type="button" class="link link-primary text-xs ml-1" data-gc-room-act="late">вернуть доплату по расчёту</button>` : ''}
             </div>` : ''}
+            ${питаниеВсемHtml(ff)}
         </div>`;
     }).join('');
 }
@@ -933,6 +968,7 @@ function renderForms() {
             <input type="text" class="input input-bordered input-xs w-full" placeholder="Комментарий (необязательно)" data-gc-f="${rid}" data-k="comment" value="${e(f.comment)}">`}
         </div>`;
     }).join('');
+    wrap.querySelectorAll('[data-part]').forEach(x => { x.indeterminate = true; });   // ест часть семьи
     renderTotal();
 }
 
@@ -1241,6 +1277,8 @@ function init() {
                 : доплатаВсем(room, всем.dataset.gcRoomAct === 'nolate')).finally(() => { всем.disabled = false; });
             return;
         }
+        const приёмы = ev.target.closest('[data-gc-room-meals]');
+        if (приёмы) { приёмыВсем(приёмы.closest('[data-gc-room]').dataset.gcRoom, null, приёмы.dataset.gcRoomMeals, приёмы.dataset.on === '1'); return; }
         const безДоплаты = ev.target.closest('[data-gc-nolate]');
         if (безДоплаты) { договорённость(безДоплаты.dataset.gcNolate, 'lateFee', 0); return; }
         const дел = ev.target.closest('[data-gc-people]');
@@ -1255,7 +1293,9 @@ function init() {
     });
     forms_?.addEventListener('change', ev => {
         const el = ev.target;
-        if (el.dataset.gcRoomK) {
+        if (el.dataset.gcRoomMeal) {
+            приёмыВсем(el.closest('[data-gc-room]').dataset.gcRoom, [el.dataset.gcRoomMeal], el.dataset.m, el.checked);
+        } else if (el.dataset.gcRoomK) {
             if (el.dataset.gcRoomK !== 'time') return;   // цена и делитель — по кнопке «Поставить всем»
             for (const f of сВыездом(группаНомера(el.closest('[data-gc-room]').dataset.gcRoom))) { f.depTime = el.value; питаниеДняВыезда(f); }
             renderForms();
