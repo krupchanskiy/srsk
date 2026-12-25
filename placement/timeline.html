@@ -761,6 +761,25 @@
         #tableContainer > footer #footerMotto { margin-top: 0; }
         @media print { #tableContainer > footer { display: none; } }
 
+        /* «Кто заезжает»: панель справа, шахматка под ней не двигается */
+        #arrivalsPanel { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(430px, 100vw); max-width: none; height: 100dvh; max-height: none; padding: 16px; overflow-y: auto; background: #fff; color: #1f2937; box-shadow: -8px 0 30px rgba(0, 0, 0, .2); }
+        #arrivalsPanel::backdrop { background: rgba(0, 0, 0, .3); }
+        .arr-top { display: flex; justify-content: space-between; align-items: center; position: sticky; top: -16px; margin: -16px -16px 0; padding: 14px 16px 10px; background: #fff; z-index: 1; }
+        .arr-top h3 { font-size: 1.3rem; font-weight: 700; }
+        .arr-hint { color: #5b6472; font-size: .9rem; margin-bottom: 12px; }
+        .arr-day { margin-bottom: 14px; }
+        .arr-day h4 { display: flex; justify-content: space-between; gap: 8px; font-weight: 700; margin-bottom: 6px; }
+        .arr-day h4 span { font-weight: 400; font-size: .85rem; color: #5b6472; }
+        .arr-day.on h4 { color: #6d28d9; }
+        .arr-room { background: #f3f0fd; border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; overflow-wrap: anywhere; }
+        .arr-room small { display: block; color: #4b5563; font-size: .82rem; margin-top: 2px; }
+        .arr-name { font-weight: 700; text-align: left; text-decoration: underline; text-decoration-color: #c4b5fd; text-underline-offset: 3px; }
+        .arr-time { margin-top: 4px; font-size: .9rem; color: #4b5563; }
+        .arr-time b { font-size: 1.1rem; color: #5b21b6; }
+        .arr-link { color: #6d28d9; text-decoration: underline; padding: 4px 6px; }
+        .arr-in { color: #166534; font-weight: 600; }
+        .arr-room .arr-alarm { color: #b91c1c; font-weight: 600; }
+
         /* Страница ровно по высоте окна: прокручивается только сама шахматка,
            поэтому шапка с датами не уезжает под меню. На телефоне высоту не фиксируем:
            строка кнопок там шире экрана, страницу нужно двигать вбок */
@@ -800,10 +819,11 @@
                     <select id="monthPicker" class="select select-bordered select-sm w-auto pr-8" onchange="pickMonth(this.value)"
                             title="Перейти к месяцу"></select>
                 </div>
+                <button class="btn btn-sm btn-outline btn-primary" onclick="TimelineArrivals.open()" data-i18n="arr_title">Кто заезжает</button>
                 <!-- Поиск -->
                 <div class="flex items-center gap-0.5 shrink-0">
                     <div class="relative">
-                        <input type="text" id="timelineSearch" class="input input-bordered input-sm w-56 pl-8 pr-14"
+                        <input type="text" id="timelineSearch" class="input input-bordered input-sm w-40 pl-8 pr-10"
                                placeholder="Поиск..." data-i18n-placeholder="search"
                                oninput="onTimelineSearch(this.value)" onkeydown="onTimelineSearchKey(event)" />
                         <svg class="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 opacity-40" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -865,6 +885,11 @@
     </main>
 
     <!-- Модалка действий -->
+    <dialog id="arrivalsPanel" aria-labelledby="arrivalsTitle">
+        <div class="arr-top"><h3 id="arrivalsTitle" data-i18n="arr_title">Кто заезжает</h3>
+            <button type="button" class="btn btn-sm" data-arr-close data-i18n="close">Закрыть</button></div>
+        <div id="arrivalsBody"></div>
+    </dialog>
     <dialog id="actionModal" class="modal">
         <div class="modal-box max-w-lg">
             <!-- Экран 1: Выбор действия -->
@@ -1676,6 +1701,7 @@
     <script src="../js/arrival-time.js?v=3"></script>
     <script src="../js/group-booking.js?v=24"></script>
     <script src="../js/resident-delete-guard.js?v=1"></script>
+    <script src="../js/timeline-arrivals.js?v=1"></script>
     <script src="../js/pages/timeline.js?v=160"></script>
 
 </body>
