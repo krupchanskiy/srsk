@@ -104,7 +104,8 @@
 ## Как устроено (для разработки)
 
 - `retreats.count_electricity` / `count_service` — галочки в карточке ретрита (внутренние — выкл.).
-- `fin_electricity_bills` — счета DVVNL по месяцам (сен/окт 2026 внесены вручную; авг/ноя — ждём от Дины).
+- `fin_electricity_bills` — счета DVVNL по месяцам (с 25.12.2026 приходят сами: edge-функция `electricity-bills`, мигр. 987, каждую ночь по `pg_cron` `upkeep-bills-fetch`).
+  Пени в API отдельно нет, они внутри `amount`: берём «Current LPSC» из PDF и вычитаем. PDF не прочитался, суммы не сошлись, фото вместо PDF — счёт не пишем, причина в `fin_electricity_feed.problems` (видна на странице). Дизель в расчёт не входит — правило не решено.
   Вставка/правка счёта → триггер → `fin_upkeep_sync(month)`.
 - `fin_upkeep_service_days` — копия отчёта задач Дины по дням (пишет `maintenance-report` при выгрузке всего периода,
   ночью по `pg_cron` `upkeep-service-fetch` с заголовком `x-upkeep-key`). Без секрета `VEDAKALA_API_KEY` данных нет.

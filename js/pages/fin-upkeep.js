@@ -30,7 +30,7 @@ const PAL = ['#8b5cf6', '#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#06b6d4', '
 const C_CONSTR = '#9ca3af', C_COVER = '#10b981', C_IDLE = '#f59e0b';
 const CHART_JS = 'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js';
 
-const st = { retreatDates: new Map(), roomDays: {}, months: [], data: {}, month: null, tab: 'electricity', view: 'summary', open: new Set(), isSuper: false };
+const st = { retreatDates: new Map(), roomDays: {}, months: [], data: {}, month: null, tab: 'electricity', view: 'summary', open: new Set(), isSuper: false, bills: {}, feed: null };
 const charts = [];
 
 // ---------- данные ----------
@@ -41,6 +41,21 @@ async function loadMonth(m) {
     return (st.data[m] = data);
 }
 const elOk = u => !!u?.electricity?.has_bill;
+// счета приходят сами раз в сутки (987): ссылка на PDF и что не загрузилось
+async function loadBills() {
+    const [b, f] = await Promise.all([
+        Layout.db.from('fin_electricity_bills').select('month, file_url'),
+        Layout.db.from('fin_electricity_feed').select('synced_at, problems')
+    ]);
+    if (b.error || f.error) { console.error('fin_electricity_bills', b.error || f.error); return; }
+    (b.data || []).forEach(x => { st.bills[x.month] = x.file_url; });
+    st.feed = f.data?.[0] || null;
+}
+const billLink = m => /^https:\/\//.test(st.bills[m] || '') ? ` <a class="link" href="${e(st.bills[m])}" target="_blank" rel="noopener noreferrer">Открыть счёт</a>` : '';
+const feedNote = m => {
+    const bad = (st.feed?.problems || []).filter(p => p.month === m.slice(0, 7));
+    return bad.length ? `<div class="alert alert-warning text-sm mb-3">⚠ ${bad.map(p => e(p.text)).join('; ')}</div>` : '';
+};
 const svOk = u => !!(u?.service?.has_data && u.service.synced_at);
 const hiredTotal = u => (u?.hired || []).reduce((s, h) => s + Number(h.amount), 0);
 const hasAny = u => elOk(u) || svOk(u) || hiredTotal(u) > 0;
@@ -277,8 +292,8 @@ function totalHtml(u) {
 // ==================== ЭЛЕКТРИЧЕСТВО ====================
 function elSummary(u) {
     const el = u.electricity || {};
-    if (!el.has_bill) return noData(u.month < FIRST_MONTH ? 'Учёт света — с августа 2026.'
-        : `Счёта DVVNL за ${e(mLabel(u.month))} ещё нет. Как только он придёт, доля посчитается и долг ШРСК Стройке проведётся сам.`);
+    if (!el.has_bill) return feedNote(u.month) + noData(u.month < FIRST_MONTH ? 'Учёт света — с августа 2026.'
+        : `Счёта DVVNL за ${e(mLabel(u.month))} ещё нет. Как только он появится в системе Дины Харидаса, доля посчитается и долг ШРСК Стройке проведётся сам.${st.feed ? ` Последняя проверка — ${new Date(st.feed.synced_at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}.` : ''}`);
     const bill = Number(el.bill.amount), cov = Number(el.guest) + Number(el.base_paid);
     const fAvg = Number(el.guest) / (0.4 * bill);
     const rets = el.retreats || [];
@@ -311,7 +326,7 @@ function elSummary(u) {
             <div class="text-sm opacity-70 pt-1">Электричество, ${e(mLabel(u.month))} · проценты — от всего счёта, строки нажимаются</div>
             ${hint('Как делится счёт', how)}</div>
         ${treeRow({ label: 'Счёт за электричество', amount: bill, total: bill, color: C_CONSTR, strong: true,
-            note: `Пени ${inr2(el.bill.penalty)} — на Стройке, не делятся. Период счёта ${dShort(el.bill.period_from)}–${dShort(el.bill.period_to)}, ${el.days} дн., в день ${inr2(el.daily)}.` })}
+            note: `Пени ${inr2(el.bill.penalty)} — на Стройке, не делятся. Период счёта ${dShort(el.bill.period_from)}–${dShort(el.bill.period_to)}, ${el.days} дн., в день ${inr2(el.daily)}.${billLink(u.month)}` })}
         ${treeRow({ level: 1, label: 'Стройка и Завод', amount: cs, last: false, total: bill, color: C_CONSTR, note: `= 70 % − счёт гостей ${gPct} %` })}
         ${treeRow({ level: 1, key: 'el-ops', label: 'ШРСК — должна Стройке', amount: shrsk, last: true, total: bill, start: cs / bill * 100, color: '#ef4444', strong: true,
             note: `= 30 % (${inr(base)}) + счёт гостей ${gPct} % (${inr(guest)})`,
@@ -336,7 +351,7 @@ function elSummary(u) {
             <td class="text-right font-mono">${num(r.room_nights)}</td>
             <td class="text-right font-mono font-semibold" title="${num(r.room_nights)} ${plural(r.room_nights, 'ночь', 'ночи', 'ночей')} × ${Number(r.room_nights) ? inr2(r.total / r.room_nights) : '—'} за ночь в номере">${inr(r.total)}</td></tr>`).join('')}</tbody>
         </table></div>`, 'Нажмите заголовок — сортировка; ретрит — его отчёт с этой долей.') : '';
-    return top + split + calendarHtml(el) + who;
+    return feedNote(u.month) + top + split + calendarHtml(el) + who;
 }
 
 // «За счёт ШРСК» по свету: сколько гостевых номеров стояло пустыми каждый день
@@ -597,7 +612,7 @@ async function init() {
         st.months = st.months.filter(m => monthEnd(m) >= SERVICE_SINCE);
         document.querySelectorAll('[data-upk-super]').forEach(x => x.classList.add('hidden'));
     } else {
-        await Promise.all(st.months.map(loadMonth));
+        await Promise.all([...st.months.map(loadMonth), loadBills()]);
         // даты ретритов — для подписи «Сева-ретрит (01.09–29.09)»
         const ids = [...new Set(st.months.flatMap(m => [...(st.data[m]?.electricity?.retreats || []), ...(st.data[m]?.service?.retreats || [])]
             .filter(r => !r.no_event).map(r => r.retreat_id)))];
