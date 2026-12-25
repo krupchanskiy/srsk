@@ -26,7 +26,7 @@
         .cln-dlg h2 { margin: 0; font-size: 1.35rem; }
         .cln button:focus-visible { outline: 3px solid #7c3aed; outline-offset: 2px; }
         .cln button:disabled { opacity: .45; cursor: default; }
-        .cln-top { display: flex; justify-content: space-between; align-items: center; gap: .75rem; flex-wrap: wrap; }
+        .cln-top { display: flex; justify-content: space-between; align-items: center; gap: .75rem; flex-wrap: wrap; margin-bottom: 1rem; }
         .cln-title { display: flex; align-items: center; gap: .25rem 1rem; flex-wrap: wrap; }
         .cln-help { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; color: #6d28d9; font-weight: 600; }
         .cln-dlg details.cln-box { display: block; }
@@ -39,8 +39,6 @@
         .cln-btn { background: #fff; border: 1px solid #c9c9d1; }
         .cln-ok { background: #15803d; color: #fff; width: 100%; margin-top: auto; }
         .cln-link { color: #6d28d9; text-decoration: underline; padding: .4rem 0; min-height: 36px; text-align: left; }
-        .cln-summary { color: #4b5563; margin: .25rem 0 1rem; min-height: 1.5em; }
-        .cln-summary b { color: #1f2937; }
         .cln-tabs { display: flex; gap: 6px; background: #fff; border-radius: 14px; padding: 6px; margin-bottom: 1rem; }
         .cln-tabs button { flex: 1; border-radius: 10px; padding: .6rem .5rem; font-weight: 700; font-size: 1.05rem; color: #4b5563; }
         .cln-tabs small { display: block; font-weight: 400; font-size: .8rem; }
@@ -62,13 +60,17 @@
         .cln-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 1rem; }
         .cln-stat { background: #fff; border-radius: 12px; padding: 10px 14px; text-align: left; font-size: .9rem; color: #4b5563; }
         .cln-stat b { display: block; font-size: 1.6rem; line-height: 1.2; color: #1f2937; }
-        .cln-stat-overdue b { color: #b91c1c; }
+        .cln-stat small { color: #b91c1c; margin-left: .5rem; font-size: .85rem; }
         /* Низ страницы как в шахматке: «Наверх» и строка, меню уже есть сверху */
         footer #footerMainNav, footer #footerNav { display: none; }
         footer > div { display: flex; justify-content: center; align-items: center; gap: 1rem; flex-wrap: wrap; padding-top: .5rem; padding-bottom: .5rem; }
         footer #footerMotto { margin-top: 0; }
         .cln-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin-bottom: 12px; }
         .cln-days button { background: #fff; border-radius: 10px; padding: 8px 4px; font-weight: 600; }
+        .cln-month .cln-wd { text-align: center; color: #5b6472; font-size: .85rem; }
+        .cln-month button { min-height: 46px; padding: 4px; }
+        .cln-days.cln-month small { display: inline; margin-left: 6px; }
+        .cln-month small b { color: #6d28d9; font-weight: 700; }
         .cln-days small { display: block; font-weight: 400; color: #5b6472; }
         .cln-days .on { background: #ede9fe; box-shadow: inset 0 0 0 2px #7c3aed; }
         .cln-legend { display: flex; gap: 6px 16px; flex-wrap: wrap; margin-bottom: 12px; font-size: .9rem; }
@@ -135,7 +137,7 @@
         .cln-seg button { flex: 1; background: #fff; border: 1px solid #c9c9d1; border-radius: 9px; padding: 9px 8px; min-height: 44px; white-space: nowrap; }
         .cln-seg .on { background: #ede9fe; border-color: #7c3aed; font-weight: 700; }
         .cln-row { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; }
-        .cln input[type=date], .cln input[type=number], .cln input[type=text] { border: 1px solid #9ca3af; border-radius: 9px; padding: 8px 10px; background: #fff; min-height: 42px; }
+        .cln input[type=date], .cln input[type=number], .cln input[type=text], .cln select { border: 1px solid #9ca3af; border-radius: 9px; padding: 8px 10px; background: #fff; min-height: 42px; }
         .cln input[type=number] { width: 72px; }
         .cln input[type=text] { flex: 1; min-width: 160px; }
         .cln input[type=checkbox] { width: 20px; height: 20px; accent-color: #7c3aed; }
@@ -151,7 +153,15 @@
             .cln-floor { flex-direction: column; gap: 4px; }
             .cln-floor > span { padding: 0; width: auto; }
             .cln-tabs small { display: none; }
-            .cln-days { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+            .cln-days:not(.cln-month) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+            .cln-stat small { display: block; margin: 0; }
+            .cln-plan-nav .cln-row { gap: 6px; width: 100%; }
+            .cln-plan-nav .cln-row > * { flex: 1; padding-left: 8px; padding-right: 8px; }
+            .cln-plan-nav select { flex-basis: 100%; }
+            .cln-month { gap: 4px; }
+            .cln-month button { min-height: 50px; padding: 5px 0; font-size: .9rem; overflow: hidden; }
+            .cln-month button span { display: none; }
+            .cln-days.cln-month small { display: block; margin: 0; }
             .cln-stats { grid-template-columns: repeat(2, 1fr); }
             .cln-actions, .cln-actions button { width: 100%; }
             .cln-wrap td:first-child, .cln-wrap th:first-child { min-width: 116px; padding: 0 6px; }
@@ -171,10 +181,9 @@
                 <button class="cln-help" data-help><svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9.9 9a2.25 2.25 0 114 1.4c-.7.8-1.9 1.2-1.9 2.6m0 3.5h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg><span data-i18n="cln_help">Как это работает</span></button></div>
             <div class="cln-actions" data-permission="manage_cleaning">
                 <button class="cln-btn" data-waves data-i18n="cln_waves">График смены белья</button>
-                <button class="cln-pri" data-multi-on data-i18n="cln_add_many">Добавить для нескольких номеров</button>
+                <button class="cln-pri" data-multi-on data-i18n="cln_add_many">Назначить уборку или бельё</button>
             </div>
         </div>
-        <p class="cln-summary" id="clnSummary"></p>
         <div class="cln-stats" id="clnStats"></div>
         <div id="clnWarn"></div>
         <div class="cln-tabs" id="clnTabs" role="tablist"></div>
@@ -194,6 +203,6 @@
     <script src="../js/auto-translate.js"></script>
     <script src="../js/date-utils.js?v=5"></script>
     <script src="../js/layout.js?v=156"></script>
-    <script src="../js/pages/cleaning.js?v=3"></script>
+    <script src="../js/pages/cleaning.js?v=4"></script>
 </body>
 </html>

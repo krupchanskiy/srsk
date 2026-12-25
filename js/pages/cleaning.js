@@ -9,17 +9,19 @@ const fill = (s, o) => s.replace(/\{(\w+)\}/g, (m, k) => o[k] ?? m);
 
 const СТАРОЕ_ДНЕЙ = 7;      // выезд давнее — в свёрнутый список, если скоро никто не заедет
 const ДНЕЙ_В_ПЛАНЕ = 14;
-const ДНЕЙ_НАЗАД = 60;      // сколько прошедших дней видно в «Номерах» и «Плане»
+const ДНЕЙ_НАЗАД = 60;      // прошедшие дни грузим на столько, глубже — когда выберут месяц
+const МЕСЯЦЕВ = 12;         // выбор месяца: год назад и год вперёд
 // без голубого: голубой на странице — всегда «сменить бельё»
 const WAVE_COLORS = ['#ddd6fe', '#fde68a', '#bbf7d0', '#fecdd3', '#fed7aa', '#99f6e4', '#d9f99d'];
 
 let today = DateUtils.todayAshramISO();
 let rooms = [], staysByRoom = new Map(), jobsByRoom = new Map(), doneByRoom = new Map(), schedule = new Map();
 let tab = ['rooms', 'do', 'plan'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'rooms';
+let month = null, loadedBack = ДНЕЙ_НАЗАД;   // month: 'ГГГГ-ММ' — показываем месяц целиком
 let day = 'now', planFrom = 0, multi = null, multiDate = today;
 let openRoomId = null, viewDay = null, form = null, waves = null, activeWave = 0;
 let justDone = [];          // отмеченное сейчас — чтобы можно было отменить
-let doneHistory = null, soonOpen = false, multiNotes = '';
+let doneHistory = null, multiNotes = '';
 
 const $id = id => document.getElementById(id);
 const plus = (iso, n) => DateUtils.toISO(DateUtils.addDays(DateUtils.parseDate(iso), n));
@@ -34,6 +36,12 @@ const canManage = () => window.hasPermission?.('manage_cleaning') ?? false;
 const canStatus = () => window.hasPermission?.('edit_timeline') ?? false;
 const roomById = id => rooms.find(r => r.id === id);
 const roomName = r => `${Layout.getName(r.building)}, № ${r.number}`;
+// «Гостевой дом: 21, 22; Вайрагья-ашрам: 14»
+const roomsByHouse = list => {
+    const houses = new Map();
+    list.forEach(r => { const h = Layout.getName(r.building); houses.set(h, [...(houses.get(h) || []), r.number]); });
+    return [...houses].map(([h, n]) => `${h}: ${n.join(', ')}`).join('; ');
+};
 
 // ==================== ДАННЫЕ ====================
 async function load() {
@@ -46,7 +54,7 @@ async function load() {
                 guest_name, vaishnavas(first_name, last_name, spiritual_name), bookings(name, contact_name)`)
             .in('status', ['booked', 'confirmed', 'checked_out'])
             .not('room_id', 'is', null)
-            .or(`check_out.is.null,check_out.gte.${plus(today, -ДНЕЙ_НАЗАД)},and(cleaning_done.not.is.true,cleaning_skipped.not.is.true)`)
+            .or(`check_out.is.null,check_out.gte.${plus(today, -loadedBack)},and(cleaning_done.not.is.true,cleaning_skipped.not.is.true)`)
             .order('check_in').order('id').range(from, to)),
         Utils.fetchAll((from, to) => Layout.db.from('room_cleanings')
             .select('id, room_id, start_date, end_date, type, notes, auto_date')
@@ -55,7 +63,7 @@ async function load() {
         Layout.db.from('room_linen_schedule').select('room_id, start_date, every_days'),
         Utils.fetchAll((from, to) => Layout.db.from('room_cleanings')
             .select('id, room_id, start_date, type, notes, completed_at')
-            .eq('completed', true).eq('skipped', false).gte('start_date', plus(today, -ДНЕЙ_НАЗАД))
+            .eq('completed', true).eq('skipped', false).gte('start_date', plus(today, -loadedBack))
             .order('start_date').order('id').range(from, to))
     ]);
     const error = b.error || r.error || s.error || c.error || g.error || f.error;
@@ -192,18 +200,13 @@ function viewDo() {
     const clean = now.filter(j => j.kind === 'c').sort((a, b) =>
         (nextArrival(a.roomId) || '9').localeCompare(nextArrival(b.roomId) || '9') || a.date.localeCompare(b.date));
     const linen = now.filter(j => j.kind === 'l').sort((a, b) => a.date.localeCompare(b.date));
-    const soon = Array.from({ length: 14 }, (_, i) => plus(today, i + 1));
-    const block = (title, hint, list) => list.length ? `<h2>${e(title)}</h2><p class="cln-hint">${e(hint)}</p><div class="cln-grid">${list.map(jobCard).join('')}</div>` : '';
+    const block = (id, title, hint, list) => list.length ? `<h2 id="${id}">${e(title)}</h2><p class="cln-hint">${e(hint)}</p><div class="cln-grid">${list.map(jobCard).join('')}</div>` : '';
     return `${!now.length ? `<div class="cln-empty">${e(tf('cln_all_done', 'Всё сделано, ни один номер не ждёт'))}</div>` : ''}
-        ${block(tf('cln_after_leave', 'Убрать номер'), tf('cln_after_leave_hint', 'Первыми те, куда раньше заедут. Нажмите на номер, чтобы открыть его карточку'), clean)}
-        ${block(tf('cln_linen', 'Сменить бельё'), tf('cln_linen_hint', 'В этих номерах живут'), linen)}
+        ${block('clnClean', tf('cln_after_leave', 'Убрать номер'), tf('cln_after_leave_hint', 'Первыми те, куда раньше заедут. Нажмите на номер, чтобы открыть его карточку'), clean)}
+        ${block('clnLinen', tf('cln_linen', 'Сменить бельё'), tf('cln_linen_hint', 'В этих номерах живут'), linen)}
         ${justDone.length ? `<h2>${e(tf('cln_just_done', 'Отмечено сейчас'))}</h2><div class="cln-grid">${justDone.map((d, i) => `<div class="cln-card cln-card-done">
             <b>${e(roomName(roomById(d.roomId)))}</b><p>${e(d.kind === 'c' ? tf('cln_done_c', 'Убрано') : tf('cln_done_l', 'Бельё сменили'))}</p>
             <button class="cln-link" data-undo="${i}">${e(tf('cln_undo', 'Отменить'))}</button></div>`).join('')}</div>` : ''}
-        <details class="cln-more" id="clnSoon" ${soonOpen ? 'open' : ''}><summary>${e(tf('cln_soon', 'Ближайшие дни: завтра и две недели вперёд'))}</summary>${soon.map(d => {
-            const list = rooms.flatMap(r => jobsOf(r.id, d));
-            return list.length ? `<h3 class="cln-day">${e(d === plus(today, 1) ? tf('cln_tomorrow_w', 'Завтра') + ', ' + hum(d) : hum(d) + ', ' + wd(d))} <small>${e(roomsWord(new Set(list.map(x => x.roomId)).size))}</small></h3><div class="cln-grid">${list.map(jobCard).join('')}</div>` : '';
-        }).join('') || `<p>${e(tf('cln_no_jobs_l', 'Дел нет'))}</p>`}</details>
         ${old.length ? `<details class="cln-more"><summary>${e(fill(tf('cln_old', 'Давно ждут отметки: {n}'), { n: roomsWord(old.length) }))}</summary>
             <p class="cln-hint">${e(tf('cln_old_hint', 'Выезд был больше недели назад, и с тех пор никто не заезжал. Если заезд будет в ближайшие 7 дней, номер сам поднимется наверх'))}</p>
             ${canManage() ? `<button class="cln-btn" data-old-all>${e(tf('cln_old_all', 'Все эти номера уже убраны'))}</button>` : ''}
@@ -230,12 +233,54 @@ function byHouse(tile, pickAll) {
 
 // Дни в «Номерах» листаются неделями, как в шахматке: первая неделя всегда начинается с «Сейчас»
 const weekStart = () => day === 'now' ? 0 : Math.floor(diff(today, day) / 7) * 7;
-const pager = (from, attr, step, home, away = from) => `<div><button class="cln-btn" ${attr}="${-step}" ${from > -56 ? '' : 'disabled'}>${e(tf('cln_earlier', 'Раньше'))}</button>
-    <button class="cln-btn" ${attr}="0" ${away ? '' : 'disabled'}>${e(home)}</button>
-    <button class="cln-btn" ${attr}="${step}" ${from + step < 56 ? '' : 'disabled'}>${e(tf('cln_later', 'Дальше'))}</button></div>`;
+const monthOf = n => { const t = DateUtils.parseDate(today); return DateUtils.toISO(new Date(t.getFullYear(), t.getMonth() + n, 1)).slice(0, 7); };
+const monthDays = m => { const [y, k] = m.split('-').map(Number); return Array.from({ length: new Date(y, k, 0).getDate() }, (_, i) => `${m}-${String(i + 1).padStart(2, '0')}`); };
+const monthName = m => {
+    const name = DateUtils.parseDate(m + '-01').toLocaleDateString({ hi: 'hi-IN', en: 'en-US' }[Layout.currentLang] || 'ru-RU', { month: 'long' });
+    return `${name.charAt(0).toUpperCase()}${name.slice(1)} ${m.slice(0, 4)}`;
+};
+// Заголовок и листание: по неделе (в «Плане» по две) или по месяцу, если месяц выбран
+function pager(from, len, away) {
+    const list = Array.from({ length: МЕСЯЦЕВ * 2 + 1 }, (_, i) => monthOf(i - МЕСЯЦЕВ)), at = list.indexOf(month);
+    const back = month ? at > 0 : from > -56, on = month ? at < list.length - 1 : from + len < 56;
+    return `<div class="cln-plan-nav"><h2>${e(month ? monthName(month) : `${hum(plus(today, from))} – ${hum(plus(today, from + len - 1))}`)}</h2><div class="cln-row">
+        <button class="cln-btn" data-page="-1" ${back ? '' : 'disabled'}>${e(tf('cln_earlier', 'Раньше'))}</button>
+        <button class="cln-btn" data-page="0" ${month || away ? '' : 'disabled'}>${e(tf('cln_today_w', 'Сегодня'))}</button>
+        <button class="cln-btn" data-page="1" ${on ? '' : 'disabled'}>${e(tf('cln_later', 'Дальше'))}</button>
+        <select data-month aria-label="${e(tf('cln_month', 'Выбрать месяц'))}"><option value="" selected disabled hidden>${e(tf('cln_month', 'Выбрать месяц'))}</option>${list.map(m =>
+            `<option value="${m}">${e(monthName(m))}</option>`).join('')}</select></div></div>`;
+}
+
+// График белья рассчитан на два месяца: дальше пусто не потому, что дел нет
+const farNote = d => d !== 'now' && diff(today, d) > 60 ? ' ' + e(tf('cln_far', 'Смена белья по графику рассчитана на два месяца вперёд, дальше её ещё не видно.')) : '';
+
+// Месяц целиком; для давнего сначала догружаем прошлое
+async function openMonth(m) {
+    const need = diff(m + '-01', today) + 1;
+    if (need > loadedBack) {
+        const was = loadedBack;
+        loadedBack = need;
+        Layout.showLoader();
+        const ok = await load();
+        Layout.hideLoader();
+        if (!ok) { loadedBack = was; return render(); }
+    }
+    month = m;
+    day = m === today.slice(0, 7) ? 'now' : m + '-01';
+    render();
+}
+
+// Шапка календаря: дни недели с понедельника и пустое место до первого числа
+function weekHead(m) {
+    const monday = plus(m + '-01', -((DateUtils.parseDate(m + '-01').getDay() + 6) % 7));
+    return Array.from({ length: 7 }, (_, i) => `<span class="cln-wd">${e(wd(plus(monday, i)))}</span>`).join('')
+        + '<span></span>'.repeat(diff(monday, m + '-01'));
+}
 
 function viewRooms() {
-    const from = weekStart(), days = Array.from({ length: 7 }, (_, i) => from + i ? plus(today, from + i) : 'now');
+    if (month && (day === 'now' ? today : day).slice(0, 7) !== month) day = month === today.slice(0, 7) ? 'now' : month + '-01';
+    const from = weekStart(), days = month ? monthDays(month).map(d => d === today ? 'now' : d)
+        : Array.from({ length: 7 }, (_, i) => from + i ? plus(today, from + i) : 'now');
     const past = day !== 'now' && day < today;
     const oldKeys = new Set(collect().old.map(jobKey));
     const shown = (id, d) => d !== 'now' && d < today ? pastOf(id, d) : jobsOf(id, d).filter(j => d !== 'now' || !oldKeys.has(jobKey(j)));
@@ -253,9 +298,13 @@ function viewRooms() {
             <button class="cln-btn" data-multi="cleaning" ${multi.size ? '' : 'disabled'}>${e(tf('cln_add_clean', 'Добавить уборку'))}</button>
             <button class="cln-btn" data-multi="linen" ${multi.size ? '' : 'disabled'}>${e(tf('cln_add_linen', 'Добавить смену белья'))}</button>
             <button class="cln-link" data-multi-off>${e(tf('cancel', 'Отмена'))}</button></div>`
-        : `<div class="cln-plan-nav"><h2>${e(hum(plus(today, from)))} – ${e(hum(plus(today, from + 6)))}</h2>${pager(from, 'data-week', 7, tf('cln_now', 'Сейчас'), day !== 'now')}</div><div class="cln-days">${days.map(d => { const n = rooms.filter(r => shown(r.id, d).length).length;
-            return `<button class="${d === day ? 'on' : ''}" data-day="${d}">${d === 'now' ? e(tf('cln_now', 'Сейчас')) : `${DateUtils.parseDate(d).getDate()} ${e(wd(d))}`}<small>${n ? e(roomsWord(n)) : e(tf('cln_no_jobs', 'нет дел'))}</small></button>`; }).join('')}</div>`}
-        ${past ? `<p class="cln-hint"><b>${e(hum(day))}, ${e(wd(day))}.</b> ${e(tf('cln_past_hint', 'Зелёное отмечено сделанным, красное и голубое осталось без отметки'))}</p>` : ''}
+        : `${pager(from, 7, day !== 'now')}<div class="cln-days ${month ? 'cln-month' : ''}">${month ? weekHead(month) : ''}${days.map(d => { const n = rooms.filter(r => shown(r.id, d).length).length;
+            const date = d === 'now' ? today : d, tail = d === 'now' ? tf('cln_today', 'сегодня') : month ? '' : wd(d);
+            return `<button class="${d === day ? 'on' : ''}" data-day="${d}" aria-label="${e(d === 'now' ? tf('cln_today_w', 'Сегодня') : hum(d))}, ${e(n ? roomsWord(n) : tf('cln_no_jobs', 'нет дел'))}">${DateUtils.parseDate(date).getDate()}${tail ? ` <span>${e(tail)}</span>` : ''}<small>${n ? (month ? `<b>${n}</b>${d === 'now' ? '' : ` <span>${e(roomsWord(n).replace(/^\d+\s*/, ''))}</span>`}` : e(roomsWord(n))) : month ? '' : e(tf('cln_no_jobs', 'нет дел'))}</small></button>`; }).join('')}</div>`}
+        ${multi ? '' : `<h2 id="clnDay">${e(day === 'now' ? `${hum(today)}, ${tf('cln_today', 'сегодня')}` : `${hum(day)}, ${wd(day)}`)}</h2>
+        <p class="cln-hint">${e(past ? tf('cln_past_hint', 'Зелёное отмечено сделанным, красное и голубое осталось без отметки')
+            : day === 'now' ? tf('cln_now_hint', 'Здесь и всё, что осталось с прошлых дней. Нажмите на номер, чтобы открыть его карточку')
+            : tf('cln_day_hint', 'Что нужно сделать в этот день. Нажмите на номер, чтобы открыть его карточку'))}${farNote(day)}</p>`}
         <div class="cln-legend"><span><i class="cln-c"></i>${e(tf('cln_after_leave', 'Убрать номер'))}</span><span><i class="cln-l"></i>${e(tf('cln_linen', 'Сменить бельё'))}</span>
             ${past ? `<span><i class="cln-done"></i>${e(tf('cln_done', 'Сделано'))}</span><span><i></i>${e(tf('cln_no_jobs_l', 'Дел нет'))}</span></div>` : `<span><i></i>${e(tf('cln_no_jobs_l', 'Дел нет'))}</span><span><i class="cln-ma"></i>${e(statusName('maintenance'))}</span><span><i class="cln-mo"></i>${e(statusName('mothballed'))}</span></div>`}
         ${byHouse(tile, !!multi)}`;
@@ -276,7 +325,7 @@ const arrivalSoon = (roomId, d) => stays(roomId).some(x => x.status !== 'checked
 
 // План: карточка на каждый день — что убрать, где сменить бельё, куда заедут (ВГ 25.12: шахматку не повторяем)
 function viewPlan() {
-    const days = Array.from({ length: ДНЕЙ_В_ПЛАНЕ }, (_, i) => plus(today, planFrom + i));
+    const days = month ? monthDays(month) : Array.from({ length: ДНЕЙ_В_ПЛАНЕ }, (_, i) => plus(today, planFrom + i));
     const oldKeys = new Set(collect().old.map(jobKey));
     const jobsAt = (id, d) => d < today ? pastOf(id, d) : d > today ? jobsOf(id, d)
         : [...jobsOf(id, 'now').filter(j => !oldKeys.has(jobKey(j))), ...doneOf(id, d)];
@@ -296,39 +345,36 @@ function viewPlan() {
         const body = group(d, 'c', tf('cln_t_clean', 'убрать'), jobs.filter(x => x.kind === 'c')) + group(d, 'l', tf('cln_t_linen', 'бельё'), jobs.filter(x => x.kind === 'l'));
         return `<section class="cln-pd ${d === today ? 'on' : ''} ${body || arr.length ? '' : 'cln-pd-empty'}">
             <h3><b>${DateUtils.parseDate(d).getDate()}</b> ${e(d === today ? tf('cln_today', 'сегодня') : wd(d))}</h3>
-            ${body || `<p>${e(tf('cln_no_jobs_l', 'Дел нет'))}</p>`}
+            ${body || arr.length ? body : `<p>${e(tf('cln_no_jobs_l', 'Дел нет'))}</p>`}
             ${group(d, 'in', tf('cln_arrive', 'заезд'), arr)}
             ${canManage() && d >= today ? `<button class="cln-link" data-add-day="${d}">${e(tf('add', 'Добавить'))}</button>` : ''}</section>`;
     };
-    return `<div class="cln-plan-nav"><h2>${e(hum(days[0]))} – ${e(hum(days[days.length - 1]))}</h2>
-            ${pager(planFrom, 'data-plan', 14, tf('cln_today_w', 'Сегодня'))}</div>
-        <p class="cln-hint">${e(tf('cln_plan_tap', 'Нажмите на номер, чтобы увидеть, кто там живёт'))}</p>
-        <div class="cln-legend">${planFrom >= 0 ? `<span><i class="cln-c"></i>${e(tf('cln_hot', 'Убрать в первую очередь: заезд в ближайшие 2 дня'))}</span>` : ''}${planFrom <= 0 ? `<span><i class="cln-done"></i>${e(tf('cln_done', 'Сделано'))}</span>` : ''}</div>
+    return `${pager(planFrom, ДНЕЙ_В_ПЛАНЕ, planFrom)}
+        <p class="cln-hint">${e(tf('cln_plan_tap', 'Нажмите на номер, чтобы увидеть, кто там живёт'))}${farNote(days[days.length - 1])}</p>
+        <div class="cln-legend">${days[days.length - 1] >= today ? `<span><i class="cln-c"></i>${e(tf('cln_hot', 'Убрать в первую очередь: заезд в ближайшие 2 дня'))}</span>` : ''}${days[0] <= today ? `<span><i class="cln-done"></i>${e(tf('cln_done', 'Сделано'))}</span>` : ''}</div>
         <div class="cln-pdays">${days.map(card).join('')}</div>`;
 }
 
 function render() {
-    const { now } = collect(), n = new Set(now.map(j => j.roomId)).size;
-    const c = now.filter(j => j.kind === 'c').length;
-    $id('clnSummary').innerHTML = n ? fill(e(tf('cln_summary', 'Сейчас ждут {n}: убрать {c}, сменить бельё {l}')),
-        { n: `<b>${e(roomsWord(n))}</b>`, c: `<b>${c}</b>`, l: `<b>${now.length - c}</b>` }) : '';
+    const { now } = collect();
     const count = list => new Set(list.map(j => j.roomId)).size;
     const onDays = (from, len) => Array.from({ length: len }, (_, i) => plus(today, from + i)).flatMap(d => rooms.flatMap(r => jobsOf(r.id, d)));
-    $id('clnStats').innerHTML = [['overdue', tf('cln_overdue', 'Просрочено'), count(now.filter(j => j.date < today))],
-        ['today', tf('cln_today_w', 'Сегодня'), count(now.filter(j => j.date === today))],
+    const late = kind => count(now.filter(j => j.kind === kind && j.date < today));
+    const sub = n => n ? `<small>${e(fill(tf('cln_late', 'просрочено {n}'), { n }))}</small>` : '';
+    $id('clnStats').innerHTML = [['clean', tf('cln_after_leave', 'Убрать номер'), count(now.filter(j => j.kind === 'c')), late('c')],
+        ['linen', tf('cln_linen', 'Сменить бельё'), count(now.filter(j => j.kind === 'l')), late('l')],
         ['tomorrow', tf('cln_tomorrow_w', 'Завтра'), count(onDays(1, 1))],
         ['week', tf('cln_week', '7 дней вперёд'), count(onDays(1, 7))]]
-        .map(([k, label, v]) => `<button class="cln-stat cln-stat-${k}" data-stat="${k}"><b>${v}</b>${e(label)}</button>`).join('');
+        .map(([k, label, v, was]) => `<button class="cln-stat" data-stat="${k}"><b>${v}</b>${e(label)}${sub(was)}</button>`).join('');
     $id('clnTabs').innerHTML = [['rooms', tf('cln_tab_rooms', 'Номера'), tf('cln_tab_rooms_sub', 'где, по домам и этажам')],
         ['do', tf('cln_tab_do', 'Дела'), tf('cln_tab_do_sub', 'что сделать сейчас')],
-        ['plan', tf('cln_tab_plan', 'План'), tf('cln_tab_plan_sub', 'на две недели')]]
+        ['plan', tf('cln_tab_plan', 'План'), tf('cln_tab_plan_sub', 'что будет по дням')]]
         .map(([k, a, b]) => `<button role="tab" aria-selected="${tab === k}" class="${tab === k ? 'on' : ''}" data-tab="${k}">${e(a)}<small>${e(b)}</small></button>`).join('');
     const bare = canManage() ? withoutLinen() : [];
-    $id('clnWarn').innerHTML = bare.length && tab !== 'rooms' ? `<div class="cln-warn"><span><b>${e(tf('cln_no_linen', 'Живут, а смена белья дальше не назначена:'))}</b> ${bare.map(r => e(roomName(r))).join('; ')}</span>
-        <button class="cln-btn" data-waves>${e(tf('cln_open_waves', 'Открыть график белья'))}</button></div>` : '';
+    $id('clnWarn').innerHTML = bare.length ? `<div class="cln-warn"><span><b>${e(tf('cln_no_linen', 'Живут, а смена белья дальше не назначена:'))}</b> ${e(roomsByHouse(bare))}</span>
+        <button class="cln-btn" data-waves>${e(tf('cln_waves', 'График смены белья'))}</button></div>` : '';
     $id('clnView').innerHTML = { do: viewDo, rooms: viewRooms, plan: viewPlan }[tab]();
     const h = $id('clnHistory');
-    $id('clnSoon')?.addEventListener('toggle', ev => { soonOpen = ev.target.open; });
     if (h) h.addEventListener('toggle', () => { if (h.open && !doneHistory) loadHistory(); if (!h.open) doneHistory = null; });
     if (openRoomId) renderRoom();
 }
@@ -512,7 +558,7 @@ function renderWaves() {
             <label>${e(tf('cln_every', 'каждые'))} <input type="number" data-wave-every="${i}" value="${w.every}" min="1" max="60"> ${e(tf('cln_days', 'дней'))}</label>
             ${waves.length > 1 ? `<button class="cln-link" data-wave-del="${i}">${e(tf('cln_wave_del', 'Убрать волну'))}</button>` : ''}</div>`).join('')}
             <button class="cln-btn" data-wave-add>${e(tf('cln_wave_add', 'Ещё волна'))}</button></div>
-        <p class="cln-hint">${free.length ? e(fill(tf('cln_free', 'Живут, но ни в одной волне: {n}'), { n: free.map(roomName).join('; ') })) : e(tf('cln_free_none', 'Все номера, где живут, есть в графике'))}</p>
+        <p class="cln-hint">${free.length ? e(fill(tf('cln_free', 'Живут, но ни в одной волне: {n}'), { n: roomsByHouse(free) })) : e(tf('cln_free_none', 'Все номера, где живут, есть в графике'))}</p>
         <p class="cln-hint">${e(tf('cln_waves_colors', 'Цвет здесь показывает волну: какие номера меняют в один день. На остальных вкладках смена белья всегда голубая'))} <button class="cln-link" data-help="waves">${e(tf('cln_help', 'Как это работает'))}</button></p>
         ${byHouse(tile)}
         <p class="cln-hint">${e(tf('cln_waves_note', 'Пустой номер тоже можно добавить: дела появятся, когда туда заедут. В день заезда и в день выезда смена белья не ставится. Смены, записанные раньше вручную на эти номера, график заменит'))}</p>
@@ -543,12 +589,12 @@ async function saveWaves(btn) {
 // ==================== КАК ЭТО РАБОТАЕТ ====================
 const HELP = () => [
     ['colors', tf('cln_help_colors_t', 'Что значат цвета'), ''],
-    ['rooms', tf('cln_help_rooms_t', 'Вкладка «Номера»: где и в какой день'), tf('cln_help_rooms', 'Все номера по домам и этажам. Сверху дни: «Сейчас» показывает всё, что ждёт к сегодняшнему дню, вместе с просроченным. Нажмите на другой день, чтобы увидеть дела этого дня. «Раньше» и «Дальше» листают по неделе, до восьми недель в каждую сторону, «Сейчас» возвращает к сегодняшнему дню. В прошедших днях зелёное сделано, красное и голубое осталось без отметки.\nНажмите на номер, откроется его карточка: кто живёт, когда следующий заезд, что нужно сделать.')],
-    ['do', tf('cln_help_do_t', 'Вкладка «Дела»: что сделать сейчас'), tf('cln_help_do', 'Те же дела списком. Первыми стоят номера, куда раньше заедут. Сделали работу, нажмите «Убрано» или «Бельё сменили». Ошиблись, нажмите «Отменить» под списком, пока страница открыта.\n«Ближайшие дни»: дела на завтра и две недели вперёд. «Сделано за месяц»: что и когда отметили.\n«Давно ждут отметки»: выезд был больше недели назад, а отметки «Убрано» нет. Если всё давно убрано, их можно отметить одной кнопкой. Если туда заедут в ближайшие 7 дней, номер сам поднимется наверх.')],
-    ['plan', tf('cln_help_plan_t', 'Вкладка «План»: две недели вперёд'), tf('cln_help_plan', 'Каждый день это карточка: какие номера убрать, где сменить бельё, куда заедут. В сегодняшней карточке ещё и всё, что осталось с прошлых дней.\nНажмите на номер, и увидите, кто там живёт в этот день, кто выезжает и что нужно сделать.\nКрасным выделены номера, которые нужно убрать первыми: заезд в ближайшие 2 дня.\n«Добавить» под днём назначает уборку или смену белья на этот день.\n«Дальше» показывает следующие две недели, всего до восьми недель, «Сегодня» возвращает обратно. «Раньше» показывает прошедшие: зелёным сделанное, а когда его отметили, видно по нажатию на номер.')],
+    ['rooms', tf('cln_help_rooms_t', 'Вкладка «Номера»: где и в какой день'), tf('cln_help_rooms', 'Все номера по домам и этажам. Сверху дни: сегодня показывает всё, что ждёт отметки, вместе с просроченным. Нажмите на другой день, чтобы увидеть дела этого дня. «Раньше» и «Дальше» листают по неделе, до восьми недель в каждую сторону, «Сегодня» возвращает обратно. «Выбрать месяц» показывает весь месяц календарём: год назад и год вперёд. В прошедших днях зелёное сделано, красное и голубое осталось без отметки.\nНажмите на номер, откроется его карточка: кто живёт, когда следующий заезд, что нужно сделать.')],
+    ['do', tf('cln_help_do_t', 'Вкладка «Дела»: что сделать сейчас'), tf('cln_help_do', 'Те же дела списком. Первыми стоят номера, куда раньше заедут. Сделали работу, нажмите «Убрано» или «Бельё сменили». Ошиблись, нажмите «Отменить» под списком, пока страница открыта.\nДела на следующие дни смотрите в «Плане». «Сделано за месяц»: что и когда отметили.\n«Давно ждут отметки»: выезд был больше недели назад, а отметки «Убрано» нет. Если всё давно убрано, их можно отметить одной кнопкой. Если туда заедут в ближайшие 7 дней, номер сам поднимется наверх.')],
+    ['plan', tf('cln_help_plan_t', 'Вкладка «План»: что будет по дням'), tf('cln_help_plan', 'Каждый день это карточка: какие номера убрать, где сменить бельё, куда заедут. В сегодняшней карточке ещё и всё, что осталось с прошлых дней.\nНажмите на номер, и увидите, кто там живёт в этот день, кто выезжает и что нужно сделать.\nКрасным выделены номера, которые нужно убрать первыми: заезд в ближайшие 2 дня.\n«Добавить» под днём назначает уборку или смену белья на этот день.\n«Дальше» показывает следующие две недели, всего до восьми недель, «Сегодня» возвращает обратно. «Выбрать месяц» показывает все дни месяца. «Раньше» показывает прошедшие: зелёным сделанное, а когда его отметили, видно по нажатию на номер.')],
     ['waves', tf('cln_help_waves_t', 'График смены белья: волны'), tf('cln_help_waves', 'Волна это номера, в которых бельё меняют в один день. У волны есть первый день и шаг, обычно 7 дней.\n1. Нажмите «График смены белья».\n2. Выберите волну, поставьте первый день.\n3. Нажмите на номера этой волны в любом доме: Гостевой дом, Вайрагья-ашрам, коттеджи.\n4. «Ещё волна»: другие номера на следующий день или через день.\n5. «Сохранить график».\nДальше дела ставятся сами на два месяца вперёд, пока в номере живут. Гость уехал раньше или остался дольше, график подстроится в течение часа. В день заезда и в день выезда смена белья не ставится.')],
-    ['count', tf('cln_help_count_t', 'Откуда берутся дела и как считается'), tf('cln_help_count', '«Убрать номер» появляется само в день выезда по шахматке. Ещё уборку можно назначить вручную или поставить номеру состояние «Не убран».\n«Сменить бельё» ставит график или человек вручную.\nЗаехал новый гость, значит, номер уже убран: уборка после прошлого выезда закрывается сама.\nЧисла сверху это номера, а не люди: просрочено, на сегодня, на завтра и на 7 дней вперёд. На число можно нажать. Если в номере нужно и убрать, и сменить бельё, номер посчитан один раз.\nВнешние гостиницы здесь не показаны: они убирают сами.')],
-    ['add', tf('cln_help_add_t', 'Как добавить, перенести или убрать дело'), tf('cln_help_add', 'Для одного номера: нажмите на номер, затем «Добавить дело», выберите вид и день. Галочка «Повторять» ставит номер в график смены белья.\nДля нескольких: «Добавить для нескольких номеров», отметьте номера, выберите день и вид дела.\nПеренести: в карточке номера выберите новый день.\n«Не нужно»: дело уйдёт из списка без отметки, что его сделали.')],
+    ['count', tf('cln_help_count_t', 'Откуда берутся дела и как считается'), tf('cln_help_count', '«Убрать номер» появляется само в день выезда по шахматке. Ещё уборку можно назначить вручную или поставить номеру состояние «Не убран».\n«Сменить бельё» ставит график или человек вручную.\nЗаехал новый гость, значит, номер уже убран: уборка после прошлого выезда закрывается сама.\nЧисла сверху это номера, а не люди: сколько убрать и где сменить бельё сейчас, вместе с просроченным, сколько номеров завтра и за 7 дней вперёд. На число можно нажать.\nВнешние гостиницы здесь не показаны: они убирают сами.')],
+    ['add', tf('cln_help_add_t', 'Как добавить, перенести или убрать дело'), tf('cln_help_add', 'Для одного номера: нажмите на номер, затем «Добавить дело», выберите вид и день. Галочка «Повторять» ставит номер в график смены белья.\nДля нескольких: «Назначить уборку или бельё», отметьте номера, выберите день и вид дела.\nПеренести: в карточке номера выберите новый день.\n«Не нужно»: дело уйдёт из списка без отметки, что его сделали.')],
     ['state', tf('cln_help_state_t', 'Состояние номера: ремонт и консервация'), tf('cln_help_state', 'Внизу карточки номера: Готов, Не убран, Ремонт, Консервация. Это то же состояние, что и в шахматке: поменяли здесь, изменилось и там.')]
 ];
 
@@ -571,19 +617,28 @@ async function onClick(ev) {
     const b = ev.target.closest('button');
     if (!b || busy) return;
     const d = b.dataset;
-    if (d.tab) { tab = d.tab; multi = null; day = 'now'; planFrom = 0; history.replaceState(null, '', '#' + tab); return render(); }
-    if (d.week) {
+    if (d.tab) { if (d.tab === tab) month = null; tab = d.tab; multi = null; day = 'now'; planFrom = 0; history.replaceState(null, '', '#' + tab); return render(); }
+    if (d.page) {
+        const step = Number(d.page);
+        if (!step) { month = null; day = 'now'; planFrom = 0; return render(); }
+        if (month) { const [y, k] = month.split('-').map(Number); return openMonth(DateUtils.toISO(new Date(y, k - 1 + step, 1)).slice(0, 7)); }
+        if (tab === 'plan') { planFrom += step * ДНЕЙ_В_ПЛАНЕ; return render(); }
         // вперёд встаём на первый день недели, назад — на последний, ближайший к сегодня
-        const from = Number(d.week) && weekStart() + Number(d.week);
+        const from = weekStart() + step * 7;
         day = !from ? 'now' : plus(today, from < 0 ? from + 6 : from);
         return render();
     }
-    if (d.day) { day = d.day; return render(); }
+    if (d.day) {
+        day = d.day;
+        render();
+        if (month && !multi) $id('clnDay').scrollIntoView({ block: 'center' });
+        return;
+    }
     if (d.stat) {
-        multi = null;
+        multi = month = null;
         if (d.stat === 'week') { tab = 'plan'; planFrom = 0; }
         else if (d.stat === 'tomorrow') { tab = 'rooms'; day = plus(today, 1); }
-        else tab = 'do';
+        else { tab = 'do'; render(); return $id(d.stat === 'clean' ? 'clnClean' : 'clnLinen')?.scrollIntoView({ block: 'center' }); }
         return render();
     }
     if (d.house) {
@@ -592,7 +647,6 @@ async function onClick(ev) {
         return render();
     }
     if (d.addDay) { tab = 'rooms'; day = d.addDay === today ? 'now' : d.addDay; multi = new Set(); multiNotes = ''; multiDate = d.addDay; history.replaceState(null, '', '#rooms'); return render(); }
-    if (d.plan) { planFrom = Number(d.plan) && planFrom + Number(d.plan); return render(); }
     if ('close' in d) return b.closest('dialog').close();
     if (d.go) { tab = d.go; $id('clnRoom').close(); return render(); }
     if (d.kind) { form.kind = d.kind; return renderRoom(); }
@@ -644,6 +698,7 @@ async function onClick(ev) {
             if (!multiDate || multiDate < today) { Layout.showNotification(tf('cln_bad_date', 'Выберите день: сегодня или позже'), 'warning'); return; }
             if (await addTasks([...multi], d.multi, multiDate, multiNotes)) {
                 day = multiDate === today ? 'now' : multiDate;
+                if (month && multiDate.slice(0, 7) !== month) month = null;
                 multi = null; multiNotes = '';
                 Layout.showNotification(tf('cln_added', 'Добавлено'), 'success');
                 await reload();
@@ -656,6 +711,7 @@ async function onClick(ev) {
 async function onChange(ev) {
     const d = ev.target.dataset, v = ev.target.value;
     if (d.form) { form[d.form] = d.form === 'repeat' ? ev.target.checked : v; if (d.form === 'repeat') renderRoom(); }
+    else if ('month' in d) { if (!busy) { busy = true; try { await openMonth(v); } finally { busy = false; } } }
     else if ('multiDate' in d) multiDate = v;
     else if ('multiNotes' in d) multiNotes = v;
     else if (d.waveDate) { waves[d.waveDate].date = v; if (v) renderWaves(); }
