@@ -1032,8 +1032,14 @@ const RETREAT_WORD = /ретрит|retreat|паломнич/i;
 function draftHasRetreatWord(d) {
     return RETREAT_WORD.test(`${d?.raw_text || ''} ${d?.purpose || ''} ${d?.note || ''}`);
 }
+// Чат Завода: «художники» — трата ретрита художников; без этого слова — Мастерская,
+// ретрит не ставим (ВГ, 25.12.2026)
+function draftIsForArtists(d) {
+    return departments.find(x => x.id === d?.department_id)?.name === 'Завод'
+        && /художник/i.test(`${d?.raw_text || ''} ${d?.purpose || ''} ${d?.note || ''}`);
+}
 let allRetreatRanges = null;
-async function retreatsOnDate(dateStr) {
+async function loadAllRetreatRanges() {
     if (!allRetreatRanges) {
         const { data } = await Layout.db.from('retreats').select('id, start_date, end_date');
         const byId = new Map((data || []).map(r => [r.id, r]));
@@ -1041,21 +1047,39 @@ async function retreatsOnDate(dateStr) {
             .filter(o => o.retreat_id && !o.is_closed && byId.has(o.retreat_id))
             .map(o => ({ object_id: o.id, name: o.display_name, ...byId.get(o.retreat_id) }));
     }
+    return allRetreatRanges;
+}
+async function retreatsOnDate(dateStr) {
+    const ranges = await loadAllRetreatRanges();
     const day = (dateStr || '').slice(0, 10);
     if (!day) return [];
     // идущие в этот день, самый поздно начавшийся — первым
-    return allRetreatRanges.filter(r => r.start_date <= day && day <= r.end_date)
+    return ranges.filter(r => r.start_date <= day && day <= r.end_date)
         .sort((a, b) => b.start_date.localeCompare(a.start_date));
+}
+// Ретрит художников на дату; закупка до начала или после конца — ближайший по датам
+async function artistsRetreat(dateStr) {
+    const day = DateUtils.parseDate((dateStr || '').slice(0, 10));
+    const gap = x => Math.max(DateUtils.parseDate(x.start_date) - day, day - DateUtils.parseDate(x.end_date), 0);
+    return (await loadAllRetreatRanges()).filter(x => /художник/i.test(x.name || '')).sort((a, b) => gap(a) - gap(b))[0];
 }
 function draftDay(d) { return (d?.occurred_on || d?.created_at || '').slice(0, 10); }
 // Ставит ретрит по слову; true — если поставил (дальше кафе-подсказка не нужна)
 async function suggestRetreatByWord(row, draft, selAttr) {
     const note = row.querySelector('[data-retreat-note]');
     note.classList.add('hidden');
-    if (!draftHasRetreatWord(draft)) return false;
-    const list = await retreatsOnDate(draftDay(draft));
+    const forArtists = draftIsForArtists(draft);
+    if (!forArtists && !draftHasRetreatWord(draft)) return false;
+    const artists = forArtists ? await artistsRetreat(draftDay(draft)) : null;
+    const list = artists ? [] : await retreatsOnDate(draftDay(draft));
     const sel = row.querySelector(selAttr);
     if (row.dataset.objectAuto === '0') return true;   // уже выбрали руками — не трогаем
+    if (artists) {
+        FinUtils.setObjectValue(sel, artists.object_id);
+        note.textContent = `⚠ Поставлен «${artists.name}» (${DateUtils.formatRange(artists.start_date, artists.end_date)}) — в заявке Завода есть слово «художники». Проверьте, что трата для них.`;
+        note.classList.remove('hidden');
+        return true;
+    }
     if (!list.length) {
         note.textContent = '⚠ В тексте есть «ретрит», но в эту дату ретрит не шёл — выберите сами, если трата для ретрита.';
         note.classList.remove('hidden');
