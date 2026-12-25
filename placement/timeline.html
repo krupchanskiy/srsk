@@ -741,14 +741,37 @@
 
         /* Fullscreen mode */
         body.board-fullscreen > header,
-        body.board-fullscreen > footer {
+        body.board-fullscreen #tableContainer > footer {
             display: none !important;
         }
         body.board-fullscreen main {
             padding: 8px;
         }
-        body.board-fullscreen .timeline-wrapper {
-            max-height: calc(100vh - 70px) !important;
+        .timeline-wrapper { max-height: calc(100vh - 180px); }
+        body.board-fullscreen .timeline-wrapper { max-height: calc(100vh - 70px); }
+
+        /* Подвал шахматки — одна строка: «Наверх» и подпись. Ссылки повторяют верхнее меню.
+           Сетка нужна, чтобы строка держалась по центру окна при прокрутке вбок */
+        #tableContainer { display: grid; grid-template-columns: max-content; align-content: start; }
+        #tableContainer > footer { position: sticky; left: 0; width: calc(100vw - 2rem); margin-top: 0; }
+        #tableContainer > footer nav, #tableContainer > footer #footerNav { display: none; }
+        #tableContainer > footer > div {
+            display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+            column-gap: 1rem; padding-top: 2px; padding-bottom: 2px;
+        }
+        #tableContainer > footer #footerMotto { margin-top: 0; }
+        @media print { #tableContainer > footer { display: none; } }
+
+        /* Страница ровно по высоте окна: прокручивается только сама шахматка,
+           поэтому шапка с датами не уезжает под меню. На телефоне высоту не фиксируем:
+           строка кнопок там шире экрана, страницу нужно двигать вбок */
+        @media screen and (min-width: 768px) and (min-height: 500px) {
+            body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
+            body > header { flex-shrink: 0; }
+            main { flex: 1 1 0; min-height: 0; min-width: 0; display: flex; flex-direction: column; padding-bottom: 8px; }
+            main > * { flex-shrink: 0; }
+            main > .timeline-wrapper, body.board-fullscreen main > .timeline-wrapper { flex: 0 1 auto; min-height: 0; max-height: none; }
+            #stayAlertsBanner, #uncoveredList { max-height: 25vh; overflow-y: auto; }
         }
     </style>
 </head>
@@ -822,7 +845,7 @@
         </details>
 
         <!-- Контейнер шахматки -->
-        <div class="bg-white rounded-lg shadow flex flex-col timeline-wrapper" style="max-height: calc(100vh - 180px);">
+        <div class="bg-white rounded-lg shadow flex flex-col timeline-wrapper">
             <!-- Полоса ретритов -->
             <div class="retreats-bar">
                 <div class="retreats-label"></div>
@@ -835,12 +858,12 @@
                 <table class="timeline-table" id="timelineTable">
                     <!-- Генерируется через JS -->
                 </table>
+                <!-- Подвал — последняя строка внутри шахматки: виден, только когда домотали до конца -->
+                <div id="footer-placeholder"></div>
             </div>
         </div>
 
     </main>
-
-    <div id="footer-placeholder"></div>
 
     <!-- Модалка действий -->
     <dialog id="actionModal" class="modal">
@@ -1643,6 +1666,10 @@
         const isFS = document.body.classList.toggle('board-fullscreen');
         if (btn) { btn.classList.toggle('btn-active', isFS); btn.title = isFS ? Layout.t('normal_view') : Layout.t('fullscreen'); }
     }
+    // «Наверх» в подвале прокручивает саму шахматку: страница здесь неподвижна
+    document.addEventListener('click', ev => {
+        if (ev.target.closest('#tableContainer > footer button')) document.getElementById('tableContainer').scrollTo({ top: 0, behavior: 'smooth' });
+    });
     </script>
     <script src="../js/retreat-select.js?v=2"></script>
     <script src="../js/meal-group-editor.js?v=3"></script>
