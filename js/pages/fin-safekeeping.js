@@ -263,6 +263,7 @@ function openMove(k) {
         if (!person) search();
     }
     syncPack();
+    updateRecap();
     $('skMoveModal').showModal();
 }
 
@@ -303,6 +304,29 @@ function syncRate(from) {
     const gave = Number($('skmAmount').value), got = Number($('skmAmountTo').value), rate = Number($('skmRate').value);
     if (from === 'got') { if (gave && got) $('skmRate').value = Number((direct ? got / gave : gave / got).toFixed(4)); }
     else if (gave && rate) $('skmAmountTo').value = (direct ? gave * rate : gave / rate).toFixed(2);
+}
+
+// Сумма с разделёнными нулями, как в окнах ДДС: видно, что именно вводишь и что останется
+const VERB = { new: 'Принимаем', in: 'Принимаем', spent: 'Тратим', return: 'Возвращаем', exchange: 'Меняем', handover: 'Передаём', to_shrsk: 'В ШРСК' };
+function updateRecap() {
+    const amount = Number($('skmAmount').value), box = $('skmRecap');
+    if (kind === 'edit' || !amount) { box.innerHTML = ''; return; }
+    const p = FORMS[kind].show.includes('pack') ? pack() : null;
+    const cur = p ? p.cur : $('skmCurrency').value;
+    let main = `${VERB[kind]}: ${money(amount, cur)}`;
+    const notes = [];
+    if (kind === 'exchange') {
+        const got = Number($('skmAmountTo').value), to = $('skmCurrencyTo').value;
+        if (got) {
+            main += ` → ${money(got, to)}`;
+            notes.push(rateText({ currency_code: cur, currency_to: to, amount, amount_to: got }));
+        }
+    }
+    const left = p ? Math.round((p.balance - amount) * 100) / 100 : 0;
+    if (p && left >= 0) notes.push(`останется ${money(left, cur)}`);
+    box.innerHTML = `<div class="text-lg font-bold">${main}</div>
+        ${notes.length ? `<div class="text-sm opacity-70">${notes.join(' · ')}</div>` : ''}
+        ${left < 0 ? `<div class="text-sm font-semibold text-error">Больше, чем лежит: не хватает ${money(-left, cur)}</div>` : ''}`;
 }
 
 async function submitMove() {
@@ -413,6 +437,8 @@ $('skmAmount').addEventListener('input', () => syncRate('rate'));
 $('skmRate').addEventListener('input', () => syncRate('rate'));
 $('skmAmountTo').addEventListener('input', () => syncRate('got'));
 document.querySelectorAll('input[name="skmMode"]').forEach(x => x.addEventListener('change', syncMode));
+// После полей: их обработчики уже пересчитали курс и «получили»
+['input', 'change'].forEach(x => $('skMoveForm').addEventListener(x, updateRecap));
 $('skMoveForm').addEventListener('submit', async ev => {
     ev.preventDefault();
     if ($('skmSubmit').disabled) return;
