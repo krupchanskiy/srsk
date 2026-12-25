@@ -43,6 +43,7 @@
         .cln-tabs button { flex: 1; border-radius: 10px; padding: .6rem .5rem; font-weight: 700; font-size: 1.05rem; color: #4b5563; }
         .cln-tabs small { display: block; font-weight: 400; font-size: .8rem; }
         .cln-tabs .on { background: #7c3aed; color: #fff; }
+        .cln-tabs .cln-short { display: none; }
         .cln-hint { color: #5b6472; font-size: .9rem; margin: .1rem 0 .75rem; }
         .cln-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 12px; }
         .cln-card { background: #fff; border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 7px; overflow-wrap: anywhere; }
@@ -88,6 +89,8 @@
         .cln .cln-mo { background: repeating-linear-gradient(45deg, #e5e7eb 0 5px, #f9fafb 5px 10px); }
         .cln .cln-c { background: #b91c1c; color: #fff; }
         .cln .cln-l { background: #bae6fd; color: #0c4a6e; }
+        /* второе дело в том же номере: голубая полоса снизу */
+        .cln .cln-both { border-bottom: 6px solid #bae6fd; }
         .cln .cln-done { background: #bbf7d0; color: #14532d; }
         .cln .cln-lives { background: #e4dcfa; }
         .cln-bar, .cln-warn { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; border-radius: 12px; padding: 12px 16px; margin-bottom: 14px; }
@@ -148,11 +151,14 @@
         .cln-wave-pick { display: flex; gap: 10px; align-items: center; font-weight: 700; text-align: left; min-width: 130px; }
         .cln-wave-pick small { display: block; font-weight: 400; color: #5b6472; }
         .cln-wave-pick i { width: 32px; height: 32px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-style: normal; }
+        .cln-toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 16px; width: max-content; max-width: calc(100vw - 24px); background: #1f2937; color: #fff; border-radius: 12px; padding: 8px 18px; min-height: 52px; font-weight: 600; box-shadow: 0 8px 24px rgba(0, 0, 0, .3); }
+        .cln-toast button { color: #ddd6fe; text-decoration: underline; min-height: 44px; flex: none; }
         .cln-foot { position: sticky; bottom: 0; background: #fff; padding: 10px 0; margin-bottom: -10px; }
         @media (max-width: 600px) {
             .cln-floor { flex-direction: column; gap: 4px; }
             .cln-floor > span { padding: 0; width: auto; }
-            .cln-tabs small { display: none; }
+            .cln-tabs .cln-long { display: none; }
+            .cln-tabs .cln-short { display: block; }
             .cln-days:not(.cln-month) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
             .cln-stat small { display: block; margin: 0; }
             .cln-plan-nav .cln-row { gap: 6px; width: 100%; }
@@ -203,6 +209,6 @@
     <script src="../js/auto-translate.js"></script>
     <script src="../js/date-utils.js?v=5"></script>
     <script src="../js/layout.js?v=156"></script>
-    <script src="../js/pages/cleaning.js?v=4"></script>
+    <script src="../js/pages/cleaning.js?v=5"></script>
 </body>
 </html>
