@@ -235,6 +235,7 @@ async function loadTimelineData() {
             .order('start_date'),
         Layout.db.from('room_cleanings')
             .select('id, room_id, start_date, end_date, type, completed, completed_at')
+            .eq('skipped', false)
             .lte('start_date', endDateStr)
             .gte('end_date', startDateStr),
         Layout.db.from('holidays')
@@ -5500,8 +5501,16 @@ async function deleteCleaning() {
         return;
     }
 
+    // Смена белья по графику: помечаем «не нужно», иначе график поставит её снова (мигр. 980)
+    const { data: поГрафику, error: ошибкаГрафика } = await Layout.db
+        .from('room_cleanings')
+        .update({ completed: true, skipped: true })
+        .eq('id', currentCleaning.cleaningId)
+        .not('auto_date', 'is', null)
+        .select('id');
+
     // Для ручной уборки — удаляем из БД
-    const { error } = await Layout.db
+    const { error } = ошибкаГрафика ? { error: ошибкаГрафика } : поГрафику.length ? {} : await Layout.db
         .from('room_cleanings')
         .delete()
         .eq('id', currentCleaning.cleaningId);
