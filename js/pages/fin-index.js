@@ -145,8 +145,14 @@ async function loadSafekeeping() {
     if (!window.currentUser?.is_superuser) return;
     const { data } = await Layout.db.from('fin_v_safekeeping').select('*').neq('balance', 0).order('owner_name');
     if (!data?.length) return;
-    document.getElementById('safekeepingList').innerHTML = data.map(r =>
-        `<div><b>${e(r.owner_name)}</b>: ${FinUtils.fmtMoney(r.balance, r.currency_code)}${r.purpose ? ` — ${e(r.purpose)}` : ''}${r.since ? ` <span class="opacity-60">· с ${DateUtils.formatShort(DateUtils.parseDate(r.since))}</span>` : ''}</div>`).join('');
+    // 989: кошелёк на человека, в нём несколько валют (строки ещё и по держателям)
+    const wallets = {};
+    data.forEach(r => {
+        const w = wallets[r.id] ||= { ...r, sums: {} };
+        w.sums[r.currency_code] = (w.sums[r.currency_code] || 0) + Number(r.balance);
+    });
+    document.getElementById('safekeepingList').innerHTML = Object.values(wallets).map(w =>
+        `<div><b>${e(w.owner_name)}</b>: ${FinUtils.fmtAmountsByCurrency(w.sums)}${w.purpose ? ` — ${e(w.purpose)}` : ''}</div>`).join('');
     document.getElementById('safekeepingCard').classList.remove('hidden');
 }
 
