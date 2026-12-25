@@ -38,17 +38,28 @@
 
         <!-- Заголовок с навигацией по датам -->
         <div class="flex items-center gap-3 mb-4">
-            <button class="btn btn-ghost btn-sm btn-square" onclick="changeDate(-1)">
+            <button class="btn btn-ghost btn-sm btn-square day-only" onclick="changeDate(-1)">
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
                 </svg>
             </button>
             <h1 class="text-2xl font-bold cursor-pointer hover:opacity-70 transition-opacity" id="pageTitle" onclick="goToday()">Прасад</h1>
-            <button class="btn btn-ghost btn-sm btn-square" onclick="changeDate(1)">
+            <button class="btn btn-ghost btn-sm btn-square day-only" onclick="changeDate(1)">
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
                 </svg>
             </button>
+        </div>
+
+        <!-- Ретрит: люди одного ретрита на день или весь его список -->
+        <div class="filter-row mb-3">
+            <select id="filterRetreat" class="select select-bordered select-sm max-w-full" onchange="onRetreatChange(this.value)">
+                <option value="" data-i18n="all_retreats">Все ретриты</option>
+            </select>
+            <div id="modeSwitch" class="join hidden">
+                <button class="btn btn-sm join-item btn-active" data-action="mode" data-mode="day" data-i18n="prasad_mode_day">На день</button>
+                <button class="btn btn-sm join-item" data-action="mode" data-mode="whole" data-i18n="prasad_mode_whole">Весь ретрит</button>
+            </div>
         </div>
 
         <!-- Фильтры -->
@@ -73,8 +84,8 @@
                 <option value="yes" data-i18n="filter_with_lunch">С обедом</option>
                 <option value="no" data-i18n="filter_without_lunch">Без обеда</option>
             </select>
-            <button class="btn btn-sm btn-outline" onclick="setQuickFilter('arrives')" id="btnArrives" data-i18n="arrives_today">Заезжают сегодня</button>
-            <button class="btn btn-sm btn-outline" onclick="setQuickFilter('departs')" id="btnDeparts" data-i18n="departs_today">Выезжают сегодня</button>
+            <button class="btn btn-sm btn-outline day-only" onclick="setQuickFilter('arrives')" id="btnArrives" data-i18n="arrives_today">Заезжают сегодня</button>
+            <button class="btn btn-sm btn-outline day-only" onclick="setQuickFilter('departs')" id="btnDeparts" data-i18n="departs_today">Выезжают сегодня</button>
             <button class="btn btn-sm btn-ghost" onclick="resetFilters()" data-i18n="reset_filters">Сбросить</button>
         </div>
 
@@ -205,8 +216,9 @@
     <script src="../js/translit.js"></script>
     <script src="../js/auto-translate.js"></script>
     <script src="../js/date-utils.js?v=5"></script>
-    <script src="../js/layout.js?v=153"></script>
-    <script src="../js/eating-utils.js?v=14"></script>
+    <script src="../js/layout.js?v=154"></script>
+    <script src="../js/eating-utils.js?v=15"></script>
+    <script src="../js/retreat-select.js?v=2"></script>
     <script src="../js/meal-group-editor.js?v=3"></script>
     <script>
         // ==================== STATE ====================
@@ -230,6 +242,9 @@
         let cardFilter = null;     // карточка категории: 'guest' | 'team' | 'volunteer' | 'vip' | 'group' | 'expected'
         const deptFilter = {};     // ветка → id департамента | '_none'
         const expanded = new Set(); // раскрытые ветки и свёрнутые «Ожидается заезд»
+        let allRetreats = [];
+        let retreatId = '';        // выбранный ретрит; пусто — все
+        let wholeRetreat = false;  // «Весь ретрит» вместо одного дня
         let refreshOnReturn = false; // ушли в профиль ставить департамент — по возвращении перечитать
 
         const t = key => Layout.t(key);
@@ -257,7 +272,13 @@
         function updateTitle() {
             const title = document.getElementById('pageTitle');
             const label = t('prasad_title');
-            const count = residents.length;
+            const count = getRetreatResidents().length;
+            if (wholeRetreat) {
+                const ret = allRetreats.find(r => r.id === retreatId);
+                title.textContent = `${label} · ${Layout.getName(ret)}, ${DateUtils.formatRange(ret.start_date, ret.end_date)} (${count + mealGroups.reduce((n, g) => n + (g.people_count || 0), 0)})`;
+                title.title = '';
+                return;
+            }
             title.textContent = `${label} ${formatTitleDate(currentDate)}${count ? ` (${count})` : ''}`;
             const isToday = DateUtils.toISO(currentDate) === DateUtils.toISO(new Date());
             title.title = isToday ? '' : t('go_today');
@@ -270,9 +291,94 @@
         }
 
         function goToday() {
+            if (wholeRetreat) return;
             currentDate = new Date();
             updateTitle();
             loadResidents();
+        }
+
+        // ==================== RETREAT ====================
+        async function loadRetreats() {
+            const { data, error } = await Layout.db.from('retreats')
+                .select('id, name_ru, name_en, name_hi, start_date, end_date, is_external');
+            if (error) { Layout.handleError(error, 'Ретриты'); return; }
+            allRetreats = (data || []).filter(r => r.start_date && !r.start_date.startsWith('2000-'));
+            RetreatSelect.fill(document.getElementById('filterRetreat'), allRetreats, { noneLabel: t('all_retreats'), selected: retreatId });
+        }
+
+        function onRetreatChange(id) {
+            retreatId = id;
+            // Ретрит не идёт в этот день — на день показать некого, открываем весь список
+            const day = DateUtils.toISO(currentDate);
+            setMode(!!id && (wholeRetreat || !RetreatSelect.fits(allRetreats.find(r => r.id === id), day, day)));
+        }
+
+        function setMode(whole) {
+            wholeRetreat = whole;
+            if (quickFilter) setQuickFilter(quickFilter); // «сегодня» к списку всего ретрита не относится
+            if (cardFilter === 'expected') cardFilter = null;
+            document.getElementById('modeSwitch').classList.toggle('hidden', !retreatId);
+            document.querySelectorAll('[data-action="mode"]').forEach(b =>
+                b.classList.toggle('btn-active', (b.dataset.mode === 'whole') === whole));
+            document.querySelectorAll('.day-only').forEach(el => el.classList.toggle('hidden', whole));
+            return loadResidents();
+        }
+
+        const getRetreatResidents = () => retreatId ? residents.filter(r => r.retreat_id === retreatId) : residents;
+
+        // Весь ретрит: один человек — одна строка (переезды сведены: первый заезд, последний
+        // выезд, последняя комната) плюс участники, которым место ещё не дали
+        async function loadWholeRetreat() {
+            const id = retreatId;
+            const ret = allRetreats.find(r => r.id === id);
+            const [resR, regR, grpR] = await Promise.all([
+                Layout.db.from('residents').select(RESIDENT_SELECT)
+                    .eq('retreat_id', id).in('status', ['confirmed', 'checked_out']).order('check_in'),
+                Layout.db.from('retreat_registrations')
+                    .select(`id, vaishnava_id, status, meal_type, arrival_datetime, departure_datetime,
+                        guest_transfers(direction, flight_datetime),
+                        vaishnavas(id, spiritual_name, first_name, last_name, department_id,
+                            departments:fin_departments!vaishnavas_department_id_fkey(id, name_ru:name, color))`)
+                    .eq('retreat_id', id).eq('is_deleted', false),
+                Layout.db.from('meal_groups').select('*').eq('retreat_id', id)
+            ]);
+            const error = resR.error || regR.error || grpR.error;
+            if (error) { Layout.handleError(error, t('error_loading_residents')); return false; }
+
+            const regs = new Map((regR.data || []).map(g => [g.vaishnava_id, g]));
+            const people = new Map();
+            (resR.data || []).forEach(r => {
+                if (regs.get(r.vaishnava_id)?.status === 'cancelled') return;
+                const key = r.vaishnava_id || r.id;
+                const prev = people.get(key);
+                const reg = regs.get(r.vaishnava_id);
+                people.set(key, {
+                    ...r,
+                    ids: [...(prev?.ids || []), r.id],
+                    check_in: prev ? prev.check_in : r.check_in,
+                    check_out: prev && (!prev.check_out || prev.check_out > r.check_out) ? prev.check_out : r.check_out,
+                    meal_type: reg ? reg.meal_type : r.meal_type
+                });
+            });
+            regs.forEach(g => {
+                if (g.status === 'cancelled' || people.has(g.vaishnava_id)) return;
+                const flight = dir => g.guest_transfers?.find(x => x.direction === dir)?.flight_datetime;
+                people.set(g.vaishnava_id, {
+                    id: 'reg:' + g.id, ids: [], noPlace: true,
+                    vaishnava_id: g.vaishnava_id, vaishnavas: g.vaishnavas, retreat_id: id,
+                    check_in: (g.arrival_datetime || flight('arrival') || ret.start_date).slice(0, 10),
+                    check_out: (g.departure_datetime || flight('departure') || ret.end_date).slice(0, 10),
+                    meal_type: g.meal_type, has_meals: g.meal_type !== 'self',
+                    resident_categories: categories.find(c => c.slug === g.status)
+                });
+            });
+            residents = [...people.values()];
+            mealGroups = grpR.data || [];
+            eatingCounts = null;
+            detailRows = [];
+            detailByRef = {};
+            skipsByRes = {};
+            return true;
         }
 
         // ==================== FILTERS ====================
@@ -336,7 +442,7 @@
         }
 
         function getFilteredResidents() {
-            let list = residents;
+            let list = getRetreatResidents();
             const search = getSearch();
             const buildFilter = document.getElementById('filterBuilding').value;
             const mealFilter = document.getElementById('filterMeal').value;
@@ -400,7 +506,8 @@
             if (cardFilter && cardFilter !== 'group') return [];
             if (hasPersonFilters()) return [];
             const search = getSearch();
-            return search ? mealGroups.filter(g => (g.name || '').toLowerCase().includes(search)) : mealGroups;
+            return mealGroups.filter(g => (!retreatId || g.retreat_id === retreatId)
+                && (!search || (g.name || '').toLowerCase().includes(search)));
         }
 
         // Участники ретрита без размещения: строк в таблице у них нет,
@@ -408,6 +515,7 @@
         function getFilteredRegistrations() {
             if (hasPersonFilters() || getSearch()) return [];
             return detailRows.filter(d => d.kind === 'registration'
+                && (!retreatId || d.retreat_id === retreatId)
                 && (!cardFilter || BUCKET_TO_CARD[d.bucket] === cardFilter));
         }
 
@@ -436,6 +544,11 @@
                 return data || [];
             }, 60000);
             buildings = buildingsData;
+
+            if (wholeRetreat) {
+                if (await loadWholeRetreat()) await afterLoad();
+                return;
+            }
 
             // Загрузка проживающих + meal_groups + EatingUtils + построчный расчёт параллельно
             const [residentsResult, mgResult, eatingResult, detailResult] = await Promise.all([
@@ -466,7 +579,7 @@
             detailRows = detailResult.data || [];
             detailByRef = {};
             detailRows.forEach(d => { detailByRef[d.ref_id] = d; });
-            await Promise.all([loadChildNoBirth(), loadDoubleMeal(), loadSkips(today)]);
+            await loadSkips(today);
 
             // Кухня кормит и тех, у кого даты питания шире проживания (уже выехал,
             // а обедать ходит) — догружаем их, иначе итоги не сойдутся с поваром
@@ -498,6 +611,14 @@
                 });
             }
 
+            await afterLoad();
+        }
+
+        async function afterLoad() {
+            // «Не питается» кухня берёт из has_meals — показываем то же, что считает она
+            residents.forEach(r => { if (r.has_meals === false) r.meal_type = 'self'; });
+            await Promise.all([loadChildNoBirth(), loadDoubleMeal()]);
+
             // Названия событий — для заголовков веток
             const retreatIds = [...new Set([
                 ...residents.map(r => r.retreat_id),
@@ -527,7 +648,7 @@
         // «детское питание» без даты рождения и детская дата без отметки «Ребёнок подтверждён».
         async function loadChildNoBirth() {
             const box = document.getElementById('childNoBirthWarn');
-            const ids = [...new Set(detailRows.map(d => d.vaishnava_id).filter(Boolean))];
+            const ids = [...new Set(detailRows.filter(d => !retreatId || d.retreat_id === retreatId).map(d => d.vaishnava_id).filter(Boolean))];
             let noBirth = [], unconfirmed = [];
             if (ids.length) {
                 const sel = 'vaishnava_id, vaishnavas!inner(id, spiritual_name, first_name, last_name, birth_date)';
@@ -599,7 +720,7 @@
         // их дважды (Зябловы, 06.12.2026). Сравнение по фамилии — MealGroupEditor.findDoubles.
         async function loadDoubleMeal() {
             const box = document.getElementById('doubleMealWarn');
-            const counted = mealGroups.filter(g => detailByRef[g.id]);
+            const counted = mealGroups.filter(g => detailByRef[g.id] && (!retreatId || g.retreat_id === retreatId));
             const found = counted.length ? await MealGroupEditor.findDoubles(counted) : new Map();
             const hits = counted.filter(g => found.has(g.id));
             if (!hits.length) { box.classList.add('hidden'); box.innerHTML = ''; return; }
@@ -632,10 +753,37 @@
             renderCategoryStats();
         }
 
+        // Числа дня: все — из общего расчёта, один ретрит — из его строк того же расчёта
+        function getDayData() {
+            if (!retreatId) return eatingCounts?.[DateUtils.toISO(currentDate)];
+            const empty = () => ({ team: 0, volunteers: 0, vips: 0, guests: 0, groups: 0, expected: 0 });
+            const data = { breakfast: empty(), lunch: empty() };
+            detailRows.filter(d => d.retreat_id === retreatId).forEach(d => {
+                if (d.breakfast) data.breakfast[d.bucket] += d.people;
+                if (d.lunch) data.lunch[d.bucket] += d.people;
+            });
+            return data;
+        }
+
+        // Весь ретрит: сколько человек с каким питанием
+        function renderWholeMealStats(container) {
+            const list = getRetreatResidents();
+            const count = meal => list.filter(r => (r.meal_type || '') === meal).length;
+            const groups = mealGroups.reduce((n, g) => n + (g.people_count || 0), 0);
+            const card = (n, label, color) => `<div class="bg-base-100 rounded-lg px-3 py-2 border-l-4" style="border-color: ${color}">
+                <div class="text-xl font-bold">${n}</div><div class="text-xs opacity-60">${e(label)}</div></div>`;
+            const notSet = count('');
+            container.innerHTML = card(list.length + groups, t('total_people'), '#d1d5db')
+                + card(count('prasad') + groups, t('meal_prasad'), '#10b981')
+                + card(count('child'), t('meal_child'), '#f59e0b')
+                + card(count('self'), t('meal_self'), '#3b82f6')
+                + (notSet ? card(notSet, '⚠ ' + t('meal_not_set'), '#dc2626') : '');
+        }
+
         function renderMealStats() {
             const container = document.getElementById('statsMeals');
-            const today = DateUtils.toISO(currentDate);
-            const dayData = eatingCounts?.[today];
+            if (wholeRetreat) { renderWholeMealStats(container); return; }
+            const dayData = getDayData();
 
             if (!dayData) {
                 container.innerHTML = '';
@@ -651,7 +799,7 @@
             // Без питания — только явный отказ. У брони питание не заполнено
             // («пока неизвестно»), и раньше такие люди попадали сюда по ошибке.
             let noMeals = 0;
-            residents.forEach(r => {
+            getRetreatResidents().forEach(r => {
                 if (r.has_meals === false) noMeals++;
             });
 
@@ -677,8 +825,11 @@
 
         function renderCategoryStats() {
             const container = document.getElementById('statsCategories');
-            const today = DateUtils.toISO(currentDate);
-            const dayData = eatingCounts?.[today];
+            const people = slug => getRetreatResidents().filter(r => residentCard(r) === slug).length;
+            const dayData = wholeRetreat ? { lunch: {
+                guests: people('guest'), team: people('team'), volunteers: people('volunteer'), vips: people('vip'),
+                groups: mealGroups.reduce((n, g) => n + (g.people_count || 0), 0)
+            } } : getDayData();
 
             if (!dayData) {
                 container.innerHTML = '';
@@ -714,7 +865,7 @@
 
             // Ожидаемые: место забронировано, «Заселить» ещё не нажимали. Порции на
             // них готовим, но повар должен видеть, что это ожидание, а не факт.
-            cards.push(card('expected', ln.expected || 0, t('expected_guests') || 'Ожидаются', '#a855f7'));
+            if (!wholeRetreat) cards.push(card('expected', ln.expected || 0, t('expected_guests') || 'Ожидаются', '#a855f7'));
 
             container.innerHTML = cards.join('');
         }
@@ -904,7 +1055,9 @@
             const tot = { people: 0, expected: 0, breakfast: 0, lunch: 0, noDept: 0 };
             br.residents.forEach(r => {
                 tot.people++;
-                const d = detailByRef[r.id];
+                const d = wholeRetreat
+                    ? { breakfast: r.has_meals !== false && r.breakfast !== false, lunch: r.has_meals !== false && r.lunch !== false }
+                    : detailByRef[r.id];
                 if (d?.bucket === 'expected') tot.expected++;
                 if (d?.breakfast) tot.breakfast++;
                 if (d?.lunch) tot.lunch++;
@@ -912,6 +1065,11 @@
             });
             br.groups.forEach(g => {
                 tot.people += g.people_count || 0;
+                if (wholeRetreat) {
+                    if (g.breakfast) tot.breakfast += g.people_count || 0;
+                    if (g.lunch) tot.lunch += g.people_count || 0;
+                    return;
+                }
                 // У группы завтрак и обед могут прийти отдельными строками (разное число по дням)
                 detailRows.filter(d => d.ref_id === g.id).forEach(d => {
                     if (d.breakfast) tot.breakfast += d.people;
@@ -967,7 +1125,7 @@
             return [...lots.values()];
         }
 
-        const isOpen = key => expanded.has(key) || !!cardFilter || !!getSearch();
+        const isOpen = key => expanded.has(key) || !!cardFilter || !!getSearch() || !!retreatId;
         const toggleMark = key => `<span class="inline-block w-4 opacity-60">${isOpen(key) ? '▾' : '▸'}</span>`;
 
         // Поле «сколько завтраков/обедов» у строк без имени. Галочка у брони —
@@ -1047,12 +1205,13 @@
             const name = getDisplayName(r);
             const personId = r.vaishnava_id;
             // без номера — живёт не у нас (бронь без номера в шахматке)
-            const building = r.rooms?.buildings ? Layout.getName(r.rooms.buildings) : r.rooms ? '—' : tr('self_accommodation', 'Самостоятельно');
+            const building = r.noPlace ? t('not_placed') : r.rooms?.buildings ? Layout.getName(r.rooms.buildings) : r.rooms ? '—' : tr('self_accommodation', 'Самостоятельно');
             const room = r.rooms?.number || '—';
             const cat = r.resident_categories;
             const catName = cat ? Layout.getName(cat) : '—';
             const catColor = Utils.isValidColor(cat?.color) ? cat.color : '#6366f1';
             const meal = r.meal_type || '';
+            const canEditMeals = canEdit && r.has_meals !== false && !r.noPlace;
 
             const nameCell = personId
                 ? `<a href="${adjustHref('vaishnavas/person.html?id=' + personId)}" class="link link-hover font-medium">${e(name)}</a>`
@@ -1070,13 +1229,13 @@
                 </select>`
                 : `<span>${meal ? t('meal_' + meal) : '—'}</span>`;
 
-            const brkfChecked = r.breakfast !== false;
-            const brkfCell = skipMark(r, 'breakfast') || (canEdit
+            const brkfChecked = r.has_meals !== false && r.breakfast !== false;
+            const brkfCell = skipMark(r, 'breakfast') || (canEditMeals
                 ? `<input type="checkbox" class="checkbox checkbox-xs checkbox-warning" ${brkfChecked ? 'checked' : ''} data-id="${r.id}" data-field="breakfast" onchange="updateCheckbox(this)">`
                 : `<span>${brkfChecked ? '&#10003;' : ''}</span>`);
 
-            const lunchChecked = r.lunch !== false;
-            const lunchCell = skipMark(r, 'lunch') || (canEdit
+            const lunchChecked = r.has_meals !== false && r.lunch !== false;
+            const lunchCell = skipMark(r, 'lunch') || (canEditMeals
                 ? `<input type="checkbox" class="checkbox checkbox-xs checkbox-info" ${lunchChecked ? 'checked' : ''} data-id="${r.id}" data-field="lunch" onchange="updateCheckbox(this)">`
                 : `<span>${lunchChecked ? '&#10003;' : ''}</span>`);
 
@@ -1200,12 +1359,13 @@
             const name = getDisplayName(r);
             const personId = r.vaishnava_id;
             // без номера — живёт не у нас (бронь без номера в шахматке)
-            const building = r.rooms?.buildings ? Layout.getName(r.rooms.buildings) : r.rooms ? '—' : tr('self_accommodation', 'Самостоятельно');
+            const building = r.noPlace ? t('not_placed') : r.rooms?.buildings ? Layout.getName(r.rooms.buildings) : r.rooms ? '—' : tr('self_accommodation', 'Самостоятельно');
             const room = r.rooms?.number || '—';
             const cat = r.resident_categories;
             const catName = cat ? Layout.getName(cat) : '—';
             const catColor = Utils.isValidColor(cat?.color) ? cat.color : '#6366f1';
             const meal = r.meal_type || '';
+            const canEditMeals = canEdit && r.has_meals !== false && !r.noPlace;
 
             const nameHtml = personId
                 ? `<a href="${adjustHref('vaishnavas/person.html?id=' + personId)}" class="link link-hover font-semibold text-base">${e(name)}</a>`
@@ -1220,14 +1380,14 @@
                 </select>`
                 : `<span class="text-sm">${meal ? t('meal_' + meal) : '—'}</span>`;
 
-            const brkfChecked = r.breakfast !== false;
-            const lunchChecked = r.lunch !== false;
+            const brkfChecked = r.has_meals !== false && r.breakfast !== false;
+            const lunchChecked = r.has_meals !== false && r.lunch !== false;
 
-            const brkfHtml = skipMark(r, 'breakfast') ? `<span class="text-sm">&#9728;&#65039; ${skipMark(r, 'breakfast')}</span>` : canEdit
+            const brkfHtml = skipMark(r, 'breakfast') ? `<span class="text-sm">&#9728;&#65039; ${skipMark(r, 'breakfast')}</span>` : canEditMeals
                 ? `<label class="flex items-center gap-1 text-sm"><input type="checkbox" class="checkbox checkbox-xs checkbox-warning" ${brkfChecked ? 'checked' : ''} data-id="${r.id}" data-field="breakfast" onchange="updateCheckbox(this)"> &#9728;&#65039;</label>`
                 : `<span class="text-sm">${brkfChecked ? '&#9728;&#65039;' : ''}</span>`;
 
-            const lunchHtml = skipMark(r, 'lunch') ? `<span class="text-sm">&#127869;&#65039; ${skipMark(r, 'lunch')}</span>` : canEdit
+            const lunchHtml = skipMark(r, 'lunch') ? `<span class="text-sm">&#127869;&#65039; ${skipMark(r, 'lunch')}</span>` : canEditMeals
                 ? `<label class="flex items-center gap-1 text-sm"><input type="checkbox" class="checkbox checkbox-xs checkbox-info" ${lunchChecked ? 'checked' : ''} data-id="${r.id}" data-field="lunch" onchange="updateCheckbox(this)"> &#127869;&#65039;</label>`
                 : `<span class="text-sm">${lunchChecked ? '&#127869;&#65039;' : ''}</span>`;
 
@@ -1260,15 +1420,13 @@
             const field = select.dataset.field;
             const value = select.value || null;
 
-            const { error } = await Layout.db
-                .from('residents')
-                .update({ [field]: value })
-                .eq('id', id);
+            const r = residents.find(r => r.id === id);
+            const { error } = await EatingUtils.setMealType(
+                { residentIds: r.ids || [id], vaishnavaId: r.vaishnava_id, retreatId: r.retreat_id }, value);
 
             if (error) {
                 Layout.handleError(error, t('error_updating'));
-                const r = residents.find(r => r.id === id);
-                if (r) select.value = r[field] || '';
+                select.value = r[field] || '';
                 return;
             }
 
@@ -1281,11 +1439,12 @@
             const id = checkbox.dataset.id;
             const field = checkbox.dataset.field;
             const value = checkbox.checked;
+            const r = residents.find(r => r.id === id);
 
             const { error } = await Layout.db
                 .from('residents')
                 .update({ [field]: value })
-                .eq('id', id);
+                .in('id', r?.ids || [id]);
 
             if (error) {
                 Layout.handleError(error, t('error_updating'));
@@ -1351,6 +1510,9 @@
                         renderCards();
                         break;
                     }
+                    case 'mode':
+                        setMode(el.dataset.mode === 'whole');
+                        break;
                     case 'card-filter':
                         setCardFilter(el.dataset.card);
                         break;
@@ -1422,7 +1584,7 @@
             await Layout.init({ module: 'housing', menuId: 'reception', itemId: 'prasad' });
             Layout.showLoader();
             updateTitle();
-            await loadResidents();
+            await Promise.all([loadRetreats(), loadResidents()]);
             initSearch();
             initKeyboard();
             initEvents();

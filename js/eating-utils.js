@@ -96,5 +96,23 @@ const EatingUtils = {
     getByEvent(counts, dateStr, mealType) {
         const key = (mealType === 'breakfast') ? 'breakfast' : 'lunch';
         return counts[dateStr]?.byEvent?.[key] || {};
+    },
+
+    /**
+     * Сменить тип питания человека так, чтобы это увидела кухня.
+     * eating_detail смотрит на has_meals, а не на meal_type; у участника ретрита has_meals
+     * ставит триггер из регистрации, поэтому её меняем первой — иначе она вернёт старое.
+     */
+    async setMealType({ residentIds = [], vaishnavaId, retreatId }, meal) {
+        if (vaishnavaId && retreatId) {
+            const { error } = await Layout.db.from('retreat_registrations')
+                .update({ meal_type: meal })
+                .eq('vaishnava_id', vaishnavaId).eq('retreat_id', retreatId).eq('is_deleted', false);
+            if (error) return { error };
+        }
+        if (!residentIds.length) return { error: null };
+        return Layout.db.from('residents')
+            .update({ meal_type: meal, has_meals: meal !== 'self' })
+            .in('id', residentIds);
     }
 };

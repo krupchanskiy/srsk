@@ -182,7 +182,7 @@ function updateUI() {
 window.onLanguageChange = () => updateUI();
 
 async function init() {
-    await Layout.init({ module: 'housing', menuId: 'placement', itemId: 'groups' });
+    await Layout.init({ module: 'housing', menuId: 'reception', itemId: 'groups' });
     Layout.showLoader();
 
     [groups, retreats] = await Promise.all([loadGroups(), loadRetreats()]);

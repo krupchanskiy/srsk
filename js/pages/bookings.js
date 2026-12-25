@@ -498,7 +498,7 @@ async function openBookingModal(bookingId) {
                         </div>
                     `).join('')}
                     ${pendingRooms.map(r => `
-                        <a href="../reception/residents-list.html?room=${r.room_id}" class="flex items-center justify-between p-2 bg-warning/10 rounded border border-warning/30 hover:bg-warning/20 transition-colors">
+                        <a href="../placement/timeline.html" class="flex items-center justify-between p-2 bg-warning/10 rounded border border-warning/30 hover:bg-warning/20 transition-colors">
                             <div>
                                 <span class="font-medium">${Layout.currentLang === 'ru' ? r.building_name_ru : r.building_name_en || r.building_name_ru} / ${r.room_number}</span>
                             </div>
@@ -601,7 +601,7 @@ window.onLanguageChange = () => {
 };
 
 async function init() {
-    await Layout.init({ module: 'housing', menuId: 'reception', itemId: 'bookings' });
+    await Layout.init({ module: 'housing', menuId: 'placement', itemId: 'bookings' });
     Layout.showLoader();
     updateUI();
     await loadInitialData();

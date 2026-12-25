@@ -83,11 +83,11 @@
         <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
             <h1 class="text-2xl font-bold" data-i18n="floor_plan_title">План этажа</h1>
             <div class="flex gap-2">
-                <a href="residents-list.html" class="btn btn-ghost gap-2">
+                <a href="../placement/timeline.html" class="btn btn-ghost gap-2">
                     <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
                     </svg>
-                    <span data-i18n="occupancy_list">Список</span>
+                    <span data-i18n="nav_timeline">Шахматка</span>
                 </a>
                 <button id="editPositionsBtn" class="btn btn-outline btn-primary gap-2 hidden" data-permission="edit_floor_plan" onclick="goToEditor()">
                     <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -283,7 +283,7 @@
     <script src="../js/translit.js"></script>
     <script src="../js/auto-translate.js"></script>
     <script src="../js/date-utils.js?v=5"></script>
-    <script src="../js/layout.js?v=153"></script>
+    <script src="../js/layout.js?v=154"></script>
     <script>
         // ==================== STATE ====================
         let buildings = [];
@@ -650,8 +650,7 @@
 
         function addResidentToRoom() {
             closeRoomModal();
-            // Redirect to occupancy page with pre-selected room
-            window.location.href = `residents-list.html?room=${selectedRoomId}`;
+            window.location.href = '../placement/timeline.html';
         }
 
         // ==================== UPLOAD MODAL ====================
@@ -813,7 +812,7 @@
         window.onLanguageChange = () => updateUI();
 
         async function init() {
-            await Layout.init({ module: 'housing', menuId: 'reception', itemId: 'floor_plans' });
+            await Layout.init({ module: 'housing', menuId: 'settings', itemId: 'floor_plans' });
 
             [buildings, occupancy, occupancyWithBookings, departures] = await Promise.all([
                 loadBuildings(),

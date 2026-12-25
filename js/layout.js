@@ -58,32 +58,30 @@ const modules = {
         hasLocations: false,
         defaultPage: 'placement/timeline.html',
         menuConfig: [
+            // Ресепшен — кто живёт сейчас; Размещение — кто приедет (ВГ 25.12.2026)
+            { id: 'reception', items: [
+                { id: 'timeline', href: 'placement/timeline.html' },
+                { id: 'prasad', href: 'reception/prasad.html' },
+                { id: 'groups', href: 'vaishnavas/groups.html' },
+                { id: 'cleaning', href: 'reception/cleaning.html' },
+                { id: 'form3', href: 'reception/form3.html' }
+            ]},
+            { id: 'placement', items: [
+                { id: 'bookings', href: 'placement/bookings.html' },
+                { id: 'preliminary', href: 'vaishnavas/preliminary.html' },
+                { id: 'arrivals', href: 'placement/arrivals.html' },
+                { id: 'departures', href: 'placement/departures.html' },
+                { id: 'transfers', href: 'placement/transfers.html' }
+            ]},
             { id: 'vaishnavas', items: [
                 { id: 'vaishnavas_all', href: 'vaishnavas/index.html' },
                 { id: 'vaishnavas_guests', href: 'vaishnavas/guests.html' },
                 { id: 'vaishnavas_team', href: 'vaishnavas/team.html' }
             ]},
-            { id: 'placement', items: [
-                { id: 'retreat_guests', href: 'vaishnavas/retreat-guests.html' },
-                { id: 'retreat_prasad', href: 'vaishnavas/retreat-prasad.html' },
-                { id: 'preliminary', href: 'vaishnavas/preliminary.html' },
-                { id: 'groups', href: 'vaishnavas/groups.html' },
-                { id: 'arrivals', href: 'placement/arrivals.html' },
-                { id: 'departures', href: 'placement/departures.html' },
-                { id: 'transfers', href: 'placement/transfers.html' }
-            ]},
-            { id: 'reception', items: [
-                { id: 'timeline', href: 'placement/timeline.html' },
-                { id: 'residents_list', href: 'reception/residents-list.html' },
-                { id: 'prasad', href: 'reception/prasad.html' },
-                { id: 'floor_plans', href: 'reception/floor-plan.html' },
-                { id: 'bookings', href: 'placement/bookings.html' },
-                { id: 'cleaning', href: 'reception/cleaning.html' },
-                { id: 'form3', href: 'reception/form3.html' }
-            ]},
             { id: 'settings', items: [
                 { id: 'buildings', href: 'reception/buildings.html' },
                 { id: 'rooms', href: 'reception/rooms.html' },
+                { id: 'floor_plans', href: 'reception/floor-plan.html' },
                 { id: 'housing_dictionaries', href: 'reception/dictionaries.html' }
             ]}
         ]
@@ -704,7 +702,7 @@ async function loadTranslations(retried = false) {
 
     // Проверка на наличие новых переводов (для автоинвалидации устаревшего кэша)
     // Добавляйте сюда ключи новых обязательных переводов
-    const requiredKeys = ['self_accommodation', 'nav_user_management', 'nav_retreat_prasad', 'purchased', 'nav_residents_list', 'nav_prasad', 'timeline_uncovered_title', 'expected_guests', 'timeline_no_retreat', 'fin_split_dept', 'fin_refine', 'fin_refine_spent', 'person_meal_period', 'retreat_report_title', 'retreats_cafe_eligible', 'retreat_report_finance_cafe', 'nav_prices', 'prices_title', 'nav_cost', 'cost_title', 'rental_add_retreat', 'timeline_whole_room', 'nav_data_check', 'nav_form3', 'nav_fin_itogi', 'nav_fin_visas'];
+    const requiredKeys = ['self_accommodation', 'nav_user_management', 'nav_retreat_prasad', 'purchased', 'nav_residents_list', 'nav_prasad', 'timeline_uncovered_title', 'expected_guests', 'timeline_no_retreat', 'fin_split_dept', 'fin_refine', 'fin_refine_spent', 'person_meal_period', 'retreat_report_title', 'retreats_cafe_eligible', 'retreat_report_finance_cafe', 'nav_prices', 'prices_title', 'nav_cost', 'cost_title', 'rental_add_retreat', 'timeline_whole_room', 'nav_data_check', 'nav_form3', 'prasad_mode_whole', 'nav_fin_itogi', 'nav_fin_visas'];
     const hasAllKeys = requiredKeys.every(key => data.some(row => row.key === key));
 
     if (!hasAllKeys && !retried) {

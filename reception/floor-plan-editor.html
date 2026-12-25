@@ -224,7 +224,7 @@
     <script src="../js/utils.js?v=23"></script>
     <script src="../js/translit.js"></script>
     <script src="../js/auto-translate.js"></script>
-    <script src="../js/layout.js?v=153"></script>
+    <script src="../js/layout.js?v=154"></script>
     <script>
         // ==================== STATE ====================
         let building = null;
@@ -654,7 +654,7 @@
         window.onLanguageChange = () => updateUI();
 
         async function init() {
-            await Layout.init({ module: 'housing', menuId: 'reception', itemId: 'temp_floor_plan' });
+            await Layout.init({ module: 'housing', menuId: 'settings', itemId: 'floor_plans' });
 
             // Get building ID from URL
             const params = new URLSearchParams(window.location.search);
