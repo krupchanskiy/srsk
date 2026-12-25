@@ -33,7 +33,6 @@
         .cln-dlg details.cln-box p { margin-top: .5rem; }
         .cln-sw { display: flex; align-items: center; gap: .6rem; }
         .cln-sw i { width: 22px; height: 22px; flex: none; border-radius: 5px; border: 1px solid #9ca3af; background: #e5e7eb; }
-        .cln .cln-free { background: #fff; }
         .cln-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
         .cln-pri, .cln-btn, .cln-ok { border-radius: 10px; padding: .65rem 1.1rem; font-weight: 600; min-height: 44px; }
         .cln-pri { background: #7c3aed; color: #fff; }
@@ -68,7 +67,9 @@
         footer #footerMainNav, footer #footerNav { display: none; }
         footer > div { display: flex; justify-content: center; align-items: center; gap: 1rem; flex-wrap: wrap; padding-top: .5rem; padding-bottom: .5rem; }
         footer #footerMotto { margin-top: 0; }
-        .cln-days { display: flex; gap: 6px; overflow-x: auto; padding: 3px 3px 8px; margin-bottom: 8px; }
+        .cln-strip { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+        .cln-strip .cln-btn { flex: none; }
+        .cln-days { flex: 1; min-width: 0; display: flex; gap: 6px; overflow-x: auto; padding: 3px 3px 8px; }
         .cln-days button { flex: none; min-width: 88px; background: #fff; border-radius: 10px; padding: 8px 10px; font-weight: 600; }
         .cln-days small { display: block; font-weight: 400; color: #5b6472; }
         .cln-days .on { background: #ede9fe; box-shadow: inset 0 0 0 2px #7c3aed; }
@@ -87,22 +88,41 @@
         .cln .cln-mo { background: repeating-linear-gradient(45deg, #e5e7eb 0 5px, #f9fafb 5px 10px); }
         .cln .cln-c { background: #b91c1c; color: #fff; }
         .cln .cln-l { background: #bae6fd; color: #0c4a6e; }
+        .cln .cln-done { background: #bbf7d0; color: #14532d; }
         .cln .cln-lives { background: #e4dcfa; }
         .cln-bar, .cln-warn { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; border-radius: 12px; padding: 12px 16px; margin-bottom: 14px; }
         .cln-bar { background: #ede9fe; position: sticky; top: 0; z-index: 5; }
         .cln-warn { background: #fef3c7; }
         .cln-warn span { flex: 1; min-width: 220px; }
         .cln-plan-nav { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
-        .cln-wrap { overflow-x: auto; background: #fff; border-radius: 14px; }
-        .cln-wrap table { border-collapse: collapse; width: 100%; font-size: .88rem; }
-        .cln-wrap th, .cln-wrap td { border: 1px solid #e5e7eb; text-align: center; height: 42px; padding: 0; }
-        .cln-wrap th { font-weight: 600; padding: 5px 3px; min-width: 58px; }
-        .cln-wrap th small { display: block; font-weight: 400; color: #5b6472; }
-        .cln-wrap td:first-child, .cln-wrap th:first-child { position: sticky; left: 0; background: #fff; min-width: 175px; text-align: left; padding: 0 10px; z-index: 1; }
-        .cln-wrap .cln-num { font-size: .9rem; }
-        .cln-wrap td:not(:first-child) button { width: 100%; height: 41px; font-size: .8rem; }
-        .cln-wrap td:not(:first-child) button:hover { box-shadow: inset 0 0 0 2px #7c3aed; }
-        .cln-today { background: #ede9fe; }
+        .cln-plan-nav h2 { margin: 0; }
+        .cln-pdays { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; }
+        .cln-pd { background: #fff; border-radius: 16px; padding: 12px; display: flex; flex-direction: column; gap: 10px; min-height: 170px; }
+        .cln-pd.on { box-shadow: 0 0 0 2px #7c3aed; }
+        .cln-pd h3 { color: #5b6472; font-size: .9rem; }
+        .cln-pd h3 b { font-size: 1.45rem; color: #1f2937; margin-right: 3px; }
+        .cln-pd.on h3, .cln-pd.on h3 b { color: #6d28d9; }
+        .cln-pd > p { color: #5b6472; font-size: .9rem; }
+        .cln-pd > .cln-link { margin-top: auto; align-self: flex-start; font-size: .88rem; }
+        .cln-pg { border-radius: 12px; padding: 9px 10px; }
+        .cln-pg h4 { display: flex; align-items: center; gap: 5px; font-weight: 700; font-size: .9rem; }
+        .cln-pg h4 span::first-letter { text-transform: uppercase; }
+        .cln-pg h4 b { margin-left: auto; }
+        .cln-pg small { display: block; color: #4b5563; font-size: .78rem; margin-top: 6px; }
+        .cln-pg div { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 3px; }
+        .cln-pg button { background: #fff; border-radius: 8px; min-width: 34px; min-height: 32px; padding: 3px 6px; font-weight: 700; font-size: .95rem; }
+        .cln-pg button:hover { box-shadow: 0 0 0 2px #7c3aed; }
+        .cln-pg-c { background: #fdeeee; } .cln-pg-c h4 { color: #a32626; }
+        .cln-pg-l { background: #e6f5fd; } .cln-pg-l h4 { color: #075985; }
+        .cln-pg-in { background: #f1edfd; } .cln-pg-in h4 { color: #5b21b6; }
+        @media (max-width: 1100px) { .cln-pdays { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+        @media (max-width: 640px) {
+            .cln-pdays { grid-template-columns: 1fr; }
+            .cln-pd { min-height: 0; }
+            .cln-pd-empty { flex-direction: row; align-items: baseline; padding: 6px 12px; }
+            .cln-pd-empty > .cln-link { margin: 0 0 0 auto; }
+            .cln-pg button { min-width: 44px; min-height: 42px; }
+        }
         .cln dialog { border: 0; border-radius: 16px; padding: 0; margin: auto; width: min(540px, 95vw); max-height: 94vh; overflow-y: auto; color: #1f2937; background: #fff; }
         .cln #clnWaves { width: min(960px, 96vw); }
         .cln dialog::backdrop { background: rgba(0, 0, 0, .45); }
@@ -133,6 +153,7 @@
             .cln-floor { flex-direction: column; gap: 4px; }
             .cln-floor > span { padding: 0; width: auto; }
             .cln-tabs small { display: none; }
+            .cln-strip .cln-btn { display: none; }
             .cln-stats { grid-template-columns: repeat(2, 1fr); }
             .cln-actions, .cln-actions button { width: 100%; }
             .cln-wrap td:first-child, .cln-wrap th:first-child { min-width: 116px; padding: 0 6px; }
@@ -175,6 +196,6 @@
     <script src="../js/auto-translate.js"></script>
     <script src="../js/date-utils.js?v=5"></script>
     <script src="../js/layout.js?v=156"></script>
-    <script src="../js/pages/cleaning.js?v=1"></script>
+    <script src="../js/pages/cleaning.js?v=2"></script>
 </body>
 </html>
