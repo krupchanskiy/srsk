@@ -94,7 +94,7 @@ const canEditTimeline = () => window.hasPermission?.('edit_timeline') ?? false;
 
 // Статус номера (мигр. 902, ВГ 18.12): Готов · Не убран · Ремонт · Консервация — «на сейчас», без дат.
 // Место после выезда само «не убрано» (residents.needs_cleaning), снимается вручную
-let roomStatusMap = new Map();     // room_id → { status, number, at, by, dirtyResIds: Set }
+let roomStatusMap = new Map();     // room_id → { status, number, at, by, dirtyResIds: Set, dirtyWholeIds: Set }
 const ROOM_STATUS_ICON = {
     active: 'M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
     dirty: 'M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z',
@@ -848,17 +848,20 @@ async function loadTimelineData() {
                 // Неубранные места (902): место, где лежит полоса выехавшего; не нашли — на номер
                 const rst = roomStatusMap.get(room.id);
                 let dirtyOrphans = 0;
-                // Жил в номере один (никого другого на его даты) — убирать весь номер (ВГ 18.12)
-                const alone = res => !roomResidents.some(o => o.id !== res.id && o.status !== 'cancelled'
-                    && !(res.vaishnava_id && o.vaishnava_id === res.vaishnava_id)
-                    && o.check_in < (res.check_out || '9999-12-31') && (o.check_out || '9999-12-31') > res.check_in);
+                const markDirty = (bed, id) => { bed.dirty = true; (bed.dirtyIds ||= []).push(id); };
+                const уехалиРаньше = [];
                 rst?.dirtyResIds.forEach(id => {
                     const bed = bedOf.get(id);
-                    if (!bed) { dirtyOrphans++; return; }
-                    const res = roomResidents.find(r => r.id === id);
-                    (res && alone(res) ? regularBeds : [bed]).forEach(b => {
-                        b.dirty = true; (b.dirtyIds ||= []).push(id);
-                    });
+                    if (rst.dirtyWholeIds.has(id)) regularBeds.forEach(b => markDirty(b, id));
+                    else if (bed) markDirty(bed, id);
+                    else уехалиРаньше.push(id);
+                });
+                // Выехал раньше видимого периода — полосы на экране нет: берём ещё не отмеченное
+                // место, сначала то, где сейчас никто не живёт (Коттедж 2 №5, ВГ 25.12)
+                уехалиРаньше.forEach(id => {
+                    const чистые = regularBeds.filter(b => !b.dirty);
+                    const bed = чистые.find(b => !b.guests.some(g => !g.isBooking && !g.isCheckedOut)) || чистые[0];
+                    if (bed) markDirty(bed, id); else dirtyOrphans++;
                 });
 
                 return {
@@ -3671,7 +3674,7 @@ function formatDateYMD(date) {
 // ── Статус номера (мигр. 902) ──────────────────────────────────────────────
 
 async function loadRoomStatuses(rooms) {
-    const dirtyRes = await Layout.db.from('residents').select('id, room_id').eq('needs_cleaning', true);
+    const dirtyRes = await Layout.db.from('residents').select('id, room_id, check_in, check_out, vaishnava_id, whole_room').eq('needs_cleaning', true);
     if (dirtyRes.error) console.error('Error loading needs_cleaning:', dirtyRes.error);
     // Кто поменял статус — по карточке пользователя
     const userIds = [...new Set(rooms.map(r => r.status_changed_by).filter(Boolean))];
@@ -3684,9 +3687,26 @@ async function loadRoomStatuses(rooms) {
     }
     roomStatusMap = new Map(rooms.map(r => [r.id, {
         status: r.status || 'active', number: r.number, at: r.status_changed_at,
-        by: names.get(r.status_changed_by) || '', dirtyResIds: new Set()
+        by: names.get(r.status_changed_by) || '', dirtyResIds: new Set(), dirtyWholeIds: new Set()
     }]));
-    (dirtyRes.data || []).forEach(r => roomStatusMap.get(r.room_id)?.dirtyResIds.add(r.id));
+    const dirty = (dirtyRes.data || []).filter(r => roomStatusMap.has(r.room_id));
+    if (!dirty.length) return;
+    // Жил в номере один (никого другого на его даты) или снимал номер целиком — убирать весь номер
+    // (ВГ 18.12). Соседей берём за всё его проживание, а не только за видимый период
+    const { data: соседи, error } = await Layout.db.from('residents')
+        .select('id, room_id, check_in, check_out, vaishnava_id')
+        .in('room_id', [...new Set(dirty.map(r => r.room_id))])
+        .in('status', ['confirmed', 'checked_out', 'booked'])
+        .or(`check_out.is.null,check_out.gte.${dirty.map(r => r.check_in).sort()[0]}`);
+    if (error) console.error('Error loading roommates:', error);
+    dirty.forEach(r => {
+        const st = roomStatusMap.get(r.room_id);
+        st.dirtyResIds.add(r.id);
+        const один = соседи && !соседи.some(o => o.room_id === r.room_id && o.id !== r.id
+            && !(r.vaishnava_id && o.vaishnava_id === r.vaishnava_id)
+            && o.check_in < (r.check_out || '9999-12-31') && (o.check_out || '9999-12-31') > r.check_in);
+        if (r.whole_room || один) st.dirtyWholeIds.add(r.id);
+    });
 }
 
 // Подсказка у номера: «Ремонт — с 18 дек, 14:20, Радха · не убрано мест: 1»
@@ -5935,10 +5955,10 @@ function renderTable() {
             const rst = roomStatusMap.get(room.id);
             const rStatus = rst?.status || 'active';
             const dirtyPlaces = room.beds.filter(b => b.dirty).length + (room.dirtyOrphans || 0);
-            html += `<tr class="row-room ${hiddenClass}">`;
-            html += `<td class="sticky-col room-st-${rStatus}${dirtyPlaces ? ' has-dirty' : ''}" data-action="toggle-room" data-id="${room.id}" title="${e(roomStatusTitle(room.id, dirtyPlaces))}">`;
-            html += `<span class="toggle-arrow ${roomArrowClass}">▼</span> ${t('timeline_room')} ${room.name}`;
             const stShown = rStatus === 'active' && dirtyPlaces ? 'dirty' : rStatus;
+            html += `<tr class="row-room ${hiddenClass}">`;
+            html += `<td class="sticky-col room-st-${stShown}" data-action="toggle-room" data-id="${room.id}" title="${e(roomStatusTitle(room.id, dirtyPlaces))}">`;
+            html += `<span class="toggle-arrow ${roomArrowClass}">▼</span> ${t('timeline_room')} ${room.name}`;
             // Значок рядом с номером, справа кнопка «Действие», под номером — что с ним (ВГ 18.12)
             if (rst) html += ` <span class="room-st-mark room-st-${stShown}">${roomStatusIcon(stShown)}</span>`;
             if (rst && canEditTimeline())
