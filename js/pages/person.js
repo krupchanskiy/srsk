@@ -999,7 +999,8 @@ async function savePerson() {
     // Ребёнок (мигр. 651): детская дата без отметки — вопрос «Это ребёнок?»; «Нет» — исправить дату
     const childBox = document.getElementById('editChildConfirmed');
     const age = updateData.birth_date ? DateUtils.calculateAge(updateData.birth_date) : null;
-    if (age != null && age < 14 && !childBox.checked && !person.child_confirmed_at) {
+    // child_confirmed_by без даты — отметку сняли вручную, больше не спрашиваем (978)
+    if (age != null && age < 14 && !childBox.checked && !person.child_confirmed_at && !person.child_confirmed_by) {
         if (!confirm(t('child_confirm_q').replace('{age}', Layout.pluralize(age, { ru: ['год', 'года', 'лет'] })))) {
             if (saveBtn) saveBtn.classList.remove('loading');
             document.getElementById('editBirthDate').focus();
