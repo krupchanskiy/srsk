@@ -56,6 +56,7 @@ const modules = {
         nameKey: 'module_housing',
         icon: '🏠',
         hasLocations: false,
+        centeredSubmenu: true,   // под верхним меню, а не слева (ВГ 25.12)
         defaultPage: 'placement/timeline.html',
         menuConfig: [
             // Ресепшен — кто живёт сейчас; Размещение — кто приедет (ВГ 25.12.2026)
