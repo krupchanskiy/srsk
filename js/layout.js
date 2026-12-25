@@ -18,7 +18,6 @@ const modules = {
         nameKey: 'module_kitchen',
         icon: '🍳',
         hasLocations: true,
-        centeredSubmenu: true,   // пунктов много — по центру, а не от первого пункта верхнего меню (ВГ 25.09)
         defaultLocation: 'main',
         defaultPage: 'kitchen/menu.html',
         menuConfig: [
@@ -56,7 +55,6 @@ const modules = {
         nameKey: 'module_housing',
         icon: '🏠',
         hasLocations: false,
-        centeredSubmenu: true,   // под верхним меню, а не слева (ВГ 25.12)
         defaultPage: 'placement/timeline.html',
         menuConfig: [
             // Ресепшен — кто живёт сейчас; Размещение — кто приедет (ВГ 25.12.2026)
@@ -190,7 +188,6 @@ const modules = {
         nameKey: 'module_photos',
         icon: '📸',
         hasLocations: false,
-        centeredSubmenu: true,
         defaultPage: 'photos/upload.html',
         menuConfig: [
             { id: 'photos', items: [
@@ -1186,30 +1183,16 @@ function buildSubmenuBar() {
     if (!bar) return;
     const menuConfig = getMenuConfig();
 
-    const centered = modules[currentModule]?.centeredSubmenu;
+    // Пункты — по центру, под верхним меню, во всех модулях (ВГ 25.12.2026)
     bar.innerHTML = menuConfig.map(({ id, items }) => {
         // Don't render submenu for single-item menus
         if (items.length === 1) return '';
         return `
-            <nav class="container mx-auto ${centered ? 'justify-center' : 'px-4'} flex items-center submenu-group ${id !== currentPage.menuId ? 'hidden' : ''}" data-group="${id}">
+            <nav class="container mx-auto justify-center flex items-center submenu-group ${id !== currentPage.menuId ? 'hidden' : ''}" data-group="${id}">
                 ${items.map(item => `<a href="${adjustHref(item.href)}"${navTitle(item)} class="submenu-link px-5 py-2 text-base font-semibold tracking-wide uppercase ${item.id === currentPage.itemId ? 'active' : 'text-white/70 hover:text-white'}">${navLabel(item)}${item.badgeKey ? renderMenuItemBadge(item.id) : ''}</a>`).join('')}
             </nav>
         `;
     }).join('');
-
-    // Пересчитать отступы после следующего кадра отрисовки (гарантирует завершение layout)
-    requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-            initSubmenuMargins();
-        });
-    });
-
-    // Пересчитать после загрузки шрифтов (кэш может вернуть данные до загрузки шрифтов)
-    if (document.fonts && document.fonts.ready) {
-        document.fonts.ready.then(() => {
-            requestAnimationFrame(() => initSubmenuMargins());
-        });
-    }
 }
 
 // Перестроение desktop навигации (вызывается при смене языка/прав)
@@ -1293,70 +1276,6 @@ function updateFooterLanguage() {
         footerMotto.textContent = currentLang === 'ru'
             ? 'ниджа-никат̣а-нива̄сам̇ дехи говардхана твам'
             : 'nija-nikaṭa-nivāsaṁ dehi govardhana tvam';
-    }
-}
-
-// ==================== SUBMENU ALIGNMENT ====================
-const submenuMargins = {};
-
-function calcSubmenuMargin(groupId) {
-    // Выравниваем подменю по левому краю первого пункта основного меню (кроме модулей с подменю по центру)
-    if (modules[currentModule]?.centeredSubmenu) return 0;
-    const firstNavLink = $('#mainNav .nav-link');
-    const submenuBar = $('#submenuBar');
-    const group = $(`.submenu-group[data-group="${groupId}"]`);
-    if (!firstNavLink || !submenuBar || !group) return 0;
-
-    const firstLink = group.querySelector('.submenu-link');
-    if (!firstLink) return 0;
-
-    const wasHidden = group.classList.contains('hidden');
-    group.classList.remove('hidden');
-    firstLink.style.transition = 'none';
-    firstLink.style.marginLeft = '0';
-    // Force reflow — нужно чтобы браузер применил стили до измерения позиции
-    void firstLink.offsetWidth;
-
-    const navLeftX = firstNavLink.getBoundingClientRect().left;
-    const linkLeftX = firstLink.getBoundingClientRect().left;
-    let margin = navLeftX - linkLeftX;
-
-    // Отступ не должен выталкивать подменю за экран. У человека с одним
-    // доступным модулем в верхнем меню одна ссылка, justify-between уносит
-    // её к середине, и выравнивание давало отступ в полтысячи пикселей:
-    // последние пункты подменю уезжали за край, и каждая страница модуля
-    // получала горизонтальную прокрутку. У суперпользователя с восемью
-    // модулями этого не видно — ссылка и так слева.
-    const ширинаПолосы = submenuBar.clientWidth;
-    const нужноМеста = group.scrollWidth;
-    const запас = Math.max(0, ширинаПолосы - нужноМеста);
-    margin = Math.max(0, Math.min(margin, запас));
-
-    firstLink.style.marginLeft = margin + 'px';
-    firstLink.style.transition = '';
-
-    if (wasHidden) group.classList.add('hidden');
-
-    return margin;
-}
-
-function initSubmenuMargins() {
-    const menuConfig = getMenuConfig();
-    menuConfig.forEach(({ id }) => {
-        submenuMargins[id] = calcSubmenuMargin(id);
-    });
-}
-
-function alignSubmenu() {
-    const activeGroup = $('.submenu-group:not(.hidden)');
-    if (!activeGroup) return;
-
-    const groupId = activeGroup.dataset.group;
-    const firstLink = activeGroup.querySelector('.submenu-link');
-    if (!firstLink || !groupId) return;
-
-    if (submenuMargins[groupId] !== undefined) {
-        firstLink.style.marginLeft = submenuMargins[groupId] + 'px';
     }
 }
 
@@ -1541,7 +1460,6 @@ function initHeaderEvents() {
                 $('#submenuBar').classList.remove('hidden');
                 const group = $(`.submenu-group[data-group="${submenuId}"]`);
                 if (group) group.classList.remove('hidden');
-                alignSubmenu();
             } else {
                 $('#submenuBar').classList.add('hidden');
             }
@@ -1573,7 +1491,6 @@ function initHeaderEvents() {
     // Window resize with debounce
     addEventListener('resize', Utils.debounce(() => {
         updateNavMode();
-        initSubmenuMargins();
     }, 150));
 
     // Первичная проверка вписываемости меню + пересчёт после подгрузки шрифта
