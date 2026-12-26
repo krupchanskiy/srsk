@@ -19,6 +19,7 @@ const GroupBooking = (() => {
 const e = s => Layout.escapeHtml(s ?? '');
 const tf = (key, fallback) => { const v = Layout.t(key); return !v || v === key ? fallback : v; };
 const SELF = 'self';
+const GUEST_HOUSE_ID = '5fd72663-f118-4be4-80d7-155fb6264af7';   // «Гостевой дом» (как в house-guard.js)
 const addDays = (iso, n) => { const d = DateUtils.parseDate(iso); d.setDate(d.getDate() + n); return DateUtils.toISO(d); };
 const personName = v => v ? (v.spiritual_name || `${v.first_name || ''} ${v.last_name || ''}`.trim()) : '';
 
@@ -58,11 +59,27 @@ function ensureDialog() {
             <h3 class="font-bold text-lg mb-3" id="gbTitle"></h3>
             <div id="gbMain" class="overflow-y-auto flex-1 pr-1">
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <label class="form-control sm:col-span-2">
-                        <span class="label-text font-medium mb-1">${e(tf('booking_retreat', 'Ретрит'))}</span>
-                        <select id="gbRetreat" class="select select-bordered select-sm w-full"></select>
+                    <div class="form-control sm:col-span-2">
+                        <label for="gbRetreat" class="label-text font-medium mb-1">${e(tf('booking_retreat', 'Ретрит'))}</label>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <select id="gbRetreat" class="select select-bordered select-sm flex-1 min-w-0"></select>
+                            <button type="button" id="gbNewRetreatBtn" class="btn btn-sm btn-outline hidden" data-gb="new-retreat"></button>
+                        </div>
                         <span id="gbRetreatWarn" class="text-xs text-warning mt-1 hidden"></span>
-                    </label>
+                        <!-- Группа оказалась ретритом — заводим его прямо отсюда (ВГ 26.12) -->
+                        <div id="gbNewRetreat" class="hidden mt-2 p-3 rounded-lg border border-base-300 space-y-2 text-sm">
+                            <label class="form-control">
+                                <span class="label-text font-medium mb-1">${e(tf('gb_new_retreat_name', 'Название нового ретрита'))}</span>
+                                <input id="gbNewRetreatName" class="input input-bordered input-sm w-full" />
+                            </label>
+                            <div class="flex flex-wrap gap-x-4 gap-y-1">
+                                <label class="flex items-center gap-2 cursor-pointer"><input type="radio" name="gbNewRetreatKind" value="external" class="radio radio-sm" checked> ${e(tf('gb_new_retreat_external', 'Стороннее мероприятие (приезжает группа)'))}</label>
+                                <label class="flex items-center gap-2 cursor-pointer"><input type="radio" name="gbNewRetreatKind" value="own" class="radio radio-sm"> ${e(tf('gb_new_retreat_own', 'Наш ретрит'))}</label>
+                            </div>
+                            <div id="gbNewRetreatExists" class="text-warning hidden"></div>
+                            <div class="text-xs opacity-80">${e(tf('gb_new_retreat_hint', 'Создастся вместе с сохранением группы: даты, номера и контакт — из этого окна. Цены и остальное — потом в карточке ретрита.'))}</div>
+                        </div>
+                    </div>
                     <label class="form-control sm:col-span-2" data-group-only>
                         <span class="label-text font-medium mb-1">${e(tf('timeline_group_name', 'Название группы'))}</span>
                         <input id="gbName" class="input input-bordered input-sm w-full" />
@@ -195,6 +212,7 @@ function ensureDialog() {
             S.persons[+pick.dataset.i] = { vid: v.id, name: personName(v) };
             renderPersons(); afterPersonsChanged(); return;
         }
+        if (ev.target.closest('[data-gb="new-retreat"]')) { showNewRetreat(!S.newRetreat); return; }
         if (ev.target.closest('[data-gb="person-add"]')) { S.persons.push({ vid: '', name: '' }); renderPersons(); return; }
         const del = ev.target.closest('[data-gb="person-del"]');
         if (del) { S.persons.splice(+del.dataset.i, 1); renderPersons(); afterPersonsChanged(); return; }
@@ -216,7 +234,7 @@ function ensureDialog() {
     let pasteTimer;
     $('gbPaste').addEventListener('input', () => { clearTimeout(pasteTimer); pasteTimer = setTimeout(renderList, 250); });
     ['input', 'change'].forEach(type => $('gbMain').addEventListener(type, renderSummaries));
-    $('gbRetreat').addEventListener('change', () => applyRetreat());
+    $('gbRetreat').addEventListener('change', () => { showNewRetreat(false); applyRetreat(); });
     $('gbIn').addEventListener('change', onDatesChanged);
     $('gbOut').addEventListener('change', onDatesChanged);
     $('gbPeople').addEventListener('input', renderCounter);
@@ -356,6 +374,52 @@ function fillRetreats(selectedId) {
     $('gbRetreat').value = selectedId || '';
 }
 
+// «Создать ретрит» — у группы без ретрита; заводит ретриты суперпользователь (как в «Расписании»)
+function showNewRetreat(on) {
+    S.newRetreat = on;
+    $('gbNewRetreat').classList.toggle('hidden', !on);
+    const btn = $('gbNewRetreatBtn');
+    btn.classList.toggle('hidden', S.mode === 'person' || !!$('gbRetreat').value || !window.currentUser?.is_superuser);
+    btn.textContent = on ? tf('gb_new_retreat_cancel', 'Не создавать') : tf('gb_new_retreat', 'Создать ретрит');
+    if (on && !$('gbNewRetreatName').value.trim()) $('gbNewRetreatName').value = $('gbName').value.trim();
+    newRetreatExists();
+}
+
+// Такой ретрит, может, уже заведён — подсказываем, чтобы не вышло двух
+function newRetreatExists() {
+    const same = S.newRetreat ? S.retreats.filter(r => !r.start_date.startsWith('2000-')
+        && RetreatSelect.fits(r, $('gbIn').value, $('gbOut').value)) : [];
+    $('gbNewRetreatExists').textContent = tf('gb_new_retreat_exists', 'На эти даты уже есть: {names}. Если это он — выберите его в списке.')
+        .replace('{names}', same.map(r => `«${Layout.getName(r)}»`).join(', '));
+    $('gbNewRetreatExists').classList.toggle('hidden', !same.length);
+}
+
+// Ретрит из группы: «не весь Гостевой дом», нужные номера — уже выбранные в нём («два плюс один» — двухместный)
+async function createRetreat(from, to, people) {
+    const gd = S.rooms.filter(r => r.building_id === GUEST_HOUSE_ID && S.picks[r.id] > 0);
+    const four = gd.filter(r => r.capacity >= 4).length;
+    const { data, error } = await Layout.db.from('retreats').insert({
+        name_ru: $('gbNewRetreatName').value.trim(), start_date: from, end_date: to,
+        is_external: document.querySelector('[name="gbNewRetreatKind"]:checked').value === 'external',
+        occupies_guesthouse: false, rooms_2_needed: gd.length - four || null, rooms_4_needed: four || null,
+        expected_participants: people, color: '#6366f1'
+    }).select('id, name_ru, name_en, name_hi, start_date, end_date, is_external, contact_vaishnava_id').single();
+    if (error) { Layout.showNotification(error.message, 'error'); return null; }
+    Cache.invalidate('retreats'); Cache.invalidate('all_retreats');
+    const r = { ...data, fact_end: data.end_date };
+    S.retreats.push(r);
+    // Дальше сохранение может не пройти (накладка) — ретрит уже выбран, второй не заведётся
+    fillRetreats(r.id);
+    showNewRetreat(false);
+    return r;
+}
+
+// Группа относится к ретриту: категория мест, запись «Расписания», контакт ретрита (мигр. 994)
+async function linkGroup(retreatId, bookingId) {
+    const { error } = await Layout.db.rpc('link_group_to_retreat', { p_retreat: retreatId, p_bookings: [bookingId] });
+    if (error) Layout.handleError(error, tf('booking_retreat', 'Ретрит'));
+}
+
 function retreatWarn() {
     const id = $('gbRetreat').value;
     const bad = RetreatSelect.mismatch?.(S.retreats, id, $('gbIn').value, $('gbOut').value);
@@ -436,6 +500,7 @@ async function onDatesChanged(fromRetreat) {
     const keep = $('gbRetreat').value;
     fillRetreats(keep);
     retreatWarn();
+    newRetreatExists();
     await loadOccupancy();
     // Выбор, ставший невозможным на новые даты, урезаем до свободного
     for (const room of S.rooms) {
@@ -1159,6 +1224,8 @@ async function open(opts = {}) {
     }
     $('gbBreakfast').checked = $('gbLunch').checked = true;
     $('gbWholeRoom').checked = !!opts.wholeRoom;
+    $('gbNewRetreatName').value = '';
+    document.querySelector('[name="gbNewRetreatKind"][value="external"]').checked = true;
     $('gbPaste').value = '';
     S.assign = []; S.manual = []; S.listPeople = []; S.rows = null; S.mapSig = null; S.together = {};
     showList(false);
@@ -1221,6 +1288,7 @@ async function open(opts = {}) {
     ArrivalTime.set($('gbDepTime'), { time: S.times.dep });
     $('gbSelf').value = S.picks[SELF] || 0;
     $('gbSelf').min = S.minSeats[SELF] || 0;
+    showNewRetreat(false);
     retreatWarn();
     await loadOccupancy();
     if (opts.roomId && !person) {
@@ -1236,8 +1304,8 @@ async function save() {
     if (S.mode === 'person') return savePerson();
     const btn = $('gbSave');
     const from = $('gbIn').value, to = $('gbOut').value;
-    const retreatId = $('gbRetreat').value || null;
-    const retreat = S.retreats.find(r => r.id === retreatId);
+    let retreatId = $('gbRetreat').value || null;
+    let retreat = S.retreats.find(r => r.id === retreatId);
     const name = $('gbName').value.trim();
     const { total } = seatTotals();
     const people = parseInt($('gbPeople').value) || 0;
@@ -1245,13 +1313,15 @@ async function save() {
     if (!from || !to) return Layout.showNotification(tf('timeline_dates_required', 'Укажите заезд и выезд'), 'error');
     if (to === from) return Layout.showNotification(tf('timeline_same_day_use_meals', 'Заезд и выезд в один день — ни одной ночи. Чтобы покормить без ночёвки, внесите в «Питание по заявке»'), 'error');
     if (to < from) return Layout.showNotification(tf('timeline_checkout_before_checkin', 'Выезд не может быть раньше заезда'), 'error');
-    if (!name && !retreat) return Layout.showNotification(tf('timeline_group_name_required', 'Выберите ретрит или впишите название группы'), 'error');
+    if (S.newRetreat && !$('gbNewRetreatName').value.trim()) return Layout.showNotification(tf('gb_new_retreat_name_required', 'Впишите название ретрита'), 'error');
+    if (!name && !retreat && !S.newRetreat) return Layout.showNotification(tf('timeline_group_name_required', 'Выберите ретрит или впишите название группы'), 'error');
     if (!total) return Layout.showNotification(tf('timeline_group_no_seats', 'Выберите номера или места без номера'), 'error');
     if (people && people !== total && !confirm(`${tf('timeline_group_people', 'Людей')}: ${people}, ${tf('timeline_group_seats', 'мест').toLowerCase()}: ${total}. ${tf('save', 'Сохранить')}?`)) return;
 
+    const title = name || (retreat ? Layout.getName(retreat) : $('gbNewRetreatName').value.trim());
     const head = {
-        name: name || Layout.getName(retreat),
-        contact_name: $('gbContactName').value.trim() || name || Layout.getName(retreat),
+        name: title,
+        contact_name: $('gbContactName').value.trim() || title,
         contact_phone: $('gbContactPhone').value.trim() || null,
         contact_telegram: $('gbContactTelegram').value.trim() || null,
         retreat_id: retreatId,
@@ -1263,8 +1333,15 @@ async function save() {
     btn.disabled = true;
     try {
         if (!(await ensureDraftCards())) return;
+        if (S.newRetreat) {
+            retreat = await createRetreat(from, to, people || total);
+            if (!retreat) return;
+            head.retreat_id = retreatId = retreat.id;
+        }
+        const wasRetreat = S.booking?.retreat_id || null;
         const ok = S.booking ? await saveEdit(head, from, to, retreatId) : await saveNew(head, from, to, retreat);
         if (!ok) return;
+        if (retreatId && retreatId !== wasRetreat) await linkGroup(retreatId, S.booking?.id || ok.id);
         await fillCards();
         $('groupBookingModal').close();
         Layout.showNotification(tf('saved', 'Сохранено'), 'success');

@@ -517,6 +517,19 @@
         </div>
     </dialog>
 
+    <!-- Ретрит заведён вручную, а группа на эти даты уже есть (мигр. 994) -->
+    <dialog id="linkGroupsModal" class="modal">
+        <div class="modal-box max-w-md">
+            <h3 class="font-bold text-lg mb-2">Это та же группа?</h3>
+            <p class="text-sm mb-3" id="linkGroupsText"></p>
+            <div class="space-y-2 mb-4" id="linkGroupsList"></div>
+            <div class="flex flex-col gap-2">
+                <button type="button" class="btn btn-primary" onclick="linkGroups()">Привязать отмеченные</button>
+                <button type="button" class="btn btn-outline" onclick="document.getElementById('linkGroupsModal').close()">Нет, это другие группы</button>
+            </div>
+        </div>
+    </dialog>
+
     <script src="../js/config.js?v=5"></script>
     <script src="../js/auth-check.js?v=18"></script>
     <script src="../js/permissions-ui.js?v=2"></script>
@@ -1212,6 +1225,7 @@
 
             try {
                 let retreatId = editingId;
+                const byHand = !editingId && !fromPlan;
 
                 // If new retreat, create first to get ID
                 if (!editingId) {
@@ -1246,6 +1260,7 @@
                 closeModal();
                 retreats = await loadRetreats();
                 render();
+                if (byHand) await offerGroups(retreatId, data.name_ru, data.start_date, data.end_date);
             } catch (err) {
                 console.error('Error saving retreat:', err);
                 Layout.showNotification(t('error_saving') + ': ' + err.message, 'error');
@@ -1288,11 +1303,54 @@
             if (!books?.length) return;
             const seats = books.reduce((s, b) => s + (b.beds_count || 0), 0);
             if (!confirm(`В шахматке по записи «${p.title}» забронировано мест: ${seats}. Отнести их к новому ретриту?`)) return;
-            const ids = books.map(b => b.id);
-            const r1 = await Layout.db.from('bookings').update({ retreat_id: retreatId }).in('id', ids);
-            const r2 = await Layout.db.from('residents').update({ retreat_id: retreatId })
-                .in('booking_id', ids).is('retreat_id', null);
-            if (r1.error || r2.error) Layout.handleError(r1.error || r2.error, 'Расписание');
+            const { error: linkError } = await Layout.db.rpc('link_group_to_retreat',
+                { p_retreat: retreatId, p_bookings: books.map(b => b.id) });
+            if (linkError) Layout.handleError(linkError, 'Расписание');
+        }
+
+        // Ретрит завели вручную, а группа на эти даты уже стоит в шахматке или «Расписании» —
+        // спросить «это она?», иначе номера считаются дважды (ВГ 26.12, мигр. 994)
+        let groupsToLink = null;
+        async function offerGroups(retreatId, name, from, to) {
+            const [b, p] = await Promise.all([
+                Layout.db.from('bookings').select('id, name, contact_name, beds_count, check_in, check_out, plan_id')
+                    .is('retreat_id', null).neq('status', 'cancelled').lt('check_in', to).gt('check_out', from),
+                Layout.db.from('retreat_plans').select('id, title, start_date, end_date')
+                    .is('retreat_id', null).eq('kind', 'event').neq('status', 'cancelled').lt('start_date', to).gt('end_date', from)
+            ]);
+            if (b.error || p.error) return Layout.handleError(b.error || p.error, 'Группы на эти даты');
+            const plans = p.data.map(x => ({ title: x.title, from: x.start_date, to: x.end_date, plan: x.id,
+                bookings: b.data.filter(y => y.plan_id === x.id) }));
+            const free = b.data.filter(y => (y.beds_count || 0) >= 5 && !p.data.some(x => x.id === y.plan_id))
+                .map(y => ({ title: y.name || y.contact_name || '—', from: y.check_in, to: y.check_out, plan: null, bookings: [y] }));
+            const rows = [...plans, ...free];
+            if (!rows.length) return;
+            groupsToLink = { retreatId, rows };
+            document.getElementById('linkGroupsText').textContent =
+                `На даты ретрита «${name}» уже есть группа без ретрита. Если это она — отметьте: её места в шахматке перейдут к ретриту и не посчитаются дважды.`;
+            document.getElementById('linkGroupsList').innerHTML = rows.map((r, i) => {
+                const seats = r.bookings.reduce((s, y) => s + (y.beds_count || 0), 0);
+                return `<label class="flex items-start gap-3 rounded-lg border border-base-300 p-3 cursor-pointer">
+                    <input type="checkbox" class="checkbox checkbox-sm mt-0.5" value="${i}">
+                    <span><b>${Layout.escapeHtml(r.title)}</b><br>${DateUtils.formatRange(r.from, r.to)} · ${seats ? `мест в шахматке: ${seats}` : 'только в «Расписании»'}</span></label>`;
+            }).join('');
+            document.getElementById('linkGroupsModal').showModal();
+        }
+
+        async function linkGroups() {
+            const picked = [...document.querySelectorAll('#linkGroupsList input:checked')].map(i => groupsToLink.rows[+i.value]);
+            if (!picked.length) return Layout.showNotification('Отметьте группу', 'error');
+            const { data, error } = await Layout.db.rpc('link_group_to_retreat', {
+                p_retreat: groupsToLink.retreatId,
+                p_bookings: picked.flatMap(r => r.bookings.map(b => b.id)),
+                p_plans: picked.map(r => r.plan).filter(Boolean)
+            });
+            if (error) return Layout.handleError(error, 'Привязка группы');
+            document.getElementById('linkGroupsModal').close();
+            Layout.showNotification('Группа привязана к ретриту' + (data?.contact_name ? `, контакт — ${data.contact_name}` : ''), 'success');
+            Cache.invalidate('retreats'); Cache.invalidate('all_retreats');
+            retreats = await loadRetreats();
+            render();
         }
 
         async function deleteRetreat() {

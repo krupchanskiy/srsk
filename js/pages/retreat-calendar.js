@@ -8,6 +8,8 @@
 //   Предварительно   — записи «Бронь» (tentative), только с view_retreat_plans;
 //   Махараджи        — строка на каждого Махараджа из справочника maharajas, у кого есть записи (мигр. 819),
 //                      и «Махараджи» без имени; один Махарадж в двух местах одновременно — ⚠;
+//   Гости без события — кто без ретрита занимает номера Гостевого дома и не виден в «Бронях групп» (ВГ 25.12):
+//                      полоса по ночам, чтобы было понятно, почему меняются числа строк ГД;
 //   ГД 2-м / 4-м     — сколько номеров Гостевого дома свободно целиком в эту ночь;
 //   Аренда           — по строке на арендный дом: свободные номера, когда дом взят.
 // Путь записи: Бронь → Подтверждено → «Создать ретрит» (retreats.html?from_plan=) или
@@ -30,6 +32,7 @@ const STYLE = {
     club:      { c: '#c2410c', bg: '#ffedd5' },   // Club108 — паломничества и путешествия клуба (мигр. 822)
     note:      { c: '#6b7280', bg: '#f3f4f6' },
     booking:   { c: '#6366f1', bg: '#e0e7ff' },
+    noEvent:   { c: '#db2777', bg: '#fce7f3' },   // гости без события в Гостевом доме (ВГ 25.12)
     rent:      { c: '#78716c', bg: '#f5f5f4' },
     internal:  { c: '#475569', bg: '#cbd5e1' }   // внутренний проект ШРСК (мигр. 820) — один цвет вместо цвета ретрита
 };
@@ -105,7 +108,7 @@ async function load() {
         Layout.db.from('bookings').select('id, name, contact_name, contact_phone, check_in, check_out, beds_count, retreat_id, plan_id, status, notes')
             .neq('status', 'cancelled').lte('check_in', ye).gte('check_out', ys),
         // Номера Гостевого дома и арендных домов (резерв — только аренда, решение ВГ 20.11)
-        Layout.db.from('rooms').select('id, capacity, building_id, buildings!inner(id, name_ru, name_en, name_hi, is_temporary, is_active, available_from, available_until, building_rental_periods(date_from, date_to))')
+        Layout.db.from('rooms').select('id, number, capacity, building_id, buildings!inner(id, name_ru, name_en, name_hi, is_temporary, is_active, available_from, available_until, building_rental_periods(date_from, date_to))')
             .eq('is_active', true).eq('buildings.is_active', true),
         // Брони Гостевого дома на ночах ретрита «весь ГД», ещё не решённые — та же проверка, что плашка шахматки
         window.HouseGuard ? HouseGuard.pending().catch(() => []) : []
@@ -115,7 +118,8 @@ async function load() {
     const gdRooms = rooms.data.filter(r => r.building_id === GUEST_HOUSE_ID);
     const rentRooms = rooms.data.filter(r => r.buildings.is_temporary);
     const ids = [...gdRooms, ...rentRooms].map(r => r.id);
-    const res = ids.length ? await fetchAll(() => Layout.db.from('residents').select('room_id, check_in, check_out, retreat_id')
+    const res = ids.length ? await fetchAll(() => Layout.db.from('residents')
+        .select('id, room_id, check_in, check_out, retreat_id, booking_id, guest_name, vaishnavas(spiritual_name, first_name, last_name)')
         .in('room_id', ids).neq('status', 'cancelled')
         .lte('check_in', ye).or(`check_out.is.null,check_out.gt.${ys}`)) : [];
 
@@ -180,6 +184,7 @@ async function load() {
     D = {
         holidays: hol.data, retreats: ret.data, plans: plans.data, bookings: books.data,
         gd, rent, gdCaps: caps,
+        noEvent: noEventStays(res, gdRooms, books.data),
         // Только дома, взятые хотя бы на одну ночь показанного года
         hold, short,
         rentRooms: rentRooms.reduce((m, r) => { const k = Layout.getName(r.buildings); m[k] = (m[k] || 0) + 1; return m; }, {}), free: gd.map(g => Object.values(g).reduce((a, b) => a + b, 0)),
@@ -197,6 +202,37 @@ async function load() {
             D.crossNights.get(i).push(o);
         }
     }
+}
+
+// Бронь видна в Расписании сама: полосой в «Бронях групп» (от 5 мест) или внутри связанной записи
+const bookingShown = b => !b.retreat_id && (!!b.plan_id || (b.beds_count || 0) >= 5);
+
+// «Гости без события» (ВГ 25.12): кто занимает номера ГД без ретрита и нигде выше не показан.
+// Одна полоса — одна бронь, без брони — один номер; проживания впритык и внахлёст склеиваются
+function noEventStays(residents, gdRooms, bookings) {
+    const roomById = new Map(gdRooms.map(r => [r.id, r]));
+    const bookById = new Map(bookings.map(b => [b.id, b]));
+    const groups = new Map();
+    for (const r of residents) {
+        if (r.retreat_id || !roomById.has(r.room_id)) continue;
+        const b = bookById.get(r.booking_id);
+        if (b && bookingShown(b)) continue;
+        const k = b ? 'b' + b.id : 'r' + r.room_id;
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push(r);
+    }
+    const out = [];
+    for (const list of groups.values()) {
+        list.sort((a, b) => a.check_in.localeCompare(b.check_in));
+        let cur = null;
+        for (const r of list) {
+            const end = r.check_out || '9999-12-31';
+            if (!cur || r.check_in > cur.end) out.push(cur = { from: r.check_in, end, people: [], booking: bookById.get(r.booking_id) });
+            else if (end > cur.end) cur.end = end;
+            cur.people.push({ ...r, name: personName(r.vaishnavas) || r.guest_name || '', room: roomById.get(r.room_id) });
+        }
+    }
+    return out;
 }
 
 // Запись расписания (группа/ретрит, не отменена, без своего ретрита) на днях ретрита «весь ГД»
@@ -340,8 +376,28 @@ function buildRows() {
         out.push({ key: 'gp' + id, label: maharajaName(id), col: 'guru', maharaja: id, items: guruRows.get(id) || [], groupTop: false });
     if (perms.seePlans) out.push({ key: 'club', label: tf('rc_row_club', 'Club108'), col: 'club', items: rows.club });
     if (rows.notes.length) out.push({ key: 'notes', label: tf('rc_row_notes', 'Заметки'), col: 'note', items: rows.notes });
+    out.push({ key: 'noEvent', label: tf('cost_guests_no_event', 'Гости без события'), readonly: true, items: noEventItems() });
     for (const r of out) assignLanes(r.items);
     return out;
+}
+
+// Полоса — по последнюю НОЧЬ (в день выезда номер уже свободен), чтобы сходилась с числами строк ГД под ней
+function noEventItems() {
+    return D.noEvent.map(g => {
+        const rooms = [...new Map(g.people.map(p => [p.room.id, p.room])).values()]
+            .sort((a, b) => String(a.number).localeCompare(String(b.number), 'ru', { numeric: true }));
+        const names = [...new Set(g.people.map(p => p.name).filter(Boolean))];
+        const title = (g.people.length > 1 && g.booking?.name) || names.join(', ') || g.booking?.name || g.booking?.contact_name || 'Без имени';
+        const open = g.end === '9999-12-31';
+        const last = open ? yearEnd() : g.end > g.from ? addDays(g.end, -1) : g.from;
+        const lines = rooms.map(r => `№${r.number} (${typeOf(r.capacity)}х): ` + g.people.filter(p => p.room.id === r.id)
+            .map(p => `${p.name || 'без имени'}, ${fmt(p.check_in)}–${p.check_out ? fmt(p.check_out) : '…'}`).join('; '));
+        return { key: 'n' + g.people[0].id, src: 'noEvent', id: g.people[0].id, s: g.from, e: last, title, cls: '', ...STYLE.noEvent,
+            until: open ? null : g.end, lines,
+            meta: e(rooms.length === 1 ? `№${rooms[0].number} (${typeOf(rooms[0].capacity)}х)`
+                : [2, 4].map(c => [c, rooms.filter(r => typeOf(r.capacity) === c).length]).filter(x => x[1]).map(([c, k]) => `${c}х — ${k}`).join(', ')),
+            tip: `${title} · заезд ${fmt(g.from)}, выезд ${open ? 'не указан' : fmt(g.end)}\n${lines.join('\n')}` };
+    });
 }
 
 // Дорожки: пересекающиеся полосы — друг под другом (как в шахматке); строка растёт по числу дорожек
@@ -469,7 +525,7 @@ function render() {
             ? `<div><div class="font-semibold" style="font-size:15px">${e(tf('rc_maharajas', 'Махараджи'))}</div><div class="text-sm">${e(r.label)}</div></div>` : '';
         html += line(r.label, r.items.map(bar).join(''), h, {
             labelHtml, cls: r.cls || 'group', lineCls: r.key === 'tentative' ? 'tent' : '',
-            trackAttrs: `${editable} data-col="${r.col}" data-maharaja="${r.maharaja ?? ''}"`
+            trackAttrs: r.readonly ? '' : `${editable} data-col="${r.col}" data-maharaja="${r.maharaja ?? ''}"`
         });
     }
 
@@ -529,10 +585,11 @@ function renderLegend() {
         sw(STYLE.confirmed, '', tf('rc_status_confirmed', 'Подтверждено') + ' (ещё не ретрит)') +
         sw(STYLE.booking, '', 'Бронь группы в шахматке');
     if (perms.seePlans) html += sw(STYLE.tentative, 'tentative', tf('rc_status_tentative', 'Бронь') + ' (предварительно)');
+    html += sw(STYLE.noEvent, '', tf('cost_guests_no_event', 'Гости без события'));
     html += sw(STYLE.guru, '', tf('rc_maharajas', 'Махараджи'));
     if (perms.seePlans) html += sw(STYLE.club, '', 'Club108');
     html += `<span><span class="sw" style="--c:#dc2626;--bg:#fff;border-width:2px"></span>⚠ пересечение</span>`;
-    html += `<span class="opacity-80 basis-full">Числа в строках ГД — сколько номеров этого типа свободно целиком в эту ночь (в скобках — всего; «два плюс один» — двухместные). Жёлтый — меньше трети, красный — ни одного. Подчёркнутое число — уже за вычетом номеров, нужных ретритам (предварительно, пока их люди не стоят в шахматке); «⚠−3» — трёх не хватает. Аренда — гостиницы, которые ШРСК снимает: полоса на срок аренды, при наведении — сколько номеров свободно.</span>`;
+    html += `<span class="opacity-80 basis-full">Числа в строках ГД — сколько номеров этого типа свободно целиком в эту ночь (в скобках — всего; «два плюс один» — двухместные). Жёлтый — меньше трети, красный — ни одного. Подчёркнутое число — уже за вычетом номеров, нужных ретритам (предварительно, пока их люди не стоят в шахматке); «⚠−3» — трёх не хватает. «Гости без события» — кто живёт в Гостевом доме не на ретрите и не в брони группы: полоса идёт по последнюю ночь, поэтому под ней номеров меньше. Аренда — гостиницы, которые ШРСК снимает: полоса на срок аренды, при наведении — сколько номеров свободно.</span>`;
     document.getElementById('rcLegend').innerHTML = html;
 }
 
@@ -679,6 +736,11 @@ function renderLinks() {
     else if (window.currentUser?.is_superuser && p.status !== 'cancelled')
         parts.push(`<button type="button" class="btn btn-sm btn-outline" data-action="create-retreat">${e(tf('rc_create_retreat', 'Создать ретрит'))}</button>
             <span class="opacity-80 ml-1">— заведёт настоящий ретрит (CRM, оплаты, кухня начнут его видеть)</span>`);
+    // Ретрит уже заведён отдельно — связать запись и её бронь с ним (ВГ 26.12, мигр. 994)
+    if (!p.retreat_id && perms.edit && p.kind === 'event' && p.status !== 'cancelled')
+        parts.push(`<div class="flex flex-wrap items-center gap-2"><label for="planRetreat">Или ретрит уже есть:</label>
+            <select id="planRetreat" class="select select-bordered select-sm flex-1 min-w-0">${RetreatSelect.html(D.retreats, '', p.start_date, p.end_date, { noneLabel: '— выберите —' })}</select>
+            <button type="button" class="btn btn-sm btn-outline" data-action="link-retreat">Привязать</button></div>`);
     const linked = D.bookings.filter(b => b.plan_id === p.id);
     if (linked.length) parts.push(`<div><b>${e(tf('rc_booked_places', 'В шахматке'))}:</b> ` + linked.map(b =>
         `${e(b.name || '—')} · ${b.beds_count || 0} мест · ${fmt(b.check_in)}–${fmt(b.check_out)}`).join('; ') +
@@ -750,6 +812,10 @@ function openInfo(it) {
                 ${[2, 4].filter(c => r[`rooms_${c}_needed`]).map(c => `<p class="pl-4">${c}х — ${roomsWord(r[`rooms_${c}_needed`])}</p>`).join('')}` : ''}
             <div class="modal-action"><a class="btn btn-sm" href="../placement/timeline.html?date=${r.start_date}">Шахматка</a>
             ${window.currentUser?.is_superuser ? `<a class="btn btn-sm btn-primary" href="retreats.html?retreat=${encodeURIComponent(r.id)}">${e(tf('rc_open_retreat', 'Открыть ретрит'))}</a>` : ''}</div>`;
+    } else if (it.src === 'noEvent') {
+        html = `<p>Гости без события в Гостевом доме: заезд ${fmt(it.s)}, выезд ${it.until ? fmt(it.until) : 'не указан'}</p>
+            ${it.lines.map(l => `<p class="text-sm mt-1">${e(l)}</p>`).join('')}
+            <div class="modal-action"><a class="btn btn-sm btn-primary" href="../placement/timeline.html?resident=${encodeURIComponent(it.id)}&date=${it.s}">Шахматка</a></div>`;
     } else {
         const b = D.bookings.find(x => x.id === it.id);
         html = `<p>Бронь группы в шахматке: ${b.beds_count || 0} мест, ${fmt(b.check_in)}–${fmt(b.check_out)}</p>
@@ -841,6 +907,23 @@ async function deletePlan() {
     await reload();
 }
 
+async function linkRetreat() {
+    const p = editing, id = document.getElementById('planRetreat').value;
+    const rt = D.retreats.find(r => r.id === id);
+    if (!p || !rt) return Layout.showNotification('Выберите ретрит', 'error');
+    const books = D.bookings.filter(b => b.plan_id === p.id && !b.retreat_id);
+    const seats = books.reduce((s, b) => s + (b.beds_count || 0), 0);
+    if (!confirm(`Привязать «${p.title}» к ретриту «${Layout.getName(rt)}» (${fmt(rt.start_date)}–${fmt(rt.end_date)})?`
+        + (RetreatSelect.mismatch(D.retreats, id, p.start_date, p.end_date) ? '\n⚠ Даты не пересекаются.' : '')
+        + (seats ? `\nМеста в шахматке (${seats}) тоже перейдут к ретриту.` : ''))) return;
+    const { data, error } = await Layout.db.rpc('link_group_to_retreat',
+        { p_retreat: id, p_bookings: books.map(b => b.id), p_plans: [p.id] });
+    if (error) return Layout.handleError(error, 'Расписание');
+    document.getElementById('planModal').close();
+    Layout.showNotification('Привязано к ретриту' + (data?.contact_name ? `, контакт — ${data.contact_name}` : ''), 'success');
+    await reload();
+}
+
 function bookPlaces() {
     const p = editing;
     if (!p) return;
@@ -868,6 +951,7 @@ function bindEvents() {
                 case 'close-plan': document.getElementById('planModal').close(); return;
                 case 'delete-plan': deletePlan(); return;
                 case 'book-places': bookPlaces(); return;
+                case 'link-retreat': linkRetreat(); return;
                 case 'create-retreat': location.href = `retreats.html?from_plan=${encodeURIComponent(editing.id)}`; return;
                 case 'attention': attnOpen = !attnOpen; renderAttention(); return;
                 case 'fullscreen': toggleFullscreen(btn); return;
@@ -1003,6 +1087,7 @@ async function init() {
     document.getElementById('rcAddBtn').classList.toggle('hidden', !perms.edit);
     document.getElementById('rcCancelledToggle').classList.toggle('hidden', !perms.seePlans);
     document.getElementById('rcMaharajasBtn').classList.toggle('hidden', !perms.edit);
+    RetreatSelect.setSource(() => D.retreats, { noneLabel: () => '— выберите —' });
     bindEvents();
     resetStart();
     Layout.showLoader?.();
