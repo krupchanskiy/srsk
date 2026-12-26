@@ -104,7 +104,15 @@ const Visas = (() => {
     // Пустое поле анкеты → Form III → стандартный ответ ШРСК (ВГ 23.12)
     const val = (p, k) => (p.data[k] || '').trim() || S.f3[p.vaishnava_id]?.[k] || S.defaults[k] || '';
     const shown = (k, v) => FIELD[k]?.[3].date && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v.split('-').reverse().join('/') : v;
-    const latin = p => ['surname', 'given_name'].map(k => p.data[k] || S.f3[p.vaishnava_id]?.[k] || '').join(' ').trim() || 'Без имени';
+    // Имя как в паспорте: из анкеты, иначе из Form III — и тем, у кого карточки в «Визах» ещё нет (ВГ 26.12)
+    const passName = (vid, p) => ['surname', 'given_name'].map(k => p?.data[k] || S.f3[vid]?.[k] || '').join(' ').trim();
+    const latin = p => passName(p.vaishnava_id, p) || 'Без имени';
+    // Паспорта нет — обычные имя и фамилия из контакта, если они не те же, что сверху
+    const underName = (vid, p, name) => {
+        const c = S.contacts[vid], civil = [c?.first_name, c?.last_name].map(x => (x || '').trim()).filter(Boolean).join(' '), pass = passName(vid, p);
+        return pass ? (pass === name ? '' : pass) : [civil && norm(civil) !== norm(name) ? civil : '', '⚠ имя по паспорту не внесено'].filter(Boolean).join(' · ');
+    };
+    const whoFull = (vid, name) => { const l = passName(vid, S.people.find(x => x.vaishnava_id === vid)); return l && l !== name ? `${name} (${l})` : name; };
     const filesOf = (p, d) => S.files.filter(f => f.doc_type === d.type && (d.common ? !f.person_id : f.person_id === p.id));
     const missing = p => ALL.filter(f => f[3].req && !val(p, f[0]));
     const cyrillic = p => STEPS.flatMap(s => s.fields).filter(f => /[а-яё]/i.test(p.data[f[0]] || ''));
@@ -268,7 +276,7 @@ const Visas = (() => {
         const toCheck = frro ? all.filter(x => dueCheck(x.reg)).length : 0;
         const renews = x => DUE.includes(x.ext?.state) || !!awaySoon(x.r, x.ext), toRenew = frro ? all.filter(renews).length : 0;
         const hit = x => (!S.filter || (S.filter === 'check' ? dueCheck(x.reg) : S.filter === 'renew' ? renews(x) : S.filter === 'archive' ? x.archived : isIn(x, S.filter)))
-            && (!q || `${x.name} ${x.p ? latin(x.p) + ' ' + (x.p.data.passport_number || '') : ''} ${x.reg?.portal_id || ''} ${x.type} ${x.type.replace('-', '')}`.toLowerCase().includes(q));
+            && (!q || `${x.name} ${underName(x.vid, x.p, x.name)} ${x.p?.data.passport_number || S.f3[x.vid]?.passport_number || ''} ${x.reg?.portal_id || ''} ${x.type} ${x.type.replace('-', '')}`.toLowerCase().includes(q));
         const byLimit = (a, b) => (a.limit || '9').localeCompare(b.limit || '9') || a.name.localeCompare(b.name);
         const order = Object.keys(STAGES), due = x => frro && dueCheck(x.reg);
         const checked = x => x.reg?.last_checked_at || (waiting(x.reg) ? '' : '9');
@@ -416,7 +424,7 @@ const Visas = (() => {
 
     function rowHtml(x) {
         const on = S.open.has(x.key), [text, button] = nextHtml(x);
-        const sub = [x.p && ![x.name, 'Без имени'].includes(latin(x.p)) ? latin(x.p) : '', x.r?.category, x.archived ? 'в архиве' : ''].filter(Boolean).join(' · ');
+        const sub = [underName(x.vid, x.p, x.name), x.r?.category, x.archived ? 'в архиве' : ''].filter(Boolean).join(' · ');
         const ini = x.name.split(/\s+/).filter(w => /^[A-ZА-ЯЁ]/i.test(w) && !/^(д|дд|дас|даси|деви)$/i.test(w)).slice(0, 2).map(w => w[0].toUpperCase()).join('');
         return `<section class="vz-row vz-${x.alarm ? `${x.alarm.c} vz-sosrow` : STAGES[x.stage][1]} ${on ? 'vz-open' : ''}">
             <div class="vz-head" data-act="toggle" data-key="${x.key}">
@@ -798,7 +806,7 @@ const Visas = (() => {
             <input type="date" class="input input-bordered input-sm w-full" data-trip="${k}" value="${t[k] || ''}"></label>`;
         $('visaTripsVisa').value = r?.visa_expiry || f3.visa_expiry || S.people.find(x => x.vaishnava_id === vid)?.data.visa_expiry || '';
         $('visaTripsVisaReq').hidden = !r?.tourist;
-        $('visaTripsWho').textContent = r?.who || nameOf(S.people.find(x => x.vaishnava_id === vid));
+        $('visaTripsWho').textContent = whoFull(vid, r?.who || nameOf(S.people.find(x => x.vaishnava_id === vid)));
         $('visaTripsRows').innerHTML = [...data, {}].map((t, i) => `<div class="border border-base-300 rounded-lg p-3" data-trip-id="${t.id || ''}" data-src="${t.entry_src || ''}" data-was="${t.entered_on || ''}" data-run="${t.return_on ? t.ticket_on : ''}">
             ${t.entry_src === 'guess' ? '<div class="text-sm text-warning mb-2">⚠ Дата взята по заселению. Впишите дату со штампа.</div>' : ''}
             ${t.id ? '' : `<div class="text-sm font-medium mb-2">${i ? 'Новый въезд' : 'Последний въезд'}</div>`}
@@ -818,7 +826,7 @@ const Visas = (() => {
     // Билет можно записать и без штампа: въезд тогда — по заселению, до штампа срок неточный (968)
     async function openTicket(vid) {
         const r = S.dates.find(x => x.vaishnava_id === vid), d = $('visaTicket'), inp = $('visaTicketOn'), err = $('visaTicketErr');
-        $('visaTicketWho').textContent = r.who;
+        $('visaTicketWho').textContent = whoFull(r.vaishnava_id, r.who);
         inp.value = r.flight_on || ''; inp.min = today(); err.textContent = '';
         const hint = () => { $('visaTicketHint').textContent = inp.value > r.limit_on ? `Это позже крайнего дня ${day(r.limit_on)}: человек останется в «Срочно», когда подойдёт срок.` : r.issues.includes('no_entry') ? 'Штампа ещё нет, поэтому человек пока останется с отметкой «нет штампа».' : ''; };
         inp.oninput = hint; hint();
@@ -833,7 +841,7 @@ const Visas = (() => {
         const r = S.dates.find(x => x.vaishnava_id === vid), d = $('visaRun'), out = $('visaRunOut'), back = $('visaRunBack'), err = $('visaRunErr'), was = r.away_since || r.flight_on, db = Layout.db;
         const bf = $('visaRunBreakfast'), lu = $('visaRunLunch'), del = $('visaRunDel');
         out.value = was || ''; back.value = r.return_on || ''; err.textContent = ''; bf.checked = lu.checked = true;
-        $('visaRunWho').textContent = r.who;
+        $('visaRunWho').textContent = whoFull(r.vaishnava_id, r.who);
         del.hidden = !r.return_on;
         if (r.return_on) {   // прежний выбор приёмов в дни вылета и прилёта
             const { data, error } = await db.from('resident_meal_skips').select('d, breakfast, lunch, residents!inner(vaishnava_id)').eq('residents.vaishnava_id', vid).in('d', [was, r.return_on]);

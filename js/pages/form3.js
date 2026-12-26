@@ -194,6 +194,12 @@ const Form3 = (() => {
         return { date, time: null, at: DateUtils.parseDate(date), known: false };
     }
 
+    // Под именем — как в паспорте (ВГ 26.12): латиницей, пока паспорт не внесён — обычные имя и фамилия
+    function passLine(p) {
+        const pass = [p.doc?.passport_surname, p.doc?.passport_given_name].filter(Boolean).join(' ');
+        const civil = [p.v.first_name, p.v.last_name].map(x => (x || '').trim()).filter(Boolean).join(' ');
+        return pass || [civil && civil !== nameOf(p.v) ? civil : '', '⚠ имя по паспорту не внесено'].filter(Boolean).join(' · ');
+    }
     function nameOf(v) {
         return v.spiritual_name || `${v.first_name || ''} ${v.last_name || ''}`.trim() || '—';
     }
@@ -331,7 +337,7 @@ const Form3 = (() => {
     function skipTable() {
         const block = (title, hint, list) => {
             const rows = list.filter(matches).map(p => `<tr>
-                <td><a class="link" href="../vaishnavas/person.html?id=${e(p.v.id)}" target="_blank">${e(nameOf(p.v))}</a>
+                <td><a class="link" href="../vaishnavas/person.html?id=${e(p.v.id)}" target="_blank">${e(nameOf(p.v))}</a><div class="text-xs opacity-70">${e(passLine(p))}</div>
                     <div class="text-xs opacity-70">${p.permit ? '<b>вид на жительство, оформляет сам</b> · ' : ''}${e(p.v.citizenship || 'гражданство не указано')} · ${p.stay.self ? 'самостоятельное проживание' : e(placeOf(p))}</div></td>
                 <td class="text-sm">${e(categoryOf(p).resident_categories ? Layout.getName(categoryOf(p).resident_categories) : '—')}</td>
                 <td class="whitespace-nowrap">${fmtDate(p.stay.check_in)} → ${fmtDate(p.stay.check_out)}</td>
@@ -365,7 +371,7 @@ const Form3 = (() => {
     // Иностранцы с «Самостоятельным проживанием» в шахматке. Если на деле живут у нас — указать где, и они перейдут в «Подать»
     function selfTable() {
         const rows = selfStay.map((p, i) => !matches(p) ? '' : `<tr class="f3-row" data-open="self:${i}">
-            <td><div class="font-medium">${e(nameOf(p.v))}</div><div class="text-xs opacity-70">${e(p.v.citizenship || '')}</div></td>
+            <td><div class="font-medium">${e(nameOf(p.v))}</div><div class="text-xs opacity-70">${e(passLine(p))}${p.v.citizenship ? ' · ' : ''}${e(p.v.citizenship || '')}</div></td>
             <td class="whitespace-nowrap">${fmtDate(p.stay.check_in)} → ${fmtDate(p.stay.check_out)}</td>
             <td><button class="btn btn-xs btn-outline whitespace-nowrap">Живёт у нас…</button></td></tr>`).join('');
         return `<p class="text-sm opacity-70 mb-2">В шахматке у них «Самостоятельное проживание» — Form III подаёт хозяин жилья. Если Form III подаём мы (живут у нас, но в шахматке не в номере) — откройте и укажите, где живёт; шахматка не меняется.</p>
@@ -401,7 +407,7 @@ const Form3 = (() => {
                         <button class="btn btn-xs btn-primary whitespace-nowrap" data-copy="${i}" title="Скопировать данные для закладки «ШРСК → Form III» на портале">Скопировать для портала</button>${q(COPY_TIP)}</div>`)
                 : `<span class="font-mono">${e(p.entry.form3_id || '—')}</span> <span class="text-xs opacity-70">${fmtDate(DateUtils.toISO(new Date(p.entry.submitted_at)))}</span>`;
             return `<tr class="f3-row" data-open="${kind}:${i}">
-                <td><div class="font-medium">${e(nameOf(p.v))}</div><div class="text-xs opacity-70">${e(p.v.citizenship || '')} · ${e(placeOf(p))}</div>
+                <td><div class="font-medium">${e(nameOf(p.v))}</div><div class="text-xs opacity-70">${e(passLine(p))}${p.v.citizenship ? ' · ' : ''}${e(p.v.citizenship || '')} · ${e(placeOf(p))}</div>
                     ${p.stay.runBack ? '<div class="text-xs font-semibold">Вернулся с визарана: новая анкета</div>' : ''}
                     ${stampMissing(p) ? '<div class="text-xs text-error font-semibold">⚠ Нет даты штампа о въезде</div>' : ''}
                     ${kind !== 'submit' || issues.length ? ''
@@ -421,7 +427,7 @@ const Form3 = (() => {
 
     function unknownTable() {
         const rows = unknown.map((p, i) => !matches(p) ? '' : `<tr>
-            <td><a class="link" href="../vaishnavas/person.html?id=${e(p.v.id)}" target="_blank">${e(nameOf(p.v))}</a>
+            <td><a class="link" href="../vaishnavas/person.html?id=${e(p.v.id)}" target="_blank">${e(nameOf(p.v))}</a><div class="text-xs opacity-70">${e(passLine(p))}</div>
                 <div class="text-xs opacity-70">${p.stay.self ? 'Самостоятельное проживание' : e(placeOf(p))}</div></td>
             <td class="whitespace-nowrap">${fmtDate(p.stay.check_in)} → ${fmtDate(p.stay.check_out)}</td>
             <td class="whitespace-nowrap">
