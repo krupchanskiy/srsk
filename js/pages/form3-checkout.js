@@ -99,14 +99,15 @@ const Form3Checkout = (() => {
         const permit = new Set((own || []).map(x => x.vaishnava_id));
 
         const none = { data: [], error: null };
-        const [vs, allRes, docs, entries] = !ids.length ? [none, none, none, none] : await Promise.all([
+        const [vs, allRes, docs, entries, runs] = !ids.length ? [none, none, none, none, { data: new Map(), error: null }] : await Promise.all([
             Layout.db.from('vaishnavas').select('id, spiritual_name, first_name, last_name, citizenship, form3_photo_path, is_draft').in('id', ids)
                 .or('citizenship.is.null,citizenship.neq.IND'),   // без гражданства — только для сверки с порталом
             Layout.db.from('residents').select(cols).in('vaishnava_id', ids).neq('status', 'cancelled').order('check_in'),
             Layout.db.from('vaishnava_documents').select('vaishnava_id, passport_number, passport_surname, passport_given_name').in('vaishnava_id', ids),
-            Layout.db.from('form3_entries').select('*').in('vaishnava_id', ids)
+            Layout.db.from('form3_entries').select('*').in('vaishnava_id', ids),
+            Form3.loadRuns(ids)   // визаран: выписка в день вылета (993)
         ]);
-        for (const r of [vs, allRes, docs, entries]) if (r.error) { Layout.handleError(r.error, 'Выписка'); return; }
+        for (const r of [vs, allRes, docs, entries, runs]) if (r.error) { Layout.handleError(r.error, 'Выписка'); return; }
 
         const docByV = new Map(docs.data.map(d => [d.vaishnava_id, d]));
         // строки проживания родителя — как проживание ребёнка
@@ -124,27 +125,27 @@ const Form3Checkout = (() => {
             resByV.get(r.vaishnava_id).push(r);
         });
 
-        staysByV = new Map(vs.data.map(v => [v.id, Form3.mergeStays(resByV.get(v.id) || [])]));
+        staysByV = new Map(vs.data.map(v => [v.id, Form3.splitRuns(Form3.mergeStays(resByV.get(v.id) || []), runs.data.get(v.id))]));
         items = [];
         for (const v of vs.data) {
-            for (const stay of Form3.mergeStays(resByV.get(v.id) || [])) {
+            for (const stay of staysByV.get(v.id)) {
                 if (stay.check_in > today || stay.check_out < from) continue;
                 const last = [...stay.rows].sort((a, b) => a.check_out.localeCompare(b.check_out)).pop();
-                const entry = entries.data.find(en => en.vaishnava_id === v.id &&
-                    (stay.rows.some(r => r.id === en.resident_id) ||
-                     (en.arrival_date && en.arrival_date >= stay.check_in && en.arrival_date <= stay.check_out))) ||
+                const entry = entries.data.find(en => en.vaishnava_id === v.id && Form3.entryFits(en, stay)) ||
                     bnEntries.find(en => stay.rows.some(r => r.id === en.resident_id)) || null;
                 // «Не выписывать в Form III» у проживания (849) — не висит в очереди, если ещё не выписан;
                 // «Не подавать прибытие» — тоже, если анкету всё-таки не подали (ВГ 12.12)
                 if (!entry?.checkout_marked_at && stay.rows.some(r => r.form3_skip_checkout ||
                     (r.form3_skip_arrival && !entry?.form3_id))) continue;
                 if (permit.has(v.id) && !entry?.form3_id) continue;
-                const time = last.departure_time ? last.departure_time.slice(0, 5) : null;
+                // на визаран время и «куда» — в анкете: в шахматке стоит окончательный отъезд
+                const run = stay.runOut, outAt = run && entry?.checkout_at?.length >= 16 ? entry.checkout_at : null;
+                const time = run ? (outAt ? outAt.slice(11, 16) : null) : last.departure_time ? last.departure_time.slice(0, 5) : null;
                 const moment = time ? new Date(`${stay.check_out}T${time}`) : DateUtils.parseDate(stay.check_out);
                 items.push({
                     known: !!v.citizenship, v, doc: docByV.get(v.id) || null, entry, stay, last,
-                    date: stay.check_out, time, dest: last.next_destination || null,
-                    ended: stay.check_out <= today, notOut: last.status !== 'checked_out',
+                    date: stay.check_out, time, dest: (run ? outAt && entry.next_destination : last.next_destination) || null, run,
+                    ended: stay.check_out <= today, notOut: !run && last.status !== 'checked_out',
                     moment, deadline: new Date(moment.getTime() + DAY)
                 });
             }
@@ -478,7 +479,7 @@ const Form3Checkout = (() => {
                 : `<a class="link font-medium" href="../vaishnavas/person.html?id=${e(it.v.id)}" target="_blank">${e(labelOf(it.v))}</a>`}
                 <div class="text-xs opacity-70">${it.byName ? 'бронь на имя, без карточки' : `${e(latinOf(it))}${latinOf(it) ? ' · ' : ''}${e(it.v.citizenship)}`} · ${e(placeOf(it))}</div>
                 ${it.entry?.form3_id ? `<div class="text-xs font-mono opacity-70">${e(it.entry.form3_id)}</div>` : ''}</td>
-            <td class="whitespace-nowrap">${fmtDate(it.stay.check_in)} → ${fmtDate(it.date)}</td>
+            <td class="whitespace-nowrap">${fmtDate(it.stay.check_in)} → ${fmtDate(it.date)}${it.run ? '<div class="text-xs font-semibold">визаран, вернётся</div>' : ''}</td>
             <td><div class="flex flex-wrap items-center gap-1">
                 <input type="time" step="300" class="input input-bordered input-xs w-24 ${it.time ? '' : 'input-warning'}" data-co-time="${i}" value="${e(it.time || '')}">
                 <input type="text" class="input input-bordered input-xs w-36 ${it.dest ? '' : 'input-warning'}" data-co-dest="${i}" value="${e(it.dest || '')}" placeholder="куда едет">
@@ -1149,7 +1150,11 @@ const Form3Checkout = (() => {
         const it = items[i];
         const time = document.querySelector(`[data-co-time="${i}"]`).value || null;
         const dest = document.querySelector(`[data-co-dest="${i}"]`).value.trim() || null;
-        const { error } = await Layout.db.from('residents').update({ departure_time: time, next_destination: dest }).eq('id', it.last.id);
+        if (it.run && !(time && dest)) { Layout.showNotification('Визаран: впишите и время, и куда летит', 'error'); return; }
+        const upd = { checkout_at: `${it.date}T${time}`, next_destination: dest, updated_at: new Date().toISOString() };
+        const { error } = !it.run ? await Layout.db.from('residents').update({ departure_time: time, next_destination: dest }).eq('id', it.last.id)
+            : it.entry ? await Layout.db.from('form3_entries').update(upd).eq('id', it.entry.id)
+            : await Layout.db.from('form3_entries').insert({ ...upd, vaishnava_id: it.v.id, resident_id: it.stay.rows[0].id, arrival_date: it.stay.check_in, expected_checkout: it.date });
         if (error) { Layout.handleError(error, 'Выписка'); return; }
         Layout.showNotification(`${nameOf(it.v)}: сохранено`, 'success');
         await load();

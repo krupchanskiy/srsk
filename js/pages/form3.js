@@ -72,7 +72,7 @@ const Form3 = (() => {
         if (!ids.length) { people = []; unknown = []; submitted = []; selfStay = []; skipped = []; render(); return; }
 
         // Все строки этих людей — чтобы склеить заезд, начавшийся раньше недели назад или продолжающийся дальше
-        const [allRes, vs, docs, entries, blds, own] = await Promise.all([
+        const [allRes, vs, docs, entries, blds, own, runs] = await Promise.all([
             Layout.db.from('residents')
                 .select('id, vaishnava_id, check_in, check_out, arrival_time, departure_time, arrived_at, arrived_auto, has_housing, status, form3_skip_arrival, form3_skip_checkout, category_id, resident_categories(name_ru, name_en, name_hi), rooms(number, buildings(name_ru, name_en, name_hi)), retreats(name_ru, name_en, name_hi, is_internal)')
                 .in('vaishnava_id', ids).neq('status', 'cancelled').order('check_in'),
@@ -82,9 +82,10 @@ const Form3 = (() => {
             Layout.db.from('vaishnava_documents').select('*').in('vaishnava_id', ids),
             Layout.db.from('form3_entries').select('*, rooms(number), buildings(name_ru, name_en, name_hi)').in('vaishnava_id', ids),
             Layout.db.from('buildings').select('id, name_ru, name_en, name_hi, rooms(id, number)').eq('is_active', true).order('name_ru'),
-            Layout.db.from('visa_people').select('vaishnava_id').eq('handled_by', 'none').in('vaishnava_id', ids)
+            Layout.db.from('visa_people').select('vaishnava_id').eq('handled_by', 'none').in('vaishnava_id', ids),
+            loadRuns(ids)
         ]);
-        for (const r of [allRes, vs, docs, entries, blds, own]) if (r.error) { Layout.handleError(r.error, 'Form III'); return; }
+        for (const r of [allRes, vs, docs, entries, blds, own, runs]) if (r.error) { Layout.handleError(r.error, 'Form III'); return; }
         buildings = blds.data;
         await signFrroPhotos(vs.data);
 
@@ -103,12 +104,10 @@ const Form3 = (() => {
             const v = byV.get(vid);
             if (!v) continue;
             const selfStays = mergeStays(selfByV.get(vid) || []).map(st => ({ ...st, self: true }));
-            for (const stay of [...mergeStays(resByV.get(vid) || []), ...selfStays]) {
+            for (const stay of splitRuns([...mergeStays(resByV.get(vid) || []), ...selfStays], runs.data.get(vid))) {
                 // берём только заезды, которые уже начались и не закончились больше недели назад
                 if (stay.check_in > today || stay.check_out < weekAgo) continue;
-                const entry = entries.data.find(en => en.vaishnava_id === vid &&
-                    (stay.rows.some(r => r.id === en.resident_id) ||
-                     (en.arrival_date && en.arrival_date >= stay.check_in && en.arrival_date <= stay.check_out))) || null;
+                const entry = entries.data.find(en => en.vaishnava_id === vid && entryFits(en, stay)) || null;
                 const p = { v, doc: docByV.get(vid) || null, entry, stay, permit: permit.has(vid) };
                 if (v.citizenship === 'IND') continue;
                 // «Не подавать прибытие в Form III» у проживания (849) — не в «Подать», а во вкладке «Не подавать», пока живёт (ВГ 18.12)
@@ -158,6 +157,29 @@ const Form3 = (() => {
             }
         }
         return stays;
+    }
+
+    // Визаран (993): проживание в шахматке одно, а для FRRO это два заезда — выписка в день вылета, новая анкета с прилёта (ВГ 26.12).
+    // runs — уже начавшиеся поездки человека [{ ticket_on, return_on }]
+    function splitRuns(stays, runs) {
+        for (const w of [...(runs || [])].sort((a, b) => a.ticket_on.localeCompare(b.ticket_on))) {
+            const i = stays.findIndex(s => s.check_in <= w.ticket_on && w.ticket_on < s.check_out);
+            if (i < 0) continue;
+            const s = stays[i], parts = [{ ...s, check_out: w.ticket_on, departure_time: null, before: w.return_on, runOut: true }];
+            if (w.return_on <= s.check_out) parts.push({ ...s, check_in: w.return_on, arrival_time: null, arrived_at: null, since: w.return_on, runBack: true });
+            stays = [...stays.slice(0, i), ...parts, ...stays.slice(i + 1)];
+        }
+        return stays;
+    }
+    // Анкета этого заезда; после визарана анкеты до и после поездки не путаем
+    function entryFits(en, stay) {
+        return (stay.rows.some(r => r.id === en.resident_id) || (en.arrival_date && en.arrival_date >= stay.check_in && en.arrival_date <= stay.check_out))
+            && (!stay.since || en.arrival_date >= stay.since) && (!stay.before || !(en.arrival_date >= stay.before));
+    }
+    async function loadRuns(ids) {
+        const { data, error } = await Layout.db.from('visa_trips').select('vaishnava_id, ticket_on, return_on').in('vaishnava_id', ids)
+            .not('return_on', 'is', null).lte('ticket_on', DateUtils.toISO(new Date()));
+        return { data: (data || []).reduce((m, x) => m.set(x.vaishnava_id, [...(m.get(x.vaishnava_id) || []), x]), new Map()), error };
     }
 
     // Момент приезда: анкета → отметка «заехал» (не автоматическая) → время в шахматке → начало дня (время неизвестно)
@@ -380,6 +402,7 @@ const Form3 = (() => {
                 : `<span class="font-mono">${e(p.entry.form3_id || '—')}</span> <span class="text-xs opacity-70">${fmtDate(DateUtils.toISO(new Date(p.entry.submitted_at)))}</span>`;
             return `<tr class="f3-row" data-open="${kind}:${i}">
                 <td><div class="font-medium">${e(nameOf(p.v))}</div><div class="text-xs opacity-70">${e(p.v.citizenship || '')} · ${e(placeOf(p))}</div>
+                    ${p.stay.runBack ? '<div class="text-xs font-semibold">Вернулся с визарана: новая анкета</div>' : ''}
                     ${stampMissing(p) ? '<div class="text-xs text-error font-semibold">⚠ Нет даты штампа о въезде</div>' : ''}
                     ${kind !== 'submit' || issues.length ? ''
                         : portalOn() ? `<button class="btn btn-sm btn-primary mt-1 whitespace-nowrap" data-fill="${i}" title="Заполнить анкету этого человека на портале">Заполнить на портале</button>${q('Анкета заполнится на портале сама. Проверьте дату и время заезда → Next → закладка ещё раз (фото) → Next → Submit → сразу закладка ещё раз (номер уйдёт в ШРСК).')}`
@@ -1524,5 +1547,5 @@ const Form3 = (() => {
     }
 
     // mergeStays, COUNTRY — для form3-checkout.js; portalWin, bmFill, bmTakeId — одна закладка «ШРСК ↔ FRRO» и выписка из того же окна (ВГ 10.12)
-    return { q, init, reload: load, mergeStays, COUNTRY, portalWin: () => (portalOn() ? portalWin : null), openPortal, bmFill, bmTakeId, storePhoto };
+    return { q, init, reload: load, mergeStays, splitRuns, entryFits, loadRuns, COUNTRY, portalWin: () => (portalOn() ? portalWin : null), openPortal, bmFill, bmTakeId, storePhoto };
 })();
