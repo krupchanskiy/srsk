@@ -774,9 +774,13 @@
         .arr-room { background: #f3f0fd; border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; overflow-wrap: anywhere; }
         .arr-room small { display: block; color: #4b5563; font-size: .82rem; margin-top: 2px; }
         .arr-name { font-weight: 700; text-align: left; text-decoration: underline; text-decoration-color: #c4b5fd; text-underline-offset: 3px; }
-        .arr-time { margin-top: 4px; font-size: .9rem; color: #4b5563; }
+        .arr-list { margin: 4px 0; }
+        .arr-list li { display: grid; grid-template-columns: 7.6rem minmax(0, 1fr); gap: 10px; align-items: baseline; padding: 5px 0; }
+        .arr-list li + li { border-top: 1px solid #ddd6fe; }
+        .arr-time { font-size: .82rem; color: #4b5563; }
+        .arr-time span { display: block; }
         .arr-time b { font-size: 1.1rem; color: #5b21b6; }
-        .arr-link { color: #6d28d9; text-decoration: underline; padding: 4px 6px; }
+        .arr-link { color: #6d28d9; text-align: left; text-decoration: underline; padding: 4px 0; }
         .arr-in { color: #166534; font-weight: 600; }
         .arr-room .arr-alarm { color: #b91c1c; font-weight: 600; }
 
@@ -1701,7 +1705,7 @@
     <script src="../js/arrival-time.js?v=3"></script>
     <script src="../js/group-booking.js?v=24"></script>
     <script src="../js/resident-delete-guard.js?v=1"></script>
-    <script src="../js/timeline-arrivals.js?v=1"></script>
+    <script src="../js/timeline-arrivals.js?v=2"></script>
     <script src="../js/pages/timeline.js?v=160"></script>
 
 </body>

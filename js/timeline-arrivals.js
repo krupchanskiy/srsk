@@ -21,14 +21,14 @@ const TimelineArrivals = (() => {
     const byTime = (a, b) => order(a).localeCompare(order(b)) || roomNo(a) - roomNo(b);
     let days = 7;
 
+    const label = r => {
+        const kids = (r.resident_children || []).map(k => (k.vaishnavas ? getVaishnavName(k.vaishnavas, '') : '') || k.guest_name).filter(Boolean);
+        return nameOf(r) + (kids.length ? ` + ${kids.join(', ')}` : '');
+    };
     // Одинаковые места брони без имён — «Группа × 3»
     function names(list) {
         const seats = new Map();
-        list.forEach(r => {
-            const kids = (r.resident_children || []).map(k => (k.vaishnavas ? getVaishnavName(k.vaishnavas, '') : '') || k.guest_name).filter(Boolean);
-            const n = nameOf(r) + (kids.length ? ` + ${kids.join(', ')}` : '');
-            seats.set(n, (seats.get(n) || 0) + 1);
-        });
+        list.forEach(r => seats.set(label(r), (seats.get(label(r)) || 0) + 1));
         return [...seats].map(([n, k]) => k > 1 ? `${n} × ${k}` : n);
     }
     const count = list => list.reduce((n, r) => n + 1 + (r.resident_children || []).length, 0);
@@ -58,11 +58,24 @@ const TimelineArrivals = (() => {
         return { today, data, near: near.data || [], dirty, error: near.error || left.error || tasks.error };
     }
 
+    // Левая колонка строки: время, «Время не указано» (нажать — вписать) или «уже заехали»
+    function timeCell(r, d) {
+        const tm = r.arrival_time, inside = r.arrived_at ? `<span class="arr-in">${e(tf('arr_arrived', 'уже заехали'))}</span>` : '';
+        if (tm) return `<b>~${tm.slice(0, 5)}</b>${ArrivalTime.isNight(tm) ? `<span>${e(tf('arrival_night_suffix', '(ночью, на следующий день)'))}</span>` : ''}${inside}`;
+        if (inside) return inside;
+        const none = e(tf('arr_no_time', 'Время не указано'));
+        return canEditTimeline() ? `<button type="button" class="arr-link" data-arr-time="${r.id}" data-date="${d}" title="${e(tf('arr_set_time', 'Указать'))}">${none}</button>` : `<span>${none}</span>`;
+    }
+
     function roomCard(d, list, near, dirty) {
         const room = roomPlaceMap.get(list[0].room_id) || {}, st = roomStatusMap.get(list[0].room_id);
         list.sort(byTime);
-        // люди одного номера — по времени приезда
-        const times = [...new Set(list.map(r => r.arrival_time || ''))];
+        // Одна строка — один человек: время слева, имя справа, между именами ничего (ВГ 26.12)
+        const rows = new Map();
+        list.forEach(r => {
+            const k = `${r.arrival_time || ''}|${!!r.arrived_at}|${label(r)}`;
+            rows.set(k, [...(rows.get(k) || []), r]);
+        });
         const out = [...new Set(list.map(r => r.check_out ? hum(r.check_out) : ''))].filter(Boolean);
         const events = [...new Set(list.map(r => r.retreat_id))].map(id => allRetreats.find(x => x.id === id)).filter(Boolean).map(x => Layout.getName(x));
         const mates = near.filter(r => r.room_id === list[0].room_id && r.check_in < d && (!r.check_out || r.check_out > d));
@@ -70,13 +83,7 @@ const TimelineArrivals = (() => {
             : st.status === 'dirty' || dirty.has(list[0].room_id) ? tf('arr_not_clean', 'Номер ещё не убран') : '';
         return `<div class="arr-room">
             <button type="button" class="arr-name" data-arr-open="${list[0].id}" data-date="${d}">${e(room.building)}, № ${e(room.room)}</button>
-            ${times.map(tm => {
-                const who = list.filter(r => (r.arrival_time || '') === tm), wait = who.find(r => !r.arrived_at);
-                return `<div class="arr-time">${tm ? `<b>~${tm.slice(0, 5)}</b>${ArrivalTime.isNight(tm) ? ` <span>${e(tf('arrival_night_suffix', '(ночью, на следующий день)'))}</span>` : ''}`
-                    : `<span>${e(tf('arr_no_time', 'Время не указано'))}</span>${wait && canEditTimeline() ? ` <button type="button" class="arr-link" data-arr-time="${wait.id}" data-date="${d}">${e(tf('arr_set_time', 'Указать'))}</button>` : ''}`}
-                    ${wait ? '' : `<span class="arr-in">${e(tf('arr_arrived', 'уже заехали'))}</span>`}</div>
-                    ${names(who).map(n => `<div>${e(n)}</div>`).join('')}`;
-            }).join('')}
+            <ul class="arr-list">${[...rows.values()].map(who => `<li><div class="arr-time">${timeCell(who[0], d)}</div><div>${e(names(who)[0])}</div></li>`).join('')}</ul>
             <small>${e(people(count(list)))}${out.length ? ', ' + e(fill(tf('arr_until', 'до {d}'), { d: out.join(', ') })) : ''}${events.length ? '. ' + e(events.join(', ')) : ''}</small>
             ${mates.length ? `<small>${e(fill(tf('arr_mates', 'Соседи по номеру: {n}'), { n: names(mates).join(', ') }))}</small>` : ''}
             ${alarm ? `<small class="arr-alarm">${e(alarm)}</small>` : ''}</div>`;
