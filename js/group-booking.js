@@ -270,8 +270,8 @@ async function loadRefs() {
     // Порядок как в шахматке: сначала наши постоянные здания (Гостевой дом первым), потом временные
     S.buildings = (b.data || []).sort((x, y) => (x.is_temporary ? 1 : 0) - (y.is_temporary ? 1 : 0)
         || (x.sort_order || 0) - (y.sort_order || 0));
-    S.rooms = (r.data || []).filter(x => x.status !== 'maintenance' && x.status !== 'mothballed')
-        .sort((a, c) => (a.floor || 0) - (c.floor || 0)
+    // Консервация и ремонт — статус «на сейчас», к заезду номер откроют: показываем с пометкой (ВГ 26.12)
+    S.rooms = (r.data || []).sort((a, c) => (a.floor || 0) - (c.floor || 0)
             || String(a.number).localeCompare(String(c.number), 'ru', { numeric: true }));
     S.retreats = (rt.data || []).map(x => ({ ...x, fact_end: factEnd.get(x.id) || x.end_date }));
     S.groupCategoryId = (cat.data || []).find(c => c.slug === 'group')?.id || null;
@@ -515,6 +515,10 @@ async function onDatesChanged(fromRetreat) {
 }
 
 // ---------- номера ----------
+// Пометка «на консервации» / «на ремонте» — слова как в шахматке
+const closedLabel = room => room.status === 'mothballed' ? tf('timeline_room_st_label_mothballed', 'на консервации')
+    : room.status === 'maintenance' ? tf('timeline_room_st_label_maintenance', 'на ремонте') : '';
+
 function setPick(roomId, n) {
     const room = S.rooms.find(r => r.id === roomId);
     if (!room) return;
@@ -557,7 +561,7 @@ function renderRooms() {
         const cards = rooms.map(room => {
             const st = roomState(room);
             const p = S.picks[room.id] || 0;
-            freeBeds += st.free;
+            if (room.status !== 'maintenance') freeBeds += st.free;
             picked += p;
             const min = minFor(room.id);
             const max = Math.max(st.free, min);
@@ -572,6 +576,7 @@ function renderRooms() {
             return `<div class="gb-room gb-${disabled ? 'busy' : st.kind}${p ? ' gb-picked' : ''}" data-room-card="${room.id}">
                 <div class="flex justify-between gap-1"><span class="gb-num">№${e(room.number)}</span><span class="text-xs opacity-60"${st.extraBed ? ` title="${e(tf('timeline_room_two_plus', '2 + доп. кровать'))}"` : ''}>${st.extraBed ? `${st.cap - 1}+1` : st.cap}</span></div>
                 <div class="gb-sub">${e(sub)}${min ? ` · ${e(tf('timeline_room_named', 'с именами'))}: ${min}` : ''}</div>
+                ${closedLabel(room) ? `<div class="gb-sub font-semibold" style="color:${room.status === 'maintenance' ? '#92400e' : '#374151'}">${e(closedLabel(room))}</div>` : ''}
                 ${disabled || S.mode === 'person' ? '' : `<select class="select select-bordered select-xs" data-room="${room.id}">${opts.join('')}</select>`}
                 ${assignedNames(room.id)}
             </div>`;
@@ -960,7 +965,7 @@ function roomOptions(sel) {
         + opt(SELF, tf('timeline_self_stay', 'Самостоятельное проживание'))
         + S.buildings.map(b => {
             const rooms = S.rooms.filter(r => r.building_id === b.id);
-            return rooms.length ? `<optgroup label="${e(Layout.getName(b))}">${rooms.map(r => opt(r.id, `${Layout.getName(b)} №${r.number}`)).join('')}</optgroup>` : '';
+            return rooms.length ? `<optgroup label="${e(Layout.getName(b))}">${rooms.map(r => opt(r.id, `${Layout.getName(b)} №${r.number}${closedLabel(r) ? ` (${closedLabel(r)})` : ''}`)).join('')}</optgroup>` : '';
         }).join('');
 }
 
