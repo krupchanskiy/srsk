@@ -93,8 +93,11 @@ const Form3 = (() => {
         const docByV = new Map(docs.data.map(d => [d.vaishnava_id, d]));
         const permit = new Set(own.data.map(x => x.vaishnava_id));   // «Вид на жительство» — та же отметка, что в «Визах» (ВГ 23.12)
         const resByV = new Map(), selfByV = new Map();
+        // «Самостоятельное», но анкету этого приезда подали мы и ещё не выписали: переехал к нам — тот же заезд, новая не нужна (ВГ 26.12, Зябловы)
+        const ourSelf = r => entries.data.some(en => en.vaishnava_id === r.vaishnava_id && en.submitted_at && !en.checkout_marked_at &&
+            (en.resident_id === r.id || (en.arrival_date && en.arrival_date >= r.check_in && en.arrival_date < r.check_out)));
         allRes.data.forEach(r => {
-            const m = r.has_housing === false ? selfByV : resByV;
+            const m = r.has_housing === false && !ourSelf(r) ? selfByV : resByV;
             if (!m.has(r.vaishnava_id)) m.set(r.vaishnava_id, []);
             m.get(r.vaishnava_id).push(r);
         });
@@ -103,8 +106,9 @@ const Form3 = (() => {
         for (const vid of ids) {
             const v = byV.get(vid);
             if (!v) continue;
-            const selfStays = mergeStays(selfByV.get(vid) || []).map(st => ({ ...st, self: true }));
-            for (const stay of splitRuns([...mergeStays(resByV.get(vid) || []), ...selfStays], runs.data.get(vid))) {
+            const stays = [...mergeStays(resByV.get(vid) || []), ...mergeStays(selfByV.get(vid) || [])]
+                .map(st => ({ ...st, self: st.rows.every(r => r.has_housing === false) }));
+            for (const stay of splitRuns(stays, runs.data.get(vid))) {
                 // берём только заезды, которые уже начались и не закончились больше недели назад
                 if (stay.check_in > today || stay.check_out < weekAgo) continue;
                 const entry = entries.data.find(en => en.vaishnava_id === vid && entryFits(en, stay)) || null;
