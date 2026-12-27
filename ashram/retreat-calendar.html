@@ -120,6 +120,9 @@
         #rcBoard > footer nav, #rcBoard > footer #footerNav, #rcBoard > footer div:has(> button) { display: none; }
         #rcBoard > footer > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; column-gap: 1rem; padding-top: 2px; padding-bottom: 2px; }
         #rcBoard > footer #footerMotto { margin-top: 0; }
+        /* Ноутбук: чтобы верх остался одной строкой, подписи у значков прячутся */
+        @media (min-width: 768px) and (max-width: 1559px) { .rc-attn-text { display: none; } }
+        @media (min-width: 768px) and (max-width: 1419px) { #btColorsText { display: none; } #rcSearch { width: 8rem; } }
         /* Страница ровно по высоте окна, прокручивается только доска. На телефоне высоту не фиксируем */
         @media screen and (min-width: 768px) and (min-height: 500px) {
             body { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
@@ -138,7 +141,8 @@
     <div id="header-placeholder"></div>
 
     <main class="px-4 py-6 flex-1">
-        <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-4">
+        <!-- Всё в одну строку (ВГ 27.12); не хватило ширины — правая часть уходит вниз целиком, а не по одной кнопке -->
+        <div class="flex flex-wrap justify-between items-center gap-x-3 gap-y-2 mb-4">
             <div class="flex items-center gap-3 flex-wrap">
                 <h1 class="bt-title" data-i18n="retreat_calendar">Расписание</h1>
                 <!-- Как в шахматке: ‹ Сегодня › по месяцам, быстрый переход к месяцу, поиск -->
@@ -155,25 +159,25 @@
                 <!-- Кнопка перехода, на телефоне — сразу после названия; «Шахматка» — с того же дня, что сейчас слева -->
                 <a class="bt-switch btn btn-sm btn-outline" id="rcTimeline" href="../placement/timeline.html" data-i18n="timeline_title" data-permission="view_timeline">Шахматка</a>
                 <div class="relative" id="rcSearchBox">
-                    <input type="text" id="rcSearch" class="input input-bordered input-sm w-56 pl-8" placeholder="Поиск по названию..." aria-label="Поиск">
+                    <input type="text" id="rcSearch" class="input input-bordered input-sm w-40 pl-8" placeholder="Поиск..." aria-label="Поиск">
                     <svg class="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 opacity-40" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
                     <div id="rcSearchResults" class="hidden absolute z-30 mt-1 w-96 max-w-[90vw] bg-base-100 rounded-lg shadow-lg border border-base-300 max-h-80 overflow-y-auto"></div>
                 </div>
-                <label class="label cursor-pointer gap-2 py-0" id="rcCancelledToggle">
-                    <input type="checkbox" class="checkbox checkbox-xs" id="rcShowCancelled">
-                    <span class="label-text text-sm" data-i18n="rc_show_cancelled">Показывать отменённое</span>
-                </label>
             </div>
             <div class="flex items-center gap-2 flex-wrap">
-            <button class="btn btn-sm btn-outline gap-1" id="rcAttnBtn" data-action="attention" title="Требуют внимания">
+            <button class="btn btn-sm btn-outline gap-1" id="rcAttnBtn" data-action="attention" title="Требуют внимания" aria-label="Требуют внимания">
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m0 3.75h.008M10.3 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.7 3.86a2 2 0 00-3.4 0z"/></svg>
-                <span data-i18n="rc_attention">Требуют внимания</span>
+                <span class="rc-attn-text" data-i18n="rc_attention">Требуют внимания</span>
                 <span class="badge badge-sm" id="rcAttnCount">0</span>
             </button>
             <button class="btn btn-sm btn-ghost hidden" id="rcMaharajasBtn" data-action="maharajas" data-i18n="rc_maharajas">Махараджи</button>
             <div class="bt-colors">
-                    <button type="button" class="btn btn-sm btn-ghost gap-1.5" aria-expanded="false" aria-controls="rcLegend"><span><i style="background:#a7dcc4"></i><i style="background:#b9c2d0"></i><i style="background:#f8cfe0"></i></span><b class="font-semibold" id="btColorsText">Цвета</b></button>
-                    <div class="bt-pop"><div class="bt-list" id="rcLegend"></div></div>
+                    <button type="button" class="btn btn-sm btn-ghost gap-1.5" aria-expanded="false" aria-controls="rcLegend" title="Цвета" aria-label="Цвета"><span><i style="background:#a7dcc4"></i><i style="background:#b9c2d0"></i><i style="background:#f8cfe0"></i></span><b class="font-semibold" id="btColorsText">Цвета</b></button>
+                    <div class="bt-pop"><div class="bt-list"><div id="rcLegend" class="flex flex-col gap-[7px]"></div>
+                        <label class="flex items-center cursor-pointer gap-2 pt-2 border-t border-base-300" id="rcCancelledToggle">
+                            <input type="checkbox" class="checkbox checkbox-xs" id="rcShowCancelled">
+                            <span data-i18n="rc_show_cancelled">Показывать отменённое</span>
+                        </label></div></div>
                 </div>
             <button class="btn btn-ghost btn-sm btn-square" data-action="fullscreen" id="rcFsBtn" title="На весь экран" aria-label="На весь экран">
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/></svg>
