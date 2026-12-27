@@ -9,8 +9,8 @@
 //   Махараджи        — строка на каждого Махараджа из справочника maharajas, у кого есть записи (мигр. 819),
 //                      и «Махараджи» без имени; один Махарадж в двух местах одновременно — ⚠;
 //   ГД 2-м / 4-м     — сколько номеров Гостевого дома свободно целиком в эту ночь. Строка раскрывается (ВГ 27.12):
-//                      внутри — кто занимает номера этого типа (группы, ретриты и их люди до/после, гости
-//                      без события); при наведении на число — расклад этой ночи;
+//                      под числами шкала занятости (ретриты, группы, гости) и полосы с именами: группы, люди
+//                      до/после ретрита, гости без события; при наведении на число — расклад этой ночи;
 //   Аренда           — по строке на арендный дом: свободные номера, когда дом взят.
 // Путь записи: Бронь → Подтверждено → «Создать ретрит» (retreats.html?from_plan=) или
 // «Забронировать места» (bookings.plan_id). Ответственный от ШРСК получает напоминание в Телеграм
@@ -23,6 +23,7 @@ const tf = (key, fallback) => { const v = Layout.t(key); return !v || v === key 
 const GUEST_HOUSE_ID = '5fd72663-f118-4be4-80d7-155fb6264af7';   // «Гостевой дом» (как в house-guard.js)
 const DW = 40;          // ширина дня, px (как --rc-dw)
 const BAR_H = 34;       // высота дорожки
+const SCALE_H = 72;     // высота шкалы занятости в раскрытой строке ГД
 const DAY = 86400000;
 
 const STYLE = {
@@ -420,10 +421,10 @@ const retreatLook = rt => {
 // (в день выезда номер уже свободен). Номера с одинаковыми датами — одной полосой
 function gdSections(c) {
     const runs = D.runs.filter(g => typeOf(g.room.capacity) === c);
-    const sec = { group: [], retreat: [], guest: [] };
+    const sec = { group: [], around: [], guest: [] };
     const joined = new Map();
     for (const g of runs) {
-        if (g.kind === 'in') continue;
+        if (g.kind === 'in') continue;   // ретрит в свои даты — на шкале занятости
         const k = [g.kind, g.owner, g.from, g.end].join('|');
         if (joined.has(k)) joined.get(k).people.push(...g.people); else joined.set(k, { ...g, people: [...g.people] });
     }
@@ -436,7 +437,7 @@ function gdSections(c) {
         if (g.kind === 'around') {
             const nights = last === g.from ? `ночь ${fmt(g.from)}` : `ночи ${fmt(g.from)}–${open ? '…' : fmt(last)}`;
             // Первым — номера: эти полосы часто всего в один-два дня
-            sec.retreat.push({ ...it, ...retreatLook(g.retreat), title: brief, meta: e([aroundTitle(g), names].filter(Boolean).join(' · ')),
+            sec.around.push({ ...it, ...retreatLook(g.retreat), title: brief, meta: e([aroundTitle(g), names].filter(Boolean).join(' · ')),
                 info: `Участники ${aroundTitle(g)}, ${nights}`, tip: `${brief} · ${aroundTitle(g)}, ${nights}\n${lines.join('\n')}` });
         } else {
             const group = g.kind === 'group';
@@ -445,31 +446,86 @@ function gdSections(c) {
                 info: `${group ? 'Бронь группы' : 'Гости без события'} в Гостевом доме: ${dates}`, tip: `${title} · ${brief} · ${dates}\n${lines.join('\n')}` });
         }
     }
-    // Ретрит в свои даты — одной полосой: «весь ГД», сколько номеров занято, и отдельно — сколько ещё нужно
-    const n = daysInYear();
-    const retreatBar = (rt, days, title, meta, cls = '') => sec.retreat.push({ key: `gd${c}|r${rt.id}${cls}`, src: 'retreat', id: rt.id,
-        s: addDays(start, days[0]), e: addDays(start, days[days.length - 1]), title, meta: e(meta), cls, ...retreatLook(rt), tip: `${title} · ${meta}` });
-    const range = nums => { const lo = Math.min(...nums), hi = Math.max(...nums); return (lo < hi ? `${lo}–` : '') + roomsWord(hi); };
-    for (const rt of D.retreats) {
-        const all = Array.from({ length: n }, (_, d) => d);
-        if (rt.occupies_guesthouse) {
-            const days = all.filter(d => { const x = addDays(start, d); return rt.start_date <= x && x <= rt.end_date; });
-            if (days.length) retreatBar(rt, days, Layout.getName(rt), 'весь ГД');
-            continue;
-        }
-        const mine = runs.filter(g => g.kind === 'in' && g.retreat.id === rt.id);
-        const cnt = new Map(), held = new Map();
-        for (const g of mine) for (let d = Math.max(0, dayIdx(g.from)); d < Math.min(n, dayIdx(g.end)); d++) cnt.set(d, (cnt.get(d) || 0) + 1);
-        D.hold.forEach((hs, d) => { const h = hs.find(h => h.c === c && h.retreat.id === rt.id); if (h) held.set(d, h.k); });
-        const asc = m => [...m.keys()].sort((a, b) => a - b);
-        if (cnt.size) retreatBar(rt, asc(cnt), Layout.getName(rt), range([...cnt.values()]));
-        if (held.size) retreatBar(rt, asc(held), Layout.getName(rt), `предварительно ${range([...held.values()])}`, 'tentative');
-    }
     return [
         { label: tf('rc_row_bookings', 'Брони групп'), items: sec.group },
-        { label: tf('rc_row_around', 'Ретриты, до и после'), items: sec.retreat },
+        { label: tf('rc_row_around', 'До и после ретрита'), items: sec.around },
         { label: tf('cost_guests_no_event', 'Гости без события'), items: sec.guest }
     ].filter(x => x.items.length);
+}
+
+// Шкала занятости под числами (ВГ 27.12): кто сколько номеров занимает в каждую ночь, снизу вверх —
+// ретриты, группы, до/после ретрита, гости без события, предварительно. Номер считается один раз,
+// поэтому столбик + свободные = всего. Дни подряд с тем же местом на шкале — один отрезок с подписью
+const KIND_ORDER = ['in', 'group', 'around', 'guest'];
+function gdScale(c) {
+    const n = daysInYear(), per = SCALE_H / D.gdCaps[c], runs = D.runs.filter(g => typeOf(g.room.capacity) === c)
+        .sort((x, y) => KIND_ORDER.indexOf(x.kind) - KIND_ORDER.indexOf(y.kind));
+    const segs = [];
+    let prev = new Map();
+    for (let d = 0; d < n; d++) {
+        const date = addDays(start, d), layers = new Map(), rooms = new Set();
+        const whole = D.retreats.find(r => r.occupies_guesthouse && r.start_date <= date && date <= r.end_date);
+        if (whole) layers.set('w' + whole.id, { k: D.gdCaps[c], whole: true, name: Layout.getName(whole), ...retreatLook(whole) });
+        else {
+            for (const g of runs) {
+                if (g.from > date || g.end <= date || rooms.has(g.room.id)) continue;
+                rooms.add(g.room.id);
+                const key = g.kind + (g.kind === 'guest' ? '' : g.kind === 'group' ? g.booking.id : g.retreat.id);
+                if (!layers.has(key)) layers.set(key, { k: 0, ...(g.kind === 'guest' ? { name: tf('cost_guests_no_event', 'Гости без события'), ...STYLE.noEvent }
+                    : g.kind === 'group' ? { name: bookingTitle(g.booking), ...STYLE.booking }
+                    : { name: g.kind === 'in' ? Layout.getName(g.retreat) : aroundTitle(g), ...retreatLook(g.retreat) }) });
+                layers.get(key).k++;
+            }
+            for (const h of D.hold[d]) if (h.c === c) layers.set('h' + h.retreat.id, { k: h.k, held: true, name: Layout.getName(h.retreat), ...retreatLook(h.retreat) });
+        }
+        const cur = new Map();
+        let y = 0;
+        for (const [key, l] of layers) {
+            const id = [key, y, l.k].join('|'), was = prev.get(id);
+            if (was) was.b = d; else segs.push(cur.set(id, { ...l, a: d, b: d, y }).get(id));
+            if (was) cur.set(id, was);
+            y += l.k;
+        }
+        prev = cur;
+    }
+    return segs.map(x => {
+        const h = x.k * per, days = x.b - x.a + 1;
+        const digits = !x.whole && h >= 12 ? `<span>${`<i>${x.k}</i>`.repeat(days)}</span>` : '';
+        const label = h >= 15 ? `<b data-name="${e(x.name)}" data-k="${x.k}" data-num="${x.whole ? '' : e((x.held ? 'предварительно ' : '') + roomsWord(x.k))}"></b>` : '';
+        return `<div class="rc-seg ${x.held ? 'held' : ''} ${x.whole ? 'whole' : ''}" data-a="${x.a}" data-b="${x.b}"
+            style="--c:${x.c};--bg:${x.bg};left:${x.a * DW}px;width:${days * DW}px;bottom:${x.y * per}px;height:${h}px;line-height:${h}px">${label}${digits}</div>`;
+    }).join('') + Array.from({ length: n }, (_, d) => `<div class="rc-hit" data-d="${d}" data-c="${c}" style="left:${d * DW}px"></div>`).join('');
+}
+
+// Подписи шкалы держатся у левого края и за свою полосу не выходят: «название · N номеров» →
+// «название · N» → только цифры по дням (ВГ 27.12: обрывков названий не бывает, число видно всегда)
+const textW = new Map();
+let measure = null;
+function textWidth(s) {
+    if (!textW.has(s)) {
+        measure ||= document.createElement('canvas').getContext('2d');
+        measure.font = `600 12px ${getComputedStyle(document.body).fontFamily}`;
+        textW.set(s, Math.ceil(measure.measureText(s).width) + 11);
+    }
+    return textW.get(s);
+}
+function fitLabels() {
+    const board = document.getElementById('rcBoard'), x = board.scrollLeft;
+    for (const b of board.querySelectorAll('.rc-seg > b')) {
+        const seg = b.parentElement, from = Math.max(x, +seg.dataset.a * DW), end = (+seg.dataset.b + 1) * DW, room = end - from;
+        if (room <= 0 || from > x + board.clientWidth) continue;
+        const { name, num, k } = b.dataset;
+        // Без числа номеров — только если рядом останется день с цифрой
+        const fits = t => room >= textWidth(t), left = t => end - Math.ceil((from + textWidth(t)) / DW) * DW;
+        let text = (num ? [`${name} · ${num}`, `${name} · ${k}`] : [name]).find(fits) || (num && left(name) >= DW ? name : '');
+        let w = text && textWidth(text);
+        // «Весь дом» — столбик высокий, название может перенестись на 2–4 строки
+        if (!text && !num && room >= DW * 2 && textWidth(name) / (room - 12) <= 2.5) { text = name; w = room; }
+        b.textContent = text;
+        b.hidden = !text;
+        // До границы дня, чтобы не закрыть полцифры
+        if (text) b.style.width = Math.ceil((from + w) / DW) * DW - from + 'px';
+    }
 }
 
 const gdLabel = c => tf(c === 2 ? 'rc_row_gd2' : 'rc_row_gd4', c === 2 ? 'ГД двухместные' : 'ГД четырёхместные');
@@ -676,13 +732,16 @@ function render() {
             cells += `<div class="rc-num ${cls} ${cross ? 'cross' : ''} ${held.length ? 'held' : ''}" data-d="${d}" data-c="${c}" style="left:${px(d)}px">${whole ? (cross ? '⚠' : 'весь') : f < 0 ? `⚠${f}` : f}</div>`;
         }
         const open = gdOpen.has(c), label = `${gdLabel(c)} (${D.gdCaps[c]})`;
-        html += line(label, cells, 34, { cls: 'sub', labelHtml: `<button type="button" class="rc-toggle" data-action="gd-toggle" data-c="${c}" aria-expanded="${open}">
+        if (open) html += '<div class="rc-gdbox">';
+        html += line(label, cells, open ? 46 : 34, { cls: 'sub', lineCls: open ? 'gdhead' : '', labelHtml: `<button type="button" class="rc-toggle" data-action="gd-toggle" data-c="${c}" aria-expanded="${open}">
             <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>${e(label)}</button>` });
+        if (open) html += line(tf('rc_gd_busy', 'Занято'), gdScale(c), SCALE_H, { cls: 'sub gdin', lineCls: 'gdin gdscale', attrs: `data-gd-in="${c}"` });
         for (const s of open ? gdSections(c) : []) {
             assignLanes(s.items);
             gdItems.push(...s.items);
             html += line(s.label, s.items.map(bar).join(''), s.items.lanes * BAR_H + 6, { cls: 'sub gdin', lineCls: 'gdin', attrs: `data-gd-in="${c}"` });
         }
+        if (open) html += '</div>';
     }
     // Аренда: одна строка, полоса на каждый непрерывный срок, когда гостиница снята (ВГ 20.11);
     // пересекающиеся сроки разных гостиниц — друг под другом
@@ -710,6 +769,7 @@ function render() {
     const board = document.getElementById('rcBoard');
     board.innerHTML = html;
     if (!document.body.classList.contains('board-fullscreen')) board.style.maxHeight = 'calc(100vh - 260px)';
+    fitLabels();
     D.items = Object.fromEntries([...rows.flatMap(r => r.items), ...gdItems].map(it => [it.key, it]));
 }
 
@@ -724,7 +784,7 @@ function renderLegend() {
     html += sw(STYLE.guru, '', tf('rc_maharajas', 'Махараджи'));
     if (perms.seePlans) html += sw(STYLE.club, '', 'Club108');
     html += `<span><span class="sw" style="--c:#dc2626;--bg:#fff;border-width:2px"></span>⚠ пересечение</span>`;
-    html += `<span class="opacity-80 basis-full">Числа в строках ГД — сколько номеров этого типа свободно целиком в эту ночь (в скобках — всего; «два плюс один» — двухместные). Жёлтый — меньше трети, красный — ни одного. Подчёркнутое число — уже за вычетом номеров, нужных ретритам (предварительно, пока их люди не стоят в шахматке); «⚠−3» — трёх не хватает. Наведите на число (на телефоне — нажмите), и будет видно, кем заняты номера в эту ночь. Нажмите на название строки ГД — она раскроется: группы, ретриты (и их участники до и после) и гости без события, полосы идут по последнюю ночь. Аренда — гостиницы, которые ШРСК снимает: полоса на срок аренды, при наведении — сколько номеров свободно.</span>`;
+    html += `<span class="opacity-80 basis-full">Числа в строках ГД — сколько номеров этого типа свободно целиком в эту ночь (в скобках — всего; «два плюс один» — двухместные). Жёлтый — меньше трети, красный — ни одного. Подчёркнутое число — уже за вычетом номеров, нужных ретритам (предварительно, пока их люди не стоят в шахматке); «⚠−3» — трёх не хватает. Наведите на число (на телефоне — нажмите), и будет видно, кем заняты номера в эту ночь. Нажмите на название строки ГД — она раскроется: шкала показывает, сколько номеров занимают ретриты, группы и гости, ниже — полосы с именами, по последнюю ночь. Аренда — гостиницы, которые ШРСК снимает: полоса на срок аренды, при наведении — сколько номеров свободно.</span>`;
     document.getElementById('rcLegend').innerHTML = html;
 }
 
@@ -1096,7 +1156,7 @@ function bindEvents() {
                 case 'maharaja-del': deleteMaharaja(btn.dataset.id); return;
             }
         }
-        const night = ev.target.closest('.rc-num[data-d]');
+        const night = ev.target.closest('[data-d]');
         if (night) { showNight(night); return; }
         const pl = ev.target.closest('[data-open-plan]');
         if (pl) { openPlan(D.plans.find(p => p.id === pl.dataset.openPlan)); return; }
@@ -1124,10 +1184,11 @@ function bindEvents() {
         }
     });
     document.addEventListener('mouseover', ev => {
-        const cell = ev.target.closest?.('.rc-num[data-d]');
+        const cell = ev.target.closest?.('[data-d]');
         if (cell) showNight(cell); else hideNight();
     });
-    document.getElementById('rcBoard').addEventListener('scroll', hideNight, { passive: true });
+    document.getElementById('rcBoard').addEventListener('scroll', () => { hideNight(); requestAnimationFrame(fitLabels); }, { passive: true });
+    document.fonts?.ready.then(() => { textW.clear(); fitLabels(); });
     document.getElementById('rcTimeline').addEventListener('click', ev => {
         const day = addDays(start, 2 + Math.round(document.getElementById('rcBoard').scrollLeft / DW));   // ?date=X открывает с X−2
         ev.currentTarget.href = `../placement/timeline.html?date=${day}`;
