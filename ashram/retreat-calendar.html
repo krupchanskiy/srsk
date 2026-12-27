@@ -19,7 +19,7 @@
     <style>
         /* Горизонтальное расписание (ВГ 20.11.2026): дни слева направо, как в шахматке; строки — дорожки */
         :root { --rc-dw: 40px; --rc-lab: 230px; }
-        .rc-board { overflow: auto; position: relative; }
+        .rc-board { overflow: auto; position: relative; max-height: calc(100vh - 260px); display: grid; grid-template-columns: max-content; align-content: start; }
         .rc-inner { position: relative; }
         .rc-line { display: flex; border-bottom: 1px solid #e5e7eb; }
         .rc-lab { position: sticky; left: 0; z-index: 12; flex: 0 0 var(--rc-lab); width: var(--rc-lab); background: #fff;
@@ -108,11 +108,28 @@
         .rc-legend span.sw { display: inline-block; width: 18px; height: 12px; vertical-align: middle; border: 1px solid var(--c); background: var(--bg); margin-right: 4px; border-radius: 2px; }
         .rc-legend span.sw.tentative { background: repeating-linear-gradient(135deg, var(--bg) 0 4px, #fff 4px 7px); border-style: dashed; }
         /* «На весь экран» — как в шахматке */
-        body.board-fullscreen > header, body.board-fullscreen > footer { display: none !important; }
+        body.board-fullscreen > header, body.board-fullscreen #rcBoard > footer { display: none !important; }
         body.board-fullscreen main { padding: 8px; max-width: none; }
         body.board-fullscreen #rcBoard { max-height: calc(100vh - 70px) !important; }
         body.board-fullscreen #rcLegend, body.board-fullscreen #rcAlerts { display: none; }
-        @media print { .rc-board { max-height: none !important; overflow: visible; } }
+        @media print { .rc-board { max-height: none !important; overflow: visible; } #rcBoard > footer { display: none; } }
+
+        /* Верх закреплён, подвал — одна строка: «Наверх» и подпись, как в шахматке (ВГ 27.12) */
+        #rcBoard > footer { position: sticky; left: 0; width: calc(100vw - 2rem); margin-top: 0; }
+        #rcBoard > footer nav, #rcBoard > footer #footerNav { display: none; }
+        #rcBoard > footer > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; column-gap: 1rem; padding-top: 2px; padding-bottom: 2px; }
+        #rcBoard > footer #footerMotto { margin-top: 0; }
+        /* Страница ровно по высоте окна, прокручивается только доска. На телефоне высоту не фиксируем */
+        @media screen and (min-width: 768px) and (min-height: 500px) {
+            body { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
+            body > header { flex-shrink: 0; }
+            main { min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+            body > main { padding-bottom: 8px; }
+            main > * { flex-shrink: 0; }
+            main > .card { flex: 0 1 auto; min-height: 0; }
+            #rcBoard, body.board-fullscreen #rcBoard { min-height: 0; max-height: none !important; }
+            #rcAttn, #rcAlerts { max-height: 25vh; overflow-y: auto; }
+        }
     </style>
 </head>
 <body class="bg-base-200 min-h-screen flex flex-col">
@@ -172,15 +189,15 @@
 
         <div class="card bg-base-100 shadow-sm">
             <div class="rc-board" id="rcBoard">
-                <div class="text-center py-10"><span class="loading loading-spinner"></span></div>
+                <div id="rcGrid"><div class="text-center py-10"><span class="loading loading-spinner"></span></div></div>
+                <!-- Подвал внутри прокрутки: виден, только когда расписание пролистали до конца (как в шахматке) -->
+                <div id="footer-placeholder"></div>
             </div>
         </div>
     </main>
 
     <!-- Расклад ночи по строке ГД -->
     <div id="rcNight" class="hidden bg-base-100 border border-base-300 rounded-lg shadow-lg px-3 py-2 text-sm"></div>
-
-    <div id="footer-placeholder"></div>
 
     <!-- Запись расписания -->
     <dialog id="planModal" class="modal">
@@ -318,6 +335,6 @@
     <script src="../js/meal-group-editor.js?v=3"></script>
     <script src="../js/booking-contact.js?v=2"></script>
     <script src="../js/group-booking.js?v=28"></script>
-    <script src="../js/pages/retreat-calendar.js?v=32"></script>
+    <script src="../js/pages/retreat-calendar.js?v=33"></script>
 </body>
 </html>

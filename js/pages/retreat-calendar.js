@@ -779,8 +779,7 @@ function render() {
     html += '</div>';
     hideNight();
     const board = document.getElementById('rcBoard');
-    board.innerHTML = html;
-    if (!document.body.classList.contains('board-fullscreen')) board.style.maxHeight = 'calc(100vh - 260px)';
+    document.getElementById('rcGrid').innerHTML = html;   // подвал — следом, последней строкой доски
     fitLabels();
     D.items = Object.fromEntries([...rows.flatMap(r => r.items), ...gdItems].map(it => [it.key, it]));
 }
@@ -1202,6 +1201,10 @@ function bindEvents() {
     document.addEventListener('focusout', ev => { if (ev.target.matches('[data-help]')) hideNight(); });
     document.getElementById('rcBoard').addEventListener('scroll', () => { hideNight(); requestAnimationFrame(fitLabels); }, { passive: true });
     document.fonts?.ready.then(() => { textW.clear(); fitLabels(); });
+    // «Наверх» в подвале доски: прокручивается сама доска, а не страница
+    document.getElementById('rcBoard').addEventListener('click', ev => {
+        if (ev.target.closest('footer button')) ev.currentTarget.scrollTo({ top: 0, behavior: 'smooth' });
+    });
     document.getElementById('rcTimeline').addEventListener('click', ev => {
         const day = addDays(start, 2 + Math.round(document.getElementById('rcBoard').scrollLeft / DW));   // ?date=X открывает с X−2
         ev.currentTarget.href = `../placement/timeline.html?date=${day}`;
@@ -1230,7 +1233,6 @@ function toggleFullscreen(btn) {
     const on = document.body.classList.toggle('board-fullscreen');
     btn.classList.toggle('btn-active', on);
     btn.title = on ? 'Обычный вид' : 'На весь экран';
-    document.getElementById('rcBoard').style.maxHeight = on ? '' : 'calc(100vh - 260px)';
 }
 
 // ---------- справочник Махараджей ----------
