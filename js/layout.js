@@ -60,6 +60,8 @@ const modules = {
             // Ресепшен — кто живёт сейчас; Размещение — кто приедет (ВГ 25.12.2026)
             { id: 'reception', items: [
                 { id: 'timeline', href: 'placement/timeline.html' },
+                // То же «Расписание» из «Управления» (ВГ 27.12)
+                { id: 'retreat_calendar', href: 'ashram/retreat-calendar.html' },
                 { id: 'prasad', href: 'reception/prasad.html' },
                 { id: 'groups', href: 'vaishnavas/groups.html' },
                 { id: 'cleaning', href: 'reception/cleaning.html' },
