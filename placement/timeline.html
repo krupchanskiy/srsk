@@ -823,6 +823,9 @@
                     <select id="monthPicker" class="select select-bordered select-sm w-auto pr-8" onchange="pickMonth(this.value)"
                             title="Перейти к месяцу"></select>
                 </div>
+                <!-- «Расписание» с того же дня, что сейчас слева (?date=X открывает с X−2) -->
+                <a class="btn btn-sm btn-ghost" href="../ashram/retreat-calendar.html" data-permission="view_retreats" data-i18n="retreat_calendar"
+                   onclick="this.href = '../ashram/retreat-calendar.html?date=' + formatDateYMD(getDateForDay(2 + Math.round(document.getElementById('tableContainer').scrollLeft / (CELL_WIDTH * 2))))">Расписание</a>
                 <button class="btn btn-sm btn-outline btn-primary" onclick="TimelineArrivals.open()" data-i18n="arr_title">Кто заезжает</button>
                 <!-- Поиск -->
                 <div class="flex items-center gap-0.5 shrink-0">
@@ -1688,7 +1691,7 @@
     <script src="../js/translit.js"></script>
     <script src="../js/auto-translate.js"></script>
     <script src="../js/date-utils.js?v=5"></script>
-    <script src="../js/layout.js?v=158"></script>
+    <script src="../js/layout.js?v=159"></script>
     <script>
     function toggleFullscreen(btn) {
         const isFS = document.body.classList.toggle('board-fullscreen');

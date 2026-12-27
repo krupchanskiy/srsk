@@ -207,6 +207,8 @@ const modules = {
             { id: 'ashram', items: [
                 { id: 'retreats', href: 'ashram/retreats.html' },
                 { id: 'retreat_calendar', href: 'ashram/retreat-calendar.html' },
+                // Та же шахматка из «Проживания» — чтобы не переключать раздел (ВГ 27.12)
+                { id: 'timeline', href: 'placement/timeline.html' },
                 { id: 'festivals', href: 'ashram/festivals.html' }
             ]},
             { id: 'dashboards', items: [

@@ -8,10 +8,9 @@
 //   Предварительно   — записи «Бронь» (tentative), только с view_retreat_plans;
 //   Махараджи        — строка на каждого Махараджа из справочника maharajas, у кого есть записи (мигр. 819),
 //                      и «Махараджи» без имени; один Махарадж в двух местах одновременно — ⚠;
-//   Гости без события — кто без ретрита занимает номера Гостевого дома и не виден в «Бронях групп» (ВГ 25.12):
-//                      полоса по ночам, чтобы было понятно, почему меняются числа строк ГД;
-//   До и после ретрита — участники, которые живут в Гостевом доме вне дат своего ретрита (ВГ 26.12);
-//   ГД 2-м / 4-м     — сколько номеров Гостевого дома свободно целиком в эту ночь;
+//   ГД 2-м / 4-м     — сколько номеров Гостевого дома свободно целиком в эту ночь. Строка раскрывается (ВГ 27.12):
+//                      внутри — кто занимает номера этого типа (группы, ретриты и их люди до/после, гости
+//                      без события); при наведении на число — расклад этой ночи;
 //   Аренда           — по строке на арендный дом: свободные номера, когда дом взят.
 // Путь записи: Бронь → Подтверждено → «Создать ретрит» (retreats.html?from_plan=) или
 // «Забронировать места» (bookings.plan_id). Ответственный от ШРСК получает напоминание в Телеграм
@@ -54,6 +53,8 @@ let editing = null;           // открытая запись (или null — 
 let maharajas = [];           // справочник почётных гостей
 let staff = [];               // кого можно назначить ответственным: сотрудники и волонтёры с входом
 let attnOpen = false;
+const GD_OPEN_KEY = 'rc_gd_open';   // раскрытые строки ГД: «2», «4» или «2,4»
+const gdOpen = new Set((localStorage.getItem(GD_OPEN_KEY) || '').split(',').filter(Boolean).map(Number));
 
 // ---------- даты ----------
 const iso = d => DateUtils.toISO(d);
@@ -185,8 +186,7 @@ async function load() {
     D = {
         holidays: hol.data, retreats: ret.data, plans: plans.data, bookings: books.data,
         gd, rent, gdCaps: caps,
-        noEvent: noEventStays(res, gdRooms, books.data),
-        around: aroundStays(res, gdRooms, books.data),
+        runs: gdRuns(res, gdRooms, books.data),
         // Только дома, взятые хотя бы на одну ночь показанного года
         hold, short,
         rentRooms: rentRooms.reduce((m, r) => { const k = Layout.getName(r.buildings); m[k] = (m[k] || 0) + 1; return m; }, {}), free: gd.map(g => Object.values(g).reduce((a, b) => a + b, 0)),
@@ -209,70 +209,47 @@ async function load() {
 // Бронь видна в Расписании сама: полосой в «Бронях групп» (от 5 мест) или внутри связанной записи
 const bookingShown = b => !b.retreat_id && (!!b.plan_id || (b.beds_count || 0) >= 5);
 
-// «Гости без события» (ВГ 25.12): кто занимает номера ГД без ретрита и нигде выше не показан.
-// Одна полоса — одна бронь, без брони — один номер; проживания впритык и внахлёст склеиваются
-function noEventStays(residents, gdRooms, bookings) {
-    const roomById = new Map(gdRooms.map(r => [r.id, r]));
-    const bookById = new Map(bookings.map(b => [b.id, b]));
-    const groups = new Map();
-    for (const r of residents) {
-        if (r.retreat_id || !roomById.has(r.room_id)) continue;
-        const b = bookById.get(r.booking_id);
-        if (b && bookingShown(b)) continue;
-        const k = b ? 'b' + b.id : 'r' + r.room_id;
-        if (!groups.has(k)) groups.set(k, []);
-        groups.get(k).push(r);
-    }
-    const out = [];
-    for (const list of groups.values()) {
-        list.sort((a, b) => a.check_in.localeCompare(b.check_in));
-        let cur = null;
-        for (const r of list) {
-            const end = r.check_out || '9999-12-31';
-            if (!cur || r.check_in > cur.end) out.push(cur = { from: r.check_in, end, people: [], booking: bookById.get(r.booking_id) });
-            else if (end > cur.end) cur.end = end;
-            cur.people.push({ ...r, name: personName(r.vaishnavas) || r.guest_name || '', room: roomById.get(r.room_id) });
-        }
-    }
-    return out;
-}
-
-// «До и после ретрита» (ВГ 26.12): ночи участников в ГД вне дат их ретрита — в даты ретрита их видно
-// по его полосе. Сначала склеиваются соседи по номеру, потом номера с одинаковыми датами — в одну полосу
-function aroundStays(residents, gdRooms, bookings) {
+// Кто занимает номера ГД: отрезки «номер — кто — с какой по какую ночь» (end — день выезда, уже свободен).
+// Из них и полосы раскрытых строк ГД, и расклад по наведению — поэтому они сходятся с числами.
+// kind: group — бронь группы, in — ретрит в свои даты, around — его люди до/после, guest — гости без события
+function gdRuns(residents, gdRooms, bookings) {
     const roomById = new Map(gdRooms.map(r => [r.id, r]));
     const bookById = new Map(bookings.map(b => [b.id, b]));
     const byRoom = new Map();
     for (const r of residents) {
-        const rt = r.retreats, b = bookById.get(r.booking_id);
-        if (!rt || !roomById.has(r.room_id) || (b && bookingShown(b))) continue;
-        const out = r.check_out || '9999-12-31', after = addDays(rt.end_date, 1);
-        const person = { ...r, name: personName(r.vaishnavas) || r.guest_name || '', room: roomById.get(r.room_id) };
-        const add = (side, from, end) => {
-            const k = [rt.id, side, r.room_id].join('|');
-            if (!byRoom.has(k)) byRoom.set(k, []);
-            byRoom.get(k).push({ retreat: rt, side, from, end, people: [person] });
+        const room = roomById.get(r.room_id);
+        if (!room) continue;
+        const rt = r.retreats, b = bookById.get(r.booking_id), out = r.check_out || '9999-12-31';
+        const person = { ...r, name: personName(r.vaishnavas) || r.guest_name || '', room };
+        const add = (kind, owner, from, end, extra) => {
+            if (end <= from) return;
+            if (!byRoom.has(room.id)) byRoom.set(room.id, []);
+            byRoom.get(room.id).push({ kind, owner, from, end, room, people: [person], ...extra });
         };
-        if (r.check_in < rt.start_date) add('before', r.check_in, out < rt.start_date ? out : rt.start_date);
-        if (out > after) add('after', r.check_in > after ? r.check_in : after, out);
+        if (b && bookingShown(b)) add('group', b.id, r.check_in, out, { booking: b });
+        else if (rt) {
+            const after = addDays(rt.end_date, 1);
+            const min = (x, y) => x < y ? x : y, max = (x, y) => x > y ? x : y;
+            add('around', rt.id + 'before', r.check_in, min(out, rt.start_date), { retreat: rt, side: 'before' });
+            add('in', rt.id, max(r.check_in, rt.start_date), min(out, after), { retreat: rt });
+            add('around', rt.id + 'after', max(r.check_in, after), out, { retreat: rt, side: 'after' });
+        } else add('guest', b ? b.id : 'p' + person.name, r.check_in, out, { booking: b });
     }
-    const groups = new Map();
+    // Соседи по номеру — один отрезок (номер один); гости без события — и из разных броней
+    const runs = [];
     for (const list of byRoom.values()) {
         list.sort((a, b) => a.from.localeCompare(b.from));
         const merged = [];
         for (const x of list) {
-            const cur = merged[merged.length - 1];
-            if (!cur || x.from > cur.end) { merged.push(x); continue; }
+            const cur = merged.findLast(m => m.kind === x.kind
+                && (m.owner === x.owner ? x.from <= m.end : x.kind === 'guest' && x.from < m.end));
+            if (!cur) { merged.push(x); continue; }
             if (x.end > cur.end) cur.end = x.end;
             cur.people.push(...x.people);
         }
-        for (const x of merged) {
-            const k = [x.retreat.id, x.side, x.from, x.end].join('|');
-            if (groups.has(k)) groups.get(k).people.push(...x.people); else groups.set(k, x);
-        }
+        runs.push(...merged);
     }
-    // Проживания грузятся с запасом: отрезки, которые кончились до показанных дней, не нужны
-    return [...groups.values()].filter(g => g.end > yearStart() && g.from <= yearEnd());
+    return runs.filter(g => g.end > yearStart() && g.from <= yearEnd());
 }
 
 // Запись расписания (группа/ретрит, не отменена, без своего ретрита) на днях ретрита «весь ГД»
@@ -416,53 +393,142 @@ function buildRows() {
         out.push({ key: 'gp' + id, label: maharajaName(id), col: 'guru', maharaja: id, items: guruRows.get(id) || [], groupTop: false });
     if (perms.seePlans) out.push({ key: 'club', label: tf('rc_row_club', 'Club108'), col: 'club', items: rows.club });
     if (rows.notes.length) out.push({ key: 'notes', label: tf('rc_row_notes', 'Заметки'), col: 'note', items: rows.notes });
-    out.push({ key: 'noEvent', label: tf('cost_guests_no_event', 'Гости без события'), readonly: true, items: noEventItems() });
-    if (D.around.length) out.push({ key: 'around', label: tf('rc_row_around', 'До и после ретрита'), readonly: true, items: aroundItems() });
     for (const r of out) assignLanes(r.items);
     return out;
 }
 
-// Номера полосы: «№7 (2х)» или «2х — 3, 4х — 1», и построчно — кто где живёт
+// Номера полосы: «№7» или «3 номера», и построчно — кто где живёт
 function roomsInfo(people) {
     const rooms = [...new Map(people.map(p => [p.room.id, p.room])).values()]
         .sort((a, b) => String(a.number).localeCompare(String(b.number), 'ru', { numeric: true }));
     return {
-        brief: rooms.length === 1 ? `№${rooms[0].number} (${typeOf(rooms[0].capacity)}х)`
-            : [2, 4].map(c => [c, rooms.filter(r => typeOf(r.capacity) === c).length]).filter(x => x[1]).map(([c, k]) => `${c}х — ${k}`).join(', '),
-        lines: rooms.map(r => `№${r.number} (${typeOf(r.capacity)}х): ` + people.filter(p => p.room.id === r.id)
+        brief: rooms.length === 1 ? `№${rooms[0].number}` : roomsWord(rooms.length),
+        lines: rooms.map(r => `№${r.number}: ` + people.filter(p => p.room.id === r.id)
             .map(p => `${p.name || 'без имени'}, ${fmt(p.check_in)}–${p.check_out ? fmt(p.check_out) : '…'}`).join('; '))
     };
 }
 
-// Полоса — по последнюю НОЧЬ (в день выезда номер уже свободен), чтобы сходилась с числами строк ГД под ней
-function noEventItems() {
-    return D.noEvent.map(g => {
-        const names = [...new Set(g.people.map(p => p.name).filter(Boolean))];
-        const title = (g.people.length > 1 && g.booking?.name) || names.join(', ') || g.booking?.name || g.booking?.contact_name || 'Без имени';
-        const open = g.end === '9999-12-31';
-        const last = open ? yearEnd() : g.end > g.from ? addDays(g.end, -1) : g.from;
+const namesOf = people => [...new Set(people.map(p => p.name).filter(Boolean))].join(', ');
+const bookingTitle = b => b?.name || b?.contact_name || '';
+const aroundTitle = g => `${g.side === 'before' ? 'до' : 'после'} «${Layout.getName(g.retreat)}»`;
+const retreatLook = rt => {
+    const c = Utils.isValidColor?.(rt.color) ? rt.color : '#10b981';
+    return rt.is_internal ? STYLE.internal : { c, bg: hexBg(c) };
+};
+
+// Раскрытая строка ГД (ВГ 27.12): полосы только номеров этого типа, по последнюю НОЧЬ
+// (в день выезда номер уже свободен). Номера с одинаковыми датами — одной полосой
+function gdSections(c) {
+    const runs = D.runs.filter(g => typeOf(g.room.capacity) === c);
+    const sec = { group: [], retreat: [], guest: [] };
+    const joined = new Map();
+    for (const g of runs) {
+        if (g.kind === 'in') continue;
+        const k = [g.kind, g.owner, g.from, g.end].join('|');
+        if (joined.has(k)) joined.get(k).people.push(...g.people); else joined.set(k, { ...g, people: [...g.people] });
+    }
+    for (const [k, g] of joined) {
+        const open = g.end === '9999-12-31', last = open ? yearEnd() : addDays(g.end, -1);
         const { brief, lines } = roomsInfo(g.people);
-        return { key: 'n' + g.people[0].id, src: 'noEvent', id: g.people[0].id, s: g.from, e: last, title, cls: '', ...STYLE.noEvent,
-            until: open ? null : g.end, lines,
-            meta: e(brief),
-            tip: `${title} · заезд ${fmt(g.from)}, выезд ${open ? 'не указан' : fmt(g.end)}\n${lines.join('\n')}` };
-    });
+        const names = namesOf(g.people);
+        const dates = `заезд ${fmt(g.from)}, выезд ${open ? 'не указан' : fmt(g.end)}`;
+        const it = { key: `gd${c}|${k}`, src: 'stay', id: g.people[0].id, s: g.from, e: last, cls: '', lines };
+        if (g.kind === 'around') {
+            const nights = last === g.from ? `ночь ${fmt(g.from)}` : `ночи ${fmt(g.from)}–${open ? '…' : fmt(last)}`;
+            // Первым — номера: эти полосы часто всего в один-два дня
+            sec.retreat.push({ ...it, ...retreatLook(g.retreat), title: brief, meta: e([aroundTitle(g), names].filter(Boolean).join(' · ')),
+                info: `Участники ${aroundTitle(g)}, ${nights}`, tip: `${brief} · ${aroundTitle(g)}, ${nights}\n${lines.join('\n')}` });
+        } else {
+            const group = g.kind === 'group';
+            const title = (group ? bookingTitle(g.booking) : (g.people.length > 1 && g.booking?.name) || names || bookingTitle(g.booking)) || 'Без имени';
+            sec[g.kind].push({ ...it, ...(group ? STYLE.booking : STYLE.noEvent), title, meta: e(brief),
+                info: `${group ? 'Бронь группы' : 'Гости без события'} в Гостевом доме: ${dates}`, tip: `${title} · ${brief} · ${dates}\n${lines.join('\n')}` });
+        }
+    }
+    // Ретрит в свои даты — одной полосой: «весь ГД», сколько номеров занято, и отдельно — сколько ещё нужно
+    const n = daysInYear();
+    const retreatBar = (rt, days, title, meta, cls = '') => sec.retreat.push({ key: `gd${c}|r${rt.id}${cls}`, src: 'retreat', id: rt.id,
+        s: addDays(start, days[0]), e: addDays(start, days[days.length - 1]), title, meta: e(meta), cls, ...retreatLook(rt), tip: `${title} · ${meta}` });
+    const range = nums => { const lo = Math.min(...nums), hi = Math.max(...nums); return (lo < hi ? `${lo}–` : '') + roomsWord(hi); };
+    for (const rt of D.retreats) {
+        const all = Array.from({ length: n }, (_, d) => d);
+        if (rt.occupies_guesthouse) {
+            const days = all.filter(d => { const x = addDays(start, d); return rt.start_date <= x && x <= rt.end_date; });
+            if (days.length) retreatBar(rt, days, Layout.getName(rt), 'весь ГД');
+            continue;
+        }
+        const mine = runs.filter(g => g.kind === 'in' && g.retreat.id === rt.id);
+        const cnt = new Map(), held = new Map();
+        for (const g of mine) for (let d = Math.max(0, dayIdx(g.from)); d < Math.min(n, dayIdx(g.end)); d++) cnt.set(d, (cnt.get(d) || 0) + 1);
+        D.hold.forEach((hs, d) => { const h = hs.find(h => h.c === c && h.retreat.id === rt.id); if (h) held.set(d, h.k); });
+        const asc = m => [...m.keys()].sort((a, b) => a - b);
+        if (cnt.size) retreatBar(rt, asc(cnt), Layout.getName(rt), range([...cnt.values()]));
+        if (held.size) retreatBar(rt, asc(held), Layout.getName(rt), `предварительно ${range([...held.values()])}`, 'tentative');
+    }
+    return [
+        { label: tf('rc_row_bookings', 'Брони групп'), items: sec.group },
+        { label: tf('rc_row_around', 'Ретриты, до и после'), items: sec.retreat },
+        { label: tf('cost_guests_no_event', 'Гости без события'), items: sec.guest }
+    ].filter(x => x.items.length);
 }
 
-// Цвет — как у полосы самого ретрита; первым — номера: полосы часто всего в один-два дня
-function aroundItems() {
-    return D.around.map(g => {
-        const { brief, lines } = roomsInfo(g.people);
-        const rt = g.retreat, c = Utils.isValidColor?.(rt.color) ? rt.color : '#10b981';
-        const where = `${g.side === 'before' ? 'до' : 'после'} «${Layout.getName(rt)}»`;
-        const names = [...new Set(g.people.map(p => p.name).filter(Boolean))].join(', ');
-        const last = g.end === '9999-12-31' ? yearEnd() : addDays(g.end, -1);
-        const nights = last === g.from ? `ночь ${fmt(g.from)}` : `ночи ${fmt(g.from)}–${g.end === '9999-12-31' ? '…' : fmt(last)}`;
-        return { key: ['a', rt.id, g.side, g.from, g.end].join('_'), src: 'around', id: g.people[0].id, s: g.from, e: last,
-            title: brief, meta: e([where, names].filter(Boolean).join(' · ')), cls: '',
-            ...(rt.is_internal ? STYLE.internal : { c, bg: hexBg(c) }), lines,
-            info: `Участники ${where}, ${nights}`, tip: `${brief} · ${where}, ${nights}\n${lines.join('\n')}` };
-    });
+const gdLabel = c => tf(c === 2 ? 'rc_row_gd2' : 'rc_row_gd4', c === 2 ? 'ГД двухместные' : 'ГД четырёхместные');
+
+// Расклад одной ночи: кем и какие номера этого типа заняты. Занято + свободно = всего
+function gdNight(d, c) {
+    const date = addDays(start, d), dt = DateUtils.parseDate(date), all = D.gdCaps[c], f = D.gd[d][c] || 0;
+    const byRoom = new Map();   // номер → подписи (в одном номере могут быть и участник, и гость)
+    for (const g of D.runs) {
+        if (typeOf(g.room.capacity) !== c || g.from > date || g.end <= date) continue;
+        const here = g.people.filter(p => p.check_in <= date && (!p.check_out || p.check_out > date));
+        const label = g.kind === 'group' ? bookingTitle(g.booking) : g.kind === 'in' ? `«${Layout.getName(g.retreat)}»`
+            : g.kind === 'around' ? aroundTitle(g) : namesOf(here) || bookingTitle(g.booking);
+        if (!byRoom.has(g.room.number)) byRoom.set(g.room.number, new Set());
+        byRoom.get(g.room.number).add(label || 'Без имени');
+    }
+    const byWho = new Map();
+    for (const [num, labels] of byRoom) {
+        const k = [...labels].join(' + ');
+        byWho.set(k, [...(byWho.get(k) || []), num]);
+    }
+    const list = [...byWho].sort((a, b) => b[1].length - a[1].length).map(([who, nums]) => `<div>${e(who)} — ${nums.length > 3 ? roomsWord(nums.length)
+        : e(nums.sort((a, b) => String(a).localeCompare(String(b), 'ru', { numeric: true })).map(x => '№' + x).join(', '))}</div>`).join('');
+    const whole = D.retreats.find(r => r.occupies_guesthouse && r.start_date <= date && date <= r.end_date);
+    const held = D.hold[d].filter(h => h.c === c), cross = D.crossNights.get(d);
+    const night = dt.toLocaleDateString({ ru: 'ru-RU', en: 'en-GB', hi: 'hi-IN' }[Layout.currentLang] || 'ru-RU', { day: 'numeric', month: 'long' });
+    return `<div class="font-semibold">${e(night)}, ${e(gdLabel(c))}: ${whole ? `весь Гостевой дом — «${e(Layout.getName(whole))}»` : `свободно ${Math.max(0, f)} из ${all}`}</div>`
+        + (byRoom.size ? `<div class="mt-1">${whole ? 'В шахматке занято' : 'Занято'} ${byRoom.size}:</div>${list}` : '')
+        + (held.length ? `<div class="mt-1">Предварительно под ретриты:</div>` + held.map(h => `<div>«${e(Layout.getName(h.retreat))}» — ${roomsWord(h.k)}</div>`).join('') : '')
+        + (!whole && f < 0 ? `<div class="text-error font-semibold">⚠ Не хватает: ${-f}</div>` : '')
+        + (cross ? `<div class="text-error mt-1">⚠ ${cross.map(o => e(`№${o.room} ${o.who || ''} — «${Layout.getName(o.retreat)}»`)).join('; ')}</div>` : '');
+}
+
+// Окошко расклада: наведение мышью, на телефоне — нажатие
+function showNight(cell) {
+    const pop = document.getElementById('rcNight');
+    pop.innerHTML = gdNight(+cell.dataset.d, +cell.dataset.c);
+    pop.classList.remove('hidden');
+    const r = cell.getBoundingClientRect(), h = pop.offsetHeight, w = pop.offsetWidth;
+    pop.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+    pop.style.top = (r.top - h - 6 >= 8 ? r.top - h - 6 : Math.max(8, Math.min(r.bottom + 6, innerHeight - h - 8))) + 'px';
+}
+const hideNight = () => document.getElementById('rcNight').classList.add('hidden');
+
+function toggleGd(c) {
+    if (!gdOpen.delete(c)) gdOpen.add(c);
+    localStorage.setItem(GD_OPEN_KEY, [...gdOpen].join(','));
+    const board = document.getElementById('rcBoard'), top = board.scrollTop, left = board.scrollLeft;
+    render();
+    board.scrollTop = top; board.scrollLeft = left;
+    const btn = board.querySelector(`[data-action="gd-toggle"][data-c="${c}"]`);
+    btn.focus({ preventScroll: true });
+    // Строки ГД внизу доски — раскрытое подтягиваем в видимую часть
+    if (!gdOpen.has(c)) return;
+    const row = btn.closest('.rc-line'), subs = board.querySelectorAll(`[data-gd-in="${c}"]`);
+    if (!subs.length) return;
+    const box = board.getBoundingClientRect(), head = board.querySelector('.rc-head').offsetHeight;
+    const over = subs[subs.length - 1].getBoundingClientRect().bottom - box.bottom + 16;
+    if (over > 0) board.scrollTop += Math.min(over, row.getBoundingClientRect().top - box.top - head);
 }
 
 // Дорожки: пересекающиеся полосы — друг под другом (как в шахматке); строка растёт по числу дорожек
@@ -555,7 +621,7 @@ function render() {
         if (we || isToday || m1) shade += `<div class="rc-shade ${isToday ? 'today' : we ? 'we' : ''} ${m1 ? 'm1' : ''}" style="left:${px(d)}px;width:${DW}px"></div>`;
     }
 
-    const bar = it => `<div class="rc-bar ${it.cls} ${it.conflict ? 'conflict' : ''}" data-open="${it.key}"
+    const bar = it => `<div class="rc-bar ${it.cls} ${it.conflict ? 'conflict' : ''}" data-open="${e(it.key)}"
         style="--c:${it.c};--bg:${it.bg};left:${px(it.a) + 1}px;width:${(it.b - it.a + 1) * DW - 2}px;top:${it.lane * BAR_H + 3}px"
         title="${e(it.tip || `${it.title} · ${fmt(it.s)}–${fmt(it.e)}`)}"><span><b>${e(it.title)}</b>${it.meta ? ' · ' + it.meta : ''}</span></div>`;
     const line = (label, inner, h, opts = {}) => `<div class="rc-line ${opts.lineCls || ''}" ${opts.attrs || ''}>
@@ -590,11 +656,12 @@ function render() {
             ? `<div><div class="font-semibold" style="font-size:15px">${e(tf('rc_maharajas', 'Махараджи'))}</div><div class="text-sm">${e(r.label)}</div></div>` : '';
         html += line(r.label, r.items.map(bar).join(''), h, {
             labelHtml, cls: r.cls || 'group', lineCls: r.key === 'tentative' ? 'tent' : '',
-            trackAttrs: r.readonly ? '' : `${editable} data-col="${r.col}" data-maharaja="${r.maharaja ?? ''}"`
+            trackAttrs: `${editable} data-col="${r.col}" data-maharaja="${r.maharaja ?? ''}"`
         });
     }
 
     // Гостевой дом: свободные номера целиком по типам; «весь ГД» — ретрит занимает дом; ⚠ — пересечение
+    const gdItems = [];
     const wholeHouse = D.retreats.filter(r => r.occupies_guesthouse);
     for (const c of [2, 4]) {
         if (!D.gdCaps[c]) continue;
@@ -606,14 +673,16 @@ function render() {
             const cross = D.crossNights.get(d);
             const held = D.hold[d].filter(h => h.c === c);
             const cls = whole ? 'whole' : f <= 0 ? 'no' : f / all < 0.3 ? 'lo' : 'ok';
-            const tip = whole ? `Ретрит «${Layout.getName(whole)}» — весь Гостевой дом`
-                : `${capName(c)} свободно целиком: ${Math.max(0, f)} из ${all}` + (held.length
-                    ? `\nПредварительно под ретриты: ${held.map(h => `«${Layout.getName(h.retreat)}» — ${h.k}`).join(', ')}`
-                      + (f < 0 ? `\n⚠ Не хватает: ${-f}` : '') : '');
-            const crossTip = cross ? '\n⚠ ' + cross.map(o => `№${o.room} ${o.who || ''} — «${Layout.getName(o.retreat)}»`).join('; ') : '';
-            cells += `<div class="rc-num ${cls} ${cross ? 'cross' : ''} ${held.length ? 'held' : ''}" style="left:${px(d)}px" title="${e(tip + crossTip)}">${whole ? (cross ? '⚠' : 'весь') : f < 0 ? `⚠${f}` : f}</div>`;
+            cells += `<div class="rc-num ${cls} ${cross ? 'cross' : ''} ${held.length ? 'held' : ''}" data-d="${d}" data-c="${c}" style="left:${px(d)}px">${whole ? (cross ? '⚠' : 'весь') : f < 0 ? `⚠${f}` : f}</div>`;
         }
-        html += line(tf(c === 2 ? 'rc_row_gd2' : 'rc_row_gd4', c === 2 ? 'ГД двухместные' : 'ГД четырёхместные') + ` (${D.gdCaps[c]})`, cells, 34, { cls: 'sub' });
+        const open = gdOpen.has(c), label = `${gdLabel(c)} (${D.gdCaps[c]})`;
+        html += line(label, cells, 34, { cls: 'sub', labelHtml: `<button type="button" class="rc-toggle" data-action="gd-toggle" data-c="${c}" aria-expanded="${open}">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>${e(label)}</button>` });
+        for (const s of open ? gdSections(c) : []) {
+            assignLanes(s.items);
+            gdItems.push(...s.items);
+            html += line(s.label, s.items.map(bar).join(''), s.items.lanes * BAR_H + 6, { cls: 'sub gdin', lineCls: 'gdin', attrs: `data-gd-in="${c}"` });
+        }
     }
     // Аренда: одна строка, полоса на каждый непрерывный срок, когда гостиница снята (ВГ 20.11);
     // пересекающиеся сроки разных гостиниц — друг под другом
@@ -637,10 +706,11 @@ function render() {
         html += line(tf('rc_row_rent', 'Аренда'), rentBars.map(bar).join(''), rentBars.lanes * BAR_H + 6, { cls: 'group' });
     }
     html += '</div>';
+    hideNight();
     const board = document.getElementById('rcBoard');
     board.innerHTML = html;
     if (!document.body.classList.contains('board-fullscreen')) board.style.maxHeight = 'calc(100vh - 260px)';
-    D.items = Object.fromEntries(rows.flatMap(r => r.items).map(it => [it.key, it]));
+    D.items = Object.fromEntries([...rows.flatMap(r => r.items), ...gdItems].map(it => [it.key, it]));
 }
 
 function renderLegend() {
@@ -654,7 +724,7 @@ function renderLegend() {
     html += sw(STYLE.guru, '', tf('rc_maharajas', 'Махараджи'));
     if (perms.seePlans) html += sw(STYLE.club, '', 'Club108');
     html += `<span><span class="sw" style="--c:#dc2626;--bg:#fff;border-width:2px"></span>⚠ пересечение</span>`;
-    html += `<span class="opacity-80 basis-full">Числа в строках ГД — сколько номеров этого типа свободно целиком в эту ночь (в скобках — всего; «два плюс один» — двухместные). Жёлтый — меньше трети, красный — ни одного. Подчёркнутое число — уже за вычетом номеров, нужных ретритам (предварительно, пока их люди не стоят в шахматке); «⚠−3» — трёх не хватает. «Гости без события» — кто живёт в Гостевом доме не на ретрите и не в брони группы: полоса идёт по последнюю ночь, поэтому под ней номеров меньше. «До и после ретрита» — участники, которые живут в Гостевом доме вне дат своего ретрита (цвет — как у ретрита). Аренда — гостиницы, которые ШРСК снимает: полоса на срок аренды, при наведении — сколько номеров свободно.</span>`;
+    html += `<span class="opacity-80 basis-full">Числа в строках ГД — сколько номеров этого типа свободно целиком в эту ночь (в скобках — всего; «два плюс один» — двухместные). Жёлтый — меньше трети, красный — ни одного. Подчёркнутое число — уже за вычетом номеров, нужных ретритам (предварительно, пока их люди не стоят в шахматке); «⚠−3» — трёх не хватает. Наведите на число (на телефоне — нажмите), и будет видно, кем заняты номера в эту ночь. Нажмите на название строки ГД — она раскроется: группы, ретриты (и их участники до и после) и гости без события, полосы идут по последнюю ночь. Аренда — гостиницы, которые ШРСК снимает: полоса на срок аренды, при наведении — сколько номеров свободно.</span>`;
     document.getElementById('rcLegend').innerHTML = html;
 }
 
@@ -877,8 +947,8 @@ function openInfo(it) {
                 ${[2, 4].filter(c => r[`rooms_${c}_needed`]).map(c => `<p class="pl-4">${c}х — ${roomsWord(r[`rooms_${c}_needed`])}</p>`).join('')}` : ''}
             <div class="modal-action"><a class="btn btn-sm" href="../placement/timeline.html?date=${r.start_date}">Шахматка</a>
             ${window.currentUser?.is_superuser ? `<a class="btn btn-sm btn-primary" href="retreats.html?retreat=${encodeURIComponent(r.id)}">${e(tf('rc_open_retreat', 'Открыть ретрит'))}</a>` : ''}</div>`;
-    } else if (it.src === 'noEvent' || it.src === 'around') {
-        html = `<p>${it.info ? e(it.info) : `Гости без события в Гостевом доме: заезд ${fmt(it.s)}, выезд ${it.until ? fmt(it.until) : 'не указан'}`}</p>
+    } else if (it.src === 'stay') {
+        html = `<p>${e(it.info)}</p>
             ${it.lines.map(l => `<p class="text-sm mt-1">${e(l)}</p>`).join('')}
             <div class="modal-action"><a class="btn btn-sm btn-primary" href="../placement/timeline.html?resident=${encodeURIComponent(it.id)}&date=${it.s}">Шахматка</a></div>`;
     } else {
@@ -1018,6 +1088,7 @@ function bindEvents() {
                 case 'book-places': bookPlaces(); return;
                 case 'link-retreat': linkRetreat(); return;
                 case 'create-retreat': location.href = `retreats.html?from_plan=${encodeURIComponent(editing.id)}`; return;
+                case 'gd-toggle': toggleGd(+btn.dataset.c); return;
                 case 'attention': attnOpen = !attnOpen; renderAttention(); return;
                 case 'fullscreen': toggleFullscreen(btn); return;
                 case 'maharajas': openMaharajas(); return;
@@ -1025,6 +1096,8 @@ function bindEvents() {
                 case 'maharaja-del': deleteMaharaja(btn.dataset.id); return;
             }
         }
+        const night = ev.target.closest('.rc-num[data-d]');
+        if (night) { showNight(night); return; }
         const pl = ev.target.closest('[data-open-plan]');
         if (pl) { openPlan(D.plans.find(p => p.id === pl.dataset.openPlan)); return; }
         const seg = ev.target.closest('[data-open]');
@@ -1049,6 +1122,15 @@ function bindEvents() {
                 maharaja_id: col === 'guru' ? (empty.dataset.maharaja || '') : ''
             });
         }
+    });
+    document.addEventListener('mouseover', ev => {
+        const cell = ev.target.closest?.('.rc-num[data-d]');
+        if (cell) showNight(cell); else hideNight();
+    });
+    document.getElementById('rcBoard').addEventListener('scroll', hideNight, { passive: true });
+    document.getElementById('rcTimeline').addEventListener('click', ev => {
+        const day = addDays(start, 2 + Math.round(document.getElementById('rcBoard').scrollLeft / DW));   // ?date=X открывает с X−2
+        ev.currentTarget.href = `../placement/timeline.html?date=${day}`;
     });
     document.getElementById('rcShowCancelled').addEventListener('change', () => { render(); });
     document.getElementById('rcMonth').addEventListener('change', ev => goTo(ev.target.value));
@@ -1155,6 +1237,9 @@ async function init() {
     RetreatSelect.setSource(() => D.retreats, { noneLabel: () => '— выберите —' });
     bindEvents();
     resetStart();
+    // ?date=<день> — открыть с этой даты (кнопка «Расписание» в шахматке)
+    const from = new URLSearchParams(location.search).get('date');
+    if (/^\d{4}-\d{2}-\d{2}$/.test(from || '') && !isNaN(DateUtils.parseDate(from))) start = addDays(from, -2);
     Layout.showLoader?.();
     await Promise.all([loadMaharajas(), loadStaff()]);
     await reload(false);
