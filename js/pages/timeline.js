@@ -1160,6 +1160,7 @@ function showCheckinForm() {
         document.getElementById('checkinRetreat').dataset.touched = '1';
     }
     toggleCheckinDept();
+    setWholeRoomRow('checkin');
     document.getElementById('checkinSubmit').textContent = isSelf ? tf('timeline_self_add', 'Добавить') : t('timeline_checkin');
 }
 
@@ -1259,6 +1260,15 @@ function showBookingForm() {
     }
     toggleBookingStaffFields();
     setBookingEditMode(false);
+    setWholeRoomRow('booking');
+}
+
+// «Номер целиком» в форме: только у места в номере, не у доп. кровати мероприятия
+function setWholeRoomRow(prefix, checked = false) {
+    const show = !!modalContext?.roomId && !modalContext.extraBed;
+    document.getElementById(prefix + 'WholeRoomRow').classList.toggle('hidden', !show);
+    document.getElementById(prefix + 'Form').whole_room.checked = show && checked;
+    refreshStayForm(prefix);
 }
 
 // ===== Департамент и служение в брони (ТЗ 01.10, п. 5; ВГ 02.10) =====
@@ -1428,7 +1438,8 @@ function refreshStayForm(prefix) {
     const nights = from && to && to >= from
         ? Math.round((DateUtils.parseDate(to) - DateUtils.parseDate(from)) / 86400000) : null;
     form.querySelector('.sf-total').textContent = `${tf('timeline_group_people', 'Людей')}: ${n}`
-        + (nights === null ? '' : ` · ${tf('timeline_nights', 'ночей')}: ${nights}`);
+        + (nights === null ? '' : ` · ${tf('timeline_nights', 'ночей')}: ${nights}`)
+        + (form.whole_room.checked ? ` · ${tf('timeline_whole_room_short', 'номер целиком')}` : '');
 }
 ['booking', 'checkin'].forEach(prefix => {
     const form = document.getElementById(prefix + 'Form');
@@ -1578,6 +1589,7 @@ async function openBookingEdit() {
         editResidentId: res.id, editRes: res };
     showBookingForm();
     setBookingEditMode(true, !!res.arrived_at);
+    setWholeRoomRow('booking', !!res.whole_room);
 
     const form = document.getElementById('bookingForm');
     document.getElementById('bookingLocation').textContent = location;
@@ -1707,6 +1719,10 @@ async function saveBookingEdit(form) {
     if (!res.booking_id) place.notes = form.notes.value.trim() || null;
     if (!res.booking_id && form.contact_phone.value.trim()) place.guest_phone = form.contact_phone.value.trim();
 
+    // «Номер целиком» — у всех людей брони в номере. Снимаем до новых дат, ставим после
+    const wholeRoom = form.whole_room.checked;
+    if (res.whole_room && !wholeRoom && !(await applyWholeRoom(res, false))) return;
+
     const { error } = await Layout.db.from('residents').update(place).eq('id', res.id);
     if (error) { Layout.handleError(error, tf('timeline_edit_booking', 'Изменить бронь')); return; }
     await saveBookingKids([res.id]);
@@ -1740,6 +1756,7 @@ async function saveBookingEdit(form) {
         }).eq('id', res.booking_id);
         if (bError) Layout.handleError(bError, tf('timeline_edit_booking', 'Изменить бронь'));
     }
+    if (wholeRoom && !res.whole_room) await applyWholeRoom({ ...res, ...place }, true, typedName);
 
     await offerRetreatOnAdjacent(vaishnavaId, checkIn, checkOut, retreatId);
     warnOutsideRetreat(retreatId, checkIn, checkOut);
@@ -2840,6 +2857,7 @@ async function saveCheckin(e) {
         // Место на временной доп. кровати мероприятия (854)
         ...(modalContext.extraBed ? { extra_bed: true } : {})
     };
+    const wholeRoom = form.whole_room.checked;
 
     // Проверка: должен быть либо вайшнав из БД, либо имя нового гостя
     // У мероприятия «без списка имён» (853) место заселяется без имени
@@ -2858,6 +2876,12 @@ async function saveCheckin(e) {
     const chosenIds = [data.vaishnava_id, ...extraPeople.map(p => p.id)].filter(Boolean);
     if (new Set(chosenIds).size !== chosenIds.length) {
         Layout.showNotification(tf('timeline_person_twice', 'Один и тот же человек выбран дважды'), 'error');
+        return;
+    }
+    // «Номер целиком» на нескольких людей — это одна бронь (база иначе видит «чужих»), а у брони есть выезд
+    const wholeTogether = wholeRoom && extraPeople.length > 0;
+    if (wholeTogether && !data.check_out) {
+        Layout.showNotification(tf('timeline_whole_room_needs_checkout', 'Номер целиком на несколько человек: укажите дату выезда'), 'error');
         return;
     }
     // Ночи ретрита «весь Гостевой дом» — осознанное подтверждение (668)
@@ -2885,16 +2909,34 @@ async function saveCheckin(e) {
     let error;
 
     if (modalContext.isConversion && modalContext.residentId) {
+        // «Номер целиком» — у всех людей брони в номере. Снимаем до новых дат, ставим после
+        const res = modalContext.residentRes;
+        if (res.whole_room && !wholeRoom && !(await applyWholeRoom(res, false))) return;
         // Конвертация брони в заселение — обновляем существующую запись
         const result = await Layout.db
             .from('residents')
             .update(data)
             .eq('id', modalContext.residentId);
         error = result.error;
+        if (!error && wholeRoom && !res.whole_room) await applyWholeRoom({ ...res, ...data }, true, document.getElementById('checkinVaishnavSearch').value.trim());
     } else {
         // Новое заселение (и ещё люди, если добавлены)
-        const result = await Layout.db.from('residents').insert([data, ...extraRows]);
+        const rows = [data, ...extraRows];
+        let wholeBookingId = null;
+        if (wholeTogether) {
+            const first = document.getElementById('checkinVaishnavSearch').value.trim() || '—';
+            const { data: bk, error: bErr } = await Layout.db.from('bookings').insert({
+                name: first, contact_name: first, retreat_id: data.retreat_id, notes: data.notes,
+                check_in: data.check_in, check_out: data.check_out, beds_count: rows.length, status: 'confirmed'
+            }).select('id').single();
+            if (bErr) { Layout.handleError(bErr, Layout.t('checkin_error')); return; }
+            wholeBookingId = bk.id;
+        }
+        const result = await Layout.db.from('residents').insert(rows.map(r => ({ ...r, whole_room: wholeRoom,
+            ...(wholeBookingId ? { booking_id: wholeBookingId } : {}) })));
         error = result.error;
+        // Места не встали — пустую бронь этого же сохранения убираем
+        if (error && wholeBookingId) await Layout.db.from('bookings').delete().eq('id', wholeBookingId);
     }
 
     if (error) {
@@ -3071,6 +3113,8 @@ async function saveBooking(e) {
             kitchen_note: i === 0 ? kitchenNote : null,
             // Доп. кровать мероприятия (854) — одна на номер: первое место брони
             ...(modalContext.extraBed && i === 0 ? { extra_bed: true } : {}),
+            // Одноместное расселение (724): отметка у всех мест брони
+            whole_room: form.whole_room.checked,
             // Без номера — живёт вне ашрама, только питание (окно «Начислить группе» не берёт ночи)
             has_housing: !!modalContext.roomId,
             // В номере «питается?» уточняют при заселении; без номера бронь и есть питание
@@ -4133,9 +4177,18 @@ async function setResidentDepartment(sel) {
 // а оплата делит все места номера на них (мигр. 726). Подселение потом не даст база (724)
 async function setResidentWholeRoom(box) {
     if (!currentResident || !canEditTimeline()) return;
-    const res = currentResident.rawData;
-    const value = box.checked;
     box.disabled = true;
+    const ok = await applyWholeRoom(currentResident.rawData, box.checked, currentResident.name);
+    box.disabled = false;
+    if (!ok) { box.checked = !box.checked; return; }
+    Layout.showNotification(tf('saved', 'Сохранено'), 'success');
+    await loadTimelineData();
+    renderTable();
+    loadStayAlerts();
+}
+
+// Записать «номер целиком»; false — не вышло или отказались объединять с соседями
+async function applyWholeRoom(res, value, name) {
     // Без брони: соседи по номеру с теми же датами (семья/друзья) объединяются в одну бронь —
     // иначе база видит «чужих», а цена номера делится только на одного
     let mateIds = [];
@@ -4144,7 +4197,7 @@ async function setResidentWholeRoom(box) {
             .select('id, guest_name, vaishnavas(first_name, last_name, spiritual_name)')
             .eq('room_id', res.room_id).is('booking_id', null).neq('status', 'cancelled')
             .neq('id', res.id).eq('check_in', res.check_in).eq('check_out', res.check_out);
-        if (mErr) { box.disabled = false; box.checked = false; Layout.handleError(mErr, tf('timeline_whole_room', 'Номер целиком (без подселения)')); return; }
+        if (mErr) { Layout.handleError(mErr, tf('timeline_whole_room', 'Номер целиком (без подселения)')); return false; }
         if (mates?.length) {
             const nameOf = r => r.vaishnavas
                 ? (r.vaishnavas.spiritual_name || `${r.vaishnavas.first_name || ''} ${r.vaishnavas.last_name || ''}`.trim())
@@ -4152,14 +4205,14 @@ async function setResidentWholeRoom(box) {
             const names = mates.map(nameOf).join(', ');
             if (!confirm(tf('timeline_whole_room_join', 'В номере в те же даты живут: {names}. Объединить всех в одну бронь «номер целиком»? Цена номера разделится на {n}.')
                 .replace('{names}', names).replace('{n}', mates.length + 1))) {
-                box.disabled = false; box.checked = false; return;
+                return false;
             }
             mateIds = mates.map(m => m.id);
         }
     }
     let error;
     if (mateIds.length) {
-        const first = currentResident.name || res.guest_name || '—';
+        const first = name || res.guest_name || '—';
         const { data: bk, error: bErr } = await Layout.db.from('bookings').insert({
             name: first, contact_name: first, retreat_id: res.retreat_id || null,
             check_in: res.check_in, check_out: res.check_out, beds_count: mateIds.length + 1, status: 'confirmed'
@@ -4173,20 +4226,15 @@ async function setResidentWholeRoom(box) {
         }
     } else {
         let q = Layout.db.from('residents').update({ whole_room: value }).eq('room_id', res.room_id);
-        q = res.booking_id ? q.eq('booking_id', res.booking_id) : q.eq('id', currentResident.id);
+        q = res.booking_id ? q.eq('booking_id', res.booking_id) : q.eq('id', res.id);
         ({ error } = await q);
     }
-    box.disabled = false;
     if (error) {
-        box.checked = !value;
         Layout.handleError(error, tf('timeline_whole_room', 'Номер целиком (без подселения)'));
-        return;
+        return false;
     }
     res.whole_room = value;
-    Layout.showNotification(tf('saved', 'Сохранено'), 'success');
-    await loadTimelineData();
-    renderTable();
-    loadStayAlerts();
+    return true;
 }
 
 async function setResidentRetreat(sel) {
@@ -5636,6 +5684,7 @@ async function convertToCheckin() {
     modalContext = {
         roomId: res.room_id,
         residentId: currentResident.id,
+        residentRes: res,
         isConversion: true,
         bookingRetreatId: res.retreat_id || null
     };
@@ -5687,6 +5736,7 @@ async function convertToCheckin() {
     if (notes) document.querySelector('#checkinForm [name="notes"]').value = notes;
     const hint = document.getElementById('checkinRetreatHint');
     if (hint && res.retreat_id) hint.textContent = tf('timeline_retreat_from_booking', 'из брони');
+    setWholeRoomRow('checkin', !!res.whole_room);
 
     document.getElementById('actionModal').showModal();
 }

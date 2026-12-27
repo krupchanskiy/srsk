@@ -1071,6 +1071,12 @@
                         <div id="checkinExtraPeople"></div>
                     </div>
                     <button type="button" id="checkinAddPerson" class="btn btn-sm btn-outline mt-2 hidden" onclick="addCheckinPersonRow()">+ ещё человек</button>
+                    <!-- Одноместное расселение (724): остальные места номера закрыты; у «без номера» и доп. кровати скрыто -->
+                    <label class="flex flex-wrap items-center gap-x-2 mt-3 text-sm cursor-pointer" id="checkinWholeRoomRow">
+                        <input type="checkbox" name="whole_room" class="checkbox checkbox-sm" />
+                        <span class="font-medium" data-i18n="timeline_whole_room">Номер целиком (без подселения)</span>
+                        <span class="text-xs opacity-70" data-i18n="timeline_whole_room_hint">Остальные места номера на эти даты будут закрыты</span>
+                    </label>
 
                     <div class="sf-title" data-i18n="timeline_meal">Питание</div>
                     <div class="sf-panel">
@@ -1212,6 +1218,12 @@
                         </label>
                     </div>
                     <div id="bookingSelfHint" class="text-xs opacity-70 mt-1 hidden">Места без номера: имена можно не вписывать сейчас — они вписываются в места по мере появления, у каждого места свои даты. Кухня считает места с даты заезда.</div>
+                    <!-- Одноместное расселение (724): остальные места номера закрыты; у «без номера» и доп. кровати скрыто -->
+                    <label class="flex flex-wrap items-center gap-x-2 mt-3 text-sm cursor-pointer" id="bookingWholeRoomRow">
+                        <input type="checkbox" name="whole_room" class="checkbox checkbox-sm" />
+                        <span class="font-medium" data-i18n="timeline_whole_room">Номер целиком (без подселения)</span>
+                        <span class="text-xs opacity-70" data-i18n="timeline_whole_room_hint">Остальные места номера на эти даты будут закрыты</span>
+                    </label>
                     <!-- Дети без кровати — «+1» к месту (мигр. 650); добавить и убрать — только здесь,
                          в окне брони они только видны (ВГ 08.10) -->
                     <div id="bookingKids"></div>
@@ -1731,7 +1743,7 @@
     <script src="../js/group-booking.js?v=29"></script>
     <script src="../js/resident-delete-guard.js?v=1"></script>
     <script src="../js/timeline-arrivals.js?v=2"></script>
-    <script src="../js/pages/timeline.js?v=164"></script>
+    <script src="../js/pages/timeline.js?v=165"></script>
 
 </body>
 </html>
