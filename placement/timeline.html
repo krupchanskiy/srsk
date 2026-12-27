@@ -825,7 +825,7 @@
                             title="Перейти к месяцу"></select>
                 </div>
                 <!-- Кнопка перехода, на телефоне — сразу после названия; «Расписание» — с того же дня, что сейчас слева (?date=X открывает с X−2) -->
-                <a class="bt-switch btn btn-sm btn-outline btn-primary" href="../ashram/retreat-calendar.html" data-i18n="retreat_calendar" data-permission="view_retreats"
+                <a class="bt-switch btn btn-sm btn-outline" href="../ashram/retreat-calendar.html" data-i18n="retreat_calendar" data-permission="view_retreats"
                        onclick="this.href = '../ashram/retreat-calendar.html?date=' + formatDateYMD(getDateForDay(2 + Math.round(document.getElementById('tableContainer').scrollLeft / (CELL_WIDTH * 2))))">Расписание</a>
                 <button class="btn btn-sm btn-outline btn-primary" onclick="TimelineArrivals.open()" data-i18n="arr_title">Кто заезжает</button>
                 <!-- Поиск -->
