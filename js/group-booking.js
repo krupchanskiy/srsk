@@ -149,9 +149,10 @@ function ensureDialog() {
                         <span id="gbMoreSum" class="flex-1 min-w-0 truncate text-right text-sm text-gray-600"></span>
                     </summary>
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 px-3 pb-3">
+                    <div class="font-semibold text-sm sm:col-span-3">${e(tf('booking_guest_contact', 'Контакт гостя'))}</div>
                     <label class="form-control">
                         <span class="label-text font-medium mb-1">${e(tf('booking_contact_name', 'Контактное лицо'))}</span>
-                        <input id="gbContactName" class="input input-bordered input-sm w-full" />
+                        <input id="gbContactName" class="input input-bordered input-sm w-full" placeholder="${e(tf('booking_guest_contact_ph', 'Гость или кто за него договаривается'))}" />
                     </label>
                     <label class="form-control">
                         <span class="label-text font-medium mb-1">${e(tf('booking_contact_phone', 'Телефон'))}</span>
@@ -160,6 +161,15 @@ function ensureDialog() {
                     <label class="form-control">
                         <span class="label-text font-medium mb-1">Telegram</span>
                         <input id="gbContactTelegram" class="input input-bordered input-sm w-full" />
+                    </label>
+                    <div class="font-semibold text-sm sm:col-span-3 mt-1">${e(tf('booking_handled_title', 'Кто договаривался от нас'))}</div>
+                    <label class="form-control">
+                        <span class="label-text font-medium mb-1">${e(tf('booking_handled_who', 'Кто'))}</span>
+                        <select id="gbHandledBy" class="select select-bordered select-sm w-full"></select>
+                    </label>
+                    <label class="form-control">
+                        <span class="label-text font-medium mb-1">${e(tf('booking_via', 'Где общались'))}</span>
+                        <select id="gbContactVia" class="select select-bordered select-sm w-full"></select>
                     </label>
                     <label class="form-control sm:col-span-3">
                         <span class="label-text font-medium mb-1">${e(tf('booking_notes', 'Примечания'))}</span>
@@ -605,10 +615,23 @@ function seatTotals() {
     return { inRooms, self, total: inRooms + self };
 }
 
+// «Человек или семья», контакт не вписан — это сам гость: телефон и телеграм из его карточки
+function ownContactCard() {
+    if (S.mode !== 'person') return null;
+    const p = S.persons?.[0], name = $('gbContactName').value.trim();
+    return p?.vid && (!name || name === p.name.trim()) ? S.people?.find(v => v.id === p.vid) : null;
+}
+
 // Свёрнутый контакт и дни прасада — строкой, без раскрытия
 function renderSummaries() {
-    $('gbMoreSum').textContent = ['gbContactName', 'gbContactPhone', 'gbContactTelegram', 'gbNotes']
-        .map(id => $(id).value.trim()).filter(Boolean).join(' · ') || tf('timeline_not_filled', 'не заполнено');
+    const val = id => $(id).value.trim();
+    const handled = BookingContact.handledText($('gbHandledBy'), $('gbContactVia'));
+    const card = ownContactCard();
+    const noContact = !val('gbContactPhone') && !val('gbContactTelegram') && !S.contactEmail && !S.booking?.contact_email
+        && !card?.phone && !card?.telegram;
+    $('gbMoreSum').textContent = [noContact && '⚠ ' + tf('booking_no_guest_contact', 'Нет контакта гостя'),
+        val('gbContactName'), val('gbContactPhone'), val('gbContactTelegram'),
+        handled && `${tf('booking_handled_by', 'Договаривался')}: ${handled}`, val('gbNotes')].filter(Boolean).join(' · ');
     const from = $('gbIn').value, to = $('gbOut').value;
     const hidden = $('gbMeals').classList.contains('hidden') || !from || !($('gbBreakfast').checked || $('gbLunch').checked);
     $('gbMealDates').classList.toggle('hidden', hidden);
@@ -1265,6 +1288,7 @@ async function open(opts = {}) {
         $('gbContactName').value = b.contact_name || '';
         $('gbContactPhone').value = b.contact_phone || '';
         $('gbContactTelegram').value = b.contact_telegram || '';
+        BookingContact.fill($('gbHandledBy'), $('gbContactVia'), { by: b.handled_by, via: b.contact_via }).then(renderSummaries);
         $('gbNotes').value = b.notes || '';
         $('gbIn').value = b.check_in;
         $('gbOut').value = b.check_out;
@@ -1272,6 +1296,7 @@ async function open(opts = {}) {
         S.datesTouched = true;
         fillRetreats(b.retreat_id || '');
     } else {
+        BookingContact.fill($('gbHandledBy'), $('gbContactVia')).then(renderSummaries);
         $('gbIn').value = opts.checkIn || '';
         $('gbOut').value = opts.checkOut || '';
         if (opts.selfCount) S.picks[SELF] = opts.selfCount;
@@ -1329,6 +1354,8 @@ async function save() {
         contact_name: $('gbContactName').value.trim() || title,
         contact_phone: $('gbContactPhone').value.trim() || null,
         contact_telegram: $('gbContactTelegram').value.trim() || null,
+        handled_by: $('gbHandledBy').value || null,
+        contact_via: $('gbContactVia').value || null,
         retreat_id: retreatId,
         notes: $('gbNotes').value.trim() || null
     };
@@ -1378,11 +1405,14 @@ async function savePerson() {
     S.picks = { [roomId]: people.length };
     S.assign = people.map(p => ({ ...p, name: p.name.trim(), key: roomId, in: from, out: to }));
     const first = people[0].name.trim();
+    const card = ownContactCard();
     const head = {
         name: first,
         contact_name: $('gbContactName').value.trim() || first,
-        contact_phone: $('gbContactPhone').value.trim() || null,
-        contact_telegram: $('gbContactTelegram').value.trim() || null,
+        contact_phone: $('gbContactPhone').value.trim() || card?.phone || null,
+        contact_telegram: $('gbContactTelegram').value.trim() || card?.telegram || null,
+        handled_by: $('gbHandledBy').value || null,
+        contact_via: $('gbContactVia').value || null,
         retreat_id: retreatId,
         notes: $('gbNotes').value.trim() || null
     };

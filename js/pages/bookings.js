@@ -139,7 +139,7 @@ async function loadAllBookings() {
 
 async function loadBookingDetails(bookingId) {
     const { data } = await Layout.db.rpc('get_booking_details', { booking_uuid: bookingId });
-    return data?.[0] || null;
+    return data?.[0] ? { ...data[0], ...(await BookingContact.load(bookingId)) } : null;
 }
 
 // ==================== VIEW ====================
@@ -440,7 +440,11 @@ async function openBookingModal(bookingId) {
                 <div class="font-medium">${e(details.contact_name)}</div>
                 ${details.contact_phone ? `
                     <div class="opacity-60">${t('booking_contact_phone')}</div>
-                    <div>${e(details.contact_phone)}</div>
+                    <div>${BookingContact.phoneHtml(details.contact_phone)}</div>
+                ` : ''}
+                ${details.contact_telegram ? `
+                    <div class="opacity-60">Telegram</div>
+                    <div>${BookingContact.telegramHtml(details.contact_telegram)}</div>
                 ` : ''}
                 ${details.contact_email ? `
                     <div class="opacity-60">${t('booking_contact_email')}</div>
@@ -449,6 +453,10 @@ async function openBookingModal(bookingId) {
                 ${details.contact_country ? `
                     <div class="opacity-60">${t('booking_contact_country')}</div>
                     <div>${e(details.contact_country)}</div>
+                ` : ''}
+                ${details.handled_name || details.contact_via ? `
+                    <div class="opacity-60">${e(BookingContact.tr('booking_handled_by', 'Договаривался'))}</div>
+                    <div>${[e(details.handled_name), details.contact_via && BookingContact.viaHtml(details.contact_via, details.contact_phone, details.contact_telegram)].filter(Boolean).join(' · ')}</div>
                 ` : ''}
             </div>
         </div>

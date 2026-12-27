@@ -222,7 +222,7 @@ async function loadTimelineData() {
             .select(`*,
                 resident_categories(id, slug, name_ru, name_en, name_hi, color),
                 vaishnavas(id, first_name, last_name, spiritual_name, service, citizenship),
-                bookings(id, name, contact_name, contact_phone, contact_telegram, notes),
+                bookings(id, name, contact_name, contact_phone, contact_telegram, contact_email, handled_by, contact_via, notes),
                 resident_children(id, vaishnava_id, guest_name, birth_date,
                     vaishnavas(id, first_name, last_name, spiritual_name, birth_date))`)
             .in('status', ['confirmed', 'checked_out', 'booked'])
@@ -1232,6 +1232,9 @@ function showBookingForm() {
     if (bookingCatSel) { delete bookingCatSel.dataset.touched; delete bookingCatSel.dataset.auto; }
     resetBookingRetreatAuto();
     clearBookingVaishnavSelection();
+    document.getElementById('bookingHandled').classList.remove('hidden');
+    BookingContact.fill(document.getElementById('bookingHandledBy'), document.getElementById('bookingContactVia'))
+        .then(() => refreshStayForm('booking'));
     const extraPeople = document.getElementById('bookingExtraPeople');
     if (extraPeople) extraPeople.innerHTML = '';
     resetBookingKids();
@@ -1409,6 +1412,13 @@ function refreshStayForm(prefix) {
     const more = prefix === 'booking'
         ? [form.contact_name.value, form.contact_phone.value, form.contact_telegram.value, form.name.value, form.notes.value]
         : [form.notes.value];
+    if (prefix === 'booking' && !document.getElementById('bookingHandled').classList.contains('hidden')) {
+        const handled = BookingContact.handledText(form.handled_by, form.contact_via);
+        if (handled) more.splice(3, 0, `${tf('booking_handled_by', 'Договаривался')}: ${handled}`);
+        const card = vaishnavas.find(v => v.id === form.vaishnava_id.value);
+        if (!form.contact_phone.value.trim() && !form.contact_telegram.value.trim() && !cardHasContact(card))
+            more.unshift('⚠ ' + tf('booking_no_guest_contact', 'Нет контакта гостя'));
+    }
     form.querySelector('.sf-more-sum').textContent = more.map(v => v.trim()).filter(Boolean).join(' · ') || tf('timeline_not_filled', 'не заполнено');
 
     // Мест может быть больше, чем вписанных людей — считаем места
@@ -1579,6 +1589,9 @@ async function openBookingEdit() {
     form.contact_telegram.value = res.bookings?.contact_telegram || '';
     // Контакт обязателен только у брони: у проживания без брони его негде хранить
     document.getElementById('bookingContactName').required = !!res.booking_id;
+    document.getElementById('bookingHandled').classList.toggle('hidden', !res.booking_id);
+    BookingContact.fill(form.handled_by, form.contact_via, { by: res.bookings?.handled_by || null, via: res.bookings?.contact_via })
+        .then(() => refreshStayForm('booking'));
     document.getElementById('bookingDateIn').value = res.check_in || '';
     document.getElementById('bookingDateOut').value = res.check_out || '';
     ArrivalTime.fromPlace(document.getElementById('bookingArrivalTime'), document.getElementById('bookingDepartureTime'), res);
@@ -1719,6 +1732,8 @@ async function saveBookingEdit(form) {
             contact_name: form.contact_name.value.trim() || null,
             contact_phone: form.contact_phone.value.trim() || null,
             contact_telegram: form.contact_telegram.value.trim() || null,
+            handled_by: form.handled_by.value || null,
+            contact_via: form.contact_via.value || null,
             notes: form.notes.value.trim() || null,
             retreat_id: retreatId
         }).eq('id', res.booking_id);
@@ -2287,9 +2302,7 @@ function searchBookingVaishnavas(query) {
 function onBookingVaishnavInput(value) {
     const idEl = document.getElementById('bookingVaishnavId');
     if (idEl.value) {
-        const contact = document.getElementById('bookingForm').contact_name;
-        const prev = vaishnavas.find(v => v.id === idEl.value);
-        if (prev && contact.value === getVaishnavName(prev)) contact.value = '';
+        dropOwnContact(vaishnavas.find(v => v.id === idEl.value));
         idEl.value = '';
     }
     searchBookingVaishnavas(value);
@@ -2310,9 +2323,15 @@ function selectBookingVaishnava(id) {
     document.getElementById('bookingVaishnavSearch').value = name;
     document.getElementById('bookingVaishnavaSuggestions').classList.add('hidden');
     document.getElementById('clearBookingVaishnava').classList.remove('hidden');
-    // Контакт по умолчанию — сам гость
+    // Контакт по умолчанию — сам гость, с телефоном и телеграмом из карточки
     const form = document.getElementById('bookingForm');
-    if (form && !form.contact_name.value.trim()) form.contact_name.value = name;
+    if (form && !form.contact_name.value.trim()) {
+        form.contact_name.value = name;
+        if (v && !modalContext?.editResidentId) {
+            if (!form.contact_phone.value.trim()) form.contact_phone.value = v.phone || '';
+            if (!form.contact_telegram.value.trim()) form.contact_telegram.value = v.telegram || v.telegram_username || '';
+        }
+    }
     // Департамент — из карточки человека (одна база команды, ВГ 08.10); выбранный вручную не перебиваем
     toggleBookingStaffFields();
     suggestBookingRetreat();
@@ -2366,6 +2385,7 @@ function clearBookingVaishnavSelection() {
     const idEl = document.getElementById('bookingVaishnavId');
     const searchEl = document.getElementById('bookingVaishnavSearch');
     const clearBtn = document.getElementById('clearBookingVaishnava');
+    if (idEl?.value) dropOwnContact(vaishnavas.find(v => v.id === idEl.value));
     if (idEl) idEl.value = '';
     if (searchEl) searchEl.value = '';
     if (clearBtn) clearBtn.classList.add('hidden');
@@ -2675,6 +2695,17 @@ function setPrasadByGroup(mealGroup, form, checks, note, mealTypeSel) {
         ? `Питание отдельно от проживания: кухня считает по заявке «${e(mealGroup.name)}» в <a class="link link-primary" href="../vaishnavas/groups.html" target="_blank">«Питании по заявке»</a>. Лишний едок — добавьте его в числа заявки.`
         : '';
     refreshStayForm(form.id.replace('Form', ''));
+}
+
+const cardHasContact = v => !!(v && (v.phone || v.telegram || v.telegram_username));
+
+// Гостя сняли или заменили — его контакт из брони тоже убираем
+function dropOwnContact(prev) {
+    const form = document.getElementById('bookingForm');
+    if (!prev || form.contact_name.value !== getVaishnavName(prev)) return;
+    form.contact_name.value = '';
+    if (form.contact_phone.value === (prev.phone || '')) form.contact_phone.value = '';
+    if (form.contact_telegram.value === (prev.telegram || prev.telegram_username || '')) form.contact_telegram.value = '';
 }
 
 // Контактное лицо: из справочника — телефон и телеграм из карточки; иначе просто имя
@@ -2988,6 +3019,8 @@ async function saveBooking(e) {
         contact_name: form.contact_name.value,
         contact_phone: form.contact_phone.value || null,
         contact_telegram: form.contact_telegram.value.trim() || null,
+        handled_by: form.handled_by.value || null,
+        contact_via: form.contact_via.value || null,
         check_in: bookingCheckIn,
         check_out: bookingCheckOut,
         beds_count: bedsCount,
@@ -3443,10 +3476,30 @@ function openResidentModal(guestData, buildingName, roomName) {
                 <span class="font-medium">${e(res.bookings.name)}</span>
             </div>`;
         }
-        if (res.bookings.contact_name) {
-            infoHtml += `<div class="flex justify-between py-1 border-b">
-                <span class="text-gray-500">${t('timeline_contact')}:</span>
-                <span class="font-medium">${e(res.bookings.contact_name)}</span>
+        const b = res.bookings;
+        const card = vaishnavas.find(v => v.id === res.vaishnava_id);
+        // Контакт — сам гость, а в брони телефона нет: берём из его карточки
+        const own = card && b.contact_name === getVaishnavName(card) ? card : null;
+        const phone = b.contact_phone || own?.phone;
+        const tg = b.contact_telegram || own?.telegram || own?.telegram_username;
+        const contact = [e(b.contact_name || ''), phone && BookingContact.phoneHtml(phone),
+            tg && BookingContact.telegramHtml(tg), b.contact_email && e(b.contact_email)].filter(Boolean).join(' · ');
+        const noContact = res.status !== 'checked_out' && !phone && !tg && !b.contact_email
+            && !res.guest_phone && !res.guest_telegram && !res.guest_email && !cardHasContact(card);
+        if (contact || noContact) {
+            infoHtml += `<div class="flex justify-between gap-3 py-1 border-b">
+                <span class="text-gray-500 shrink-0">${e(tf('booking_guest_contact', 'Контакт гостя'))}:</span>
+                <span class="font-medium text-right">${contact}${noContact
+                    ? ` <span class="text-warning whitespace-nowrap">⚠ ${e(tf('booking_no_guest_contact', 'Нет контакта гостя'))}</span>` : ''}</span>
+            </div>`;
+        }
+        if (b.handled_by || b.contact_via) {
+            const who = vaishnavas.find(v => v.id === b.handled_by);
+            infoHtml += `<div class="flex justify-between gap-3 py-1 border-b">
+                <span class="text-gray-500 shrink-0">${e(tf('booking_handled_by', 'Договаривался'))}:</span>
+                <span class="font-medium text-right">${[
+                    who && `<a class="link" href="../vaishnavas/person.html?id=${who.id}">${e(getVaishnavName(who))}</a>`,
+                    b.contact_via && BookingContact.viaHtml(b.contact_via, phone, tg)].filter(Boolean).join(' · ')}</span>
             </div>`;
         }
         // Примечание брони (ТЗ 01.10, п. 6): пишется в форме брони, а раньше не было видно нигде
@@ -4266,7 +4319,8 @@ const HIST_FIELDS_RU = { room: 'номер', check_in: 'заезд', check_out: 
     departure_time: 'время выезда', checked_in: 'заселён', checkin_undone: 'заселение отменено', status: 'статус',
     category: 'категория', retreat: 'ретрит', person: 'гость', booking: 'бронь', whole_room: 'номер целиком',
     extra_bed: 'доп. кровать', has_meals: 'питание', notes: 'примечание', booking_name: 'название брони',
-    contact_name: 'контакт', contact_phone: 'телефон контакта', booking_notes: 'примечание брони' };
+    contact_name: 'контакт', contact_phone: 'телефон контакта', booking_notes: 'примечание брони',
+    handled_by: 'кто договаривался', contact_via: 'где общались' };
 const histShortName = n => (n || '').trim()
     .replace(/[\s,]+((деви|дэви|devi)\s+(даси|dasi)|д\.?\s*д\.?|даса|даси|дас|д\.?|dasa|dasi|das|d\.?\s*d\.?|прабху|prabhu)$/i, '').trim();
 async function loadResidentHistory(res) {
@@ -4299,6 +4353,7 @@ async function loadResidentHistory(res) {
         if (v === true) return tf('timeline_hist_yes', 'да');
         if (v === false) return tf('timeline_hist_no', 'нет');
         if (f === 'check_in' || f === 'check_out') return String(v).split('-').reverse().join('.');
+        if (f === 'contact_via') return BookingContact.viaLabel(v) || String(v);
         if (f === 'status') return tf(`timeline_hist_st_${v}`, { confirmed: 'бронь', checked_out: 'выселен', cancelled: 'отменено' }[v] || v);
         return String(v);
     };

@@ -1118,7 +1118,7 @@
             <!-- Экран 3: Форма бронирования -->
             <div id="bookingScreen" class="hidden">
                 <div class="sf-top">
-                    <button class="btn btn-ghost btn-sm btn-circle" onclick="showActionScreen()">←</button>
+                    <button class="btn btn-ghost btn-sm btn-circle" onclick="bookingBack()">←</button>
                     <h3 class="font-bold text-lg" id="bookingTitle" data-i18n="timeline_booking_title">Бронирование</h3>
                     <div class="sf-place" id="bookingLocation"></div>
                 </div>
@@ -1245,14 +1245,16 @@
                     <details class="sf-more" id="bookingMore">
                         <summary><span data-i18n="timeline_contact_and_notes">Контакт, название, примечания</span><span class="sf-more-sum"></span><svg class="sf-chev w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg></summary>
                         <div class="sf-more-body">
-                            <!-- Контакт: у группы подставляется из ретрита (ВГ 08.10); можно выбрать человека
-                                 из справочника — телефон и телеграм возьмутся из карточки -->
-                            <div class="grid grid-cols-2 gap-3">
+                            <!-- Контакт гостя: он сам или кто за него договаривается. У группы подставляется из ретрита
+                                 (ВГ 08.10); из справочника — телефон и телеграм возьмутся из карточки -->
+                            <div class="font-semibold text-sm mb-2" data-i18n="booking_guest_contact">Контакт гостя</div>
+                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                                 <div>
                                     <label class="sf-label" for="bookingContactName" data-i18n="booking_contact_name">Контактное лицо</label>
                                     <div class="relative">
                                         <input type="hidden" id="bookingContactId" />
                                         <input type="text" name="contact_name" id="bookingContactName" class="input input-bordered input-sm w-full" required
+                                               placeholder="Гость или кто за него договаривается" data-i18n-placeholder="booking_guest_contact_ph"
                                                autocomplete="off" oninput="searchBookingContact(this.value)" />
                                         <div id="bookingContactSuggestions" class="hidden absolute z-50 w-full bg-base-100 shadow-lg rounded-lg mt-1 max-h-48 overflow-y-auto border"></div>
                                     </div>
@@ -1265,10 +1267,24 @@
                                     <label class="sf-label">Телеграм</label>
                                     <input type="text" name="contact_telegram" class="input input-bordered input-sm w-full" placeholder="@username" />
                                 </div>
-                                <div>
-                                    <label class="sf-label" for="bookingName" data-i18n="booking_name">Название брони</label>
-                                    <input type="text" name="name" id="bookingName" oninput="this.dataset.manual='1'" class="input input-bordered input-sm w-full" placeholder="Например: Группа из Москвы" data-i18n-placeholder="booking_name_placeholder" />
+                            </div>
+                            <!-- Наш человек и где общались (997); у проживания без брони хранить негде — скрыто -->
+                            <div id="bookingHandled" class="mt-4">
+                                <div class="font-semibold text-sm mb-2" data-i18n="booking_handled_title">Кто договаривался от нас</div>
+                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div>
+                                        <label class="sf-label" for="bookingHandledBy" data-i18n="booking_handled_who">Кто</label>
+                                        <select name="handled_by" id="bookingHandledBy" class="select select-bordered select-sm w-full"></select>
+                                    </div>
+                                    <div>
+                                        <label class="sf-label" for="bookingContactVia" data-i18n="booking_via">Где общались</label>
+                                        <select name="contact_via" id="bookingContactVia" class="select select-bordered select-sm w-full"></select>
+                                    </div>
                                 </div>
+                            </div>
+                            <div class="mt-4">
+                                <label class="sf-label" for="bookingName" data-i18n="booking_name">Название брони</label>
+                                <input type="text" name="name" id="bookingName" oninput="this.dataset.manual='1'" class="input input-bordered input-sm w-full" placeholder="Например: Группа из Москвы" data-i18n-placeholder="booking_name_placeholder" />
                             </div>
                             <div class="mt-3">
                                 <label class="sf-label" data-i18n="timeline_notes">Примечания</label>
@@ -1279,7 +1295,7 @@
 
                     <div class="sf-foot">
                         <div class="sf-total"></div>
-                        <button type="button" class="btn btn-ghost btn-sm" id="bookingBack" onclick="bookingBack()" data-i18n="back">Назад</button>
+                        <button type="button" class="btn btn-ghost btn-sm" onclick="bookingBack()" data-i18n="back">Назад</button>
                         <button type="submit" class="btn btn-info btn-sm" id="bookingSubmit" onclick="fillBookingContact()" data-i18n="add_booking">Забронировать</button>
                     </div>
                 </form>
@@ -1706,10 +1722,11 @@
     <script src="../js/meal-group-editor.js?v=3"></script>
     <script src="../js/house-guard.js?v=5"></script>
     <script src="../js/arrival-time.js?v=3"></script>
-    <script src="../js/group-booking.js?v=26"></script>
+    <script src="../js/booking-contact.js?v=1"></script>
+    <script src="../js/group-booking.js?v=27"></script>
     <script src="../js/resident-delete-guard.js?v=1"></script>
     <script src="../js/timeline-arrivals.js?v=2"></script>
-    <script src="../js/pages/timeline.js?v=160"></script>
+    <script src="../js/pages/timeline.js?v=161"></script>
 
 </body>
 </html>
