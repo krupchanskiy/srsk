@@ -267,7 +267,7 @@ async function loadRefs() {
     const [b, r, rt, fe, cat] = await Promise.all([
         Layout.db.from('buildings').select('id, name_ru, name_en, name_hi, is_temporary, sort_order, available_from, available_until, building_rental_periods(date_from, date_to)')
             .eq('is_active', true).order('sort_order'),
-        Layout.db.from('rooms').select('id, number, floor, building_id, capacity, status, room_types(slug)').eq('is_active', true),
+        Layout.db.from('rooms').select('id, number, floor, building_id, capacity, status, repair_until, room_types(slug)').eq('is_active', true),
         Layout.db.from('retreats')
             .select('id, name_ru, name_en, name_hi, start_date, end_date, is_external, contact_vaishnava_id')
             .order('start_date'),
@@ -280,7 +280,8 @@ async function loadRefs() {
     // Порядок как в шахматке: сначала наши постоянные здания (Гостевой дом первым), потом временные
     S.buildings = (b.data || []).sort((x, y) => (x.is_temporary ? 1 : 0) - (y.is_temporary ? 1 : 0)
         || (x.sort_order || 0) - (y.sort_order || 0));
-    // Консервация и ремонт — статус «на сейчас», к заезду номер откроют: показываем с пометкой (ВГ 26.12)
+    // Консервация — номер откроют к заезду: бронируется, с пометкой (ВГ 26.12).
+    // Ремонт — до срока не предлагаем, со срока — как обычный (ВГ 27.12, RoomRepair)
     S.rooms = (r.data || []).sort((a, c) => (a.floor || 0) - (c.floor || 0)
             || String(a.number).localeCompare(String(c.number), 'ru', { numeric: true }));
     S.retreats = (rt.data || []).map(x => ({ ...x, fact_end: factEnd.get(x.id) || x.end_date }));
@@ -369,6 +370,8 @@ async function loadOccupancy() {
 
 function roomState(room) {
     const cap = room.capacity || 1;
+    // Места этой же брони, стоящие в номере, ремонт не отбирает — их переселяют вручную
+    if (RoomRepair.closed(room, $('gbIn').value) && !(S.booking && S.origPicks?.[room.id])) return { cap, free: 0, kind: 'repair', peak: 0, extraBed: false };
     const o = S.occ.get(room.id) || { peak: 0, adjacent: false };
     const free = Math.max(0, cap - o.peak);
     const kind = o.peak >= cap ? 'busy' : o.peak > 0 ? 'partial' : o.adjacent ? 'adjacent' : 'free';
@@ -525,9 +528,9 @@ async function onDatesChanged(fromRetreat) {
 }
 
 // ---------- номера ----------
-// Пометка «на консервации» / «на ремонте» — слова как в шахматке
+// Пометка «на консервации» / «на ремонте до …» — слова как в шахматке
 const closedLabel = room => room.status === 'mothballed' ? tf('timeline_room_st_label_mothballed', 'на консервации')
-    : room.status === 'maintenance' ? tf('timeline_room_st_label_maintenance', 'на ремонте') : '';
+    : RoomRepair.label(room);
 
 function setPick(roomId, n) {
     const room = S.rooms.find(r => r.id === roomId);
@@ -568,14 +571,16 @@ function renderRooms() {
         const rooms = S.rooms.filter(r => r.building_id === b.id);
         if (!rooms.length) return '';
         let freeBeds = 0, picked = 0;
+        const inRepair = [];
         const cards = rooms.map(room => {
             const st = roomState(room);
             const p = S.picks[room.id] || 0;
-            if (room.status !== 'maintenance') freeBeds += st.free;
+            if (st.kind === 'repair' && !p && !minFor(room.id)) { inRepair.push(room); return ''; }
+            freeBeds += st.free;
             picked += p;
             const min = minFor(room.id);
             const max = Math.max(st.free, min);
-            const sub = st.kind === 'busy' ? tf('timeline_room_overlap', 'занят')
+            const sub = st.kind === 'repair' ? '' : st.kind === 'busy' ? tf('timeline_room_overlap', 'занят')
                 : st.extraBed && st.free === 1 ? tf('timeline_room_extra_only', 'осталась только доп. кровать')
                 : st.kind === 'partial' ? `${tf('timeline_room_busy_of', 'занято')} ${st.peak} ${tf('booking_of', 'из')} ${st.cap}`
                 : st.kind === 'adjacent' ? tf('timeline_room_adjacent', 'в стык')
@@ -599,7 +604,7 @@ function renderRooms() {
                 <span class="text-xs opacity-60">${e(tf('timeline_free_beds', 'свободно мест'))}: ${freeBeds}</span>
                 ${picked ? `<span class="badge badge-primary badge-sm ml-auto">${e(tf('booking_selected', 'Выбрано'))}: ${picked}</span>` : ''}
             </summary>
-            <div class="gb-rooms px-3 pb-3">${cards}</div>
+            <div class="gb-rooms px-3 pb-3">${cards}</div>${RoomRepair.note(inRepair)}
         </details>`;
     }).join('');
     $('gbBuildings').innerHTML = html;

@@ -35,6 +35,7 @@ const STYLE = {
     booking:   { c: '#6366f1', bg: '#e0e7ff' },
     noEvent:   { c: '#db2777', bg: '#fce7f3' },   // гости без события в Гостевом доме (ВГ 25.12)
     rent:      { c: '#78716c', bg: '#f5f5f4' },
+    repair:    { c: '#7c4a1e', bg: '#ead9c6' },   // как в шахматке
     internal:  { c: '#475569', bg: '#cbd5e1' }   // внутренний проект ШРСК (мигр. 820) — один цвет вместо цвета ретрита
 };
 // DateUtils.monthNames — в родительном падеже («ноября»), для заголовка месяца нужен именительный
@@ -111,7 +112,7 @@ async function load() {
         Layout.db.from('bookings').select('id, name, contact_name, contact_phone, check_in, check_out, beds_count, retreat_id, plan_id, status, notes')
             .neq('status', 'cancelled').lte('check_in', ye).gte('check_out', ys),
         // Номера Гостевого дома и арендных домов (резерв — только аренда, решение ВГ 20.11)
-        Layout.db.from('rooms').select('id, number, capacity, building_id, buildings!inner(id, name_ru, name_en, name_hi, is_temporary, is_active, available_from, available_until, building_rental_periods(date_from, date_to))')
+        Layout.db.from('rooms').select('id, number, capacity, building_id, status, repair_until, buildings!inner(id, name_ru, name_en, name_hi, is_temporary, is_active, available_from, available_until, building_rental_periods(date_from, date_to))')
             .eq('is_active', true).eq('buildings.is_active', true),
         // Брони Гостевого дома на ночах ретрита «весь ГД», ещё не решённые — та же проверка, что плашка шахматки
         window.HouseGuard ? HouseGuard.pending().catch(() => []) : []
@@ -134,6 +135,9 @@ async function load() {
         const b = r.check_out ? Math.min(n, dayIdx(r.check_out)) : n;
         for (let d = a; d < b; d++) busy[d].add(r.room_id);
     }
+    // На ремонте (ВГ 27.12) — с сегодня до срока номер не свободен
+    const repairs = [...gdRooms, ...rentRooms].filter(r => RoomRepair.closed(r));
+    for (const r of repairs) for (let d = Math.max(0, dayIdx(todayIso())); d < Math.min(n, r.repair_until ? dayIdx(r.repair_until) : n); d++) busy[d].add(r.id);
     // По ночам: свободные номера ГД по вместимости; аренда — только дома, взятые на эту дату
     const gd = [], rent = [];
     for (let d = 0; d < n; d++) {
@@ -187,7 +191,8 @@ async function load() {
     D = {
         holidays: hol.data, retreats: ret.data, plans: plans.data, bookings: books.data,
         gd, rent, gdCaps: caps,
-        runs: gdRuns(res, gdRooms, books.data),
+        runs: gdRuns(res, gdRooms, books.data).concat(repairs.filter(r => r.building_id === GUEST_HOUSE_ID)
+            .map(room => ({ kind: 'repair', owner: 'repair', from: todayIso(), end: room.repair_until || '9999-12-31', room, people: [] }))),
         // Только дома, взятые хотя бы на одну ночь показанного года
         hold, short,
         rentRooms: rentRooms.reduce((m, r) => { const k = Layout.getName(r.buildings); m[k] = (m[k] || 0) + 1; return m; }, {}), free: gd.map(g => Object.values(g).reduce((a, b) => a + b, 0)),
@@ -424,7 +429,7 @@ function gdSections(c) {
     const sec = { group: [], around: [], guest: [] };
     const joined = new Map();
     for (const g of runs) {
-        if (g.kind === 'in') continue;   // ретрит в свои даты — на шкале занятости
+        if (g.kind === 'in' || g.kind === 'repair') continue;   // ретрит в свои даты и ремонт — на шкале занятости
         const k = [g.kind, g.owner, g.from, g.end].join('|');
         if (joined.has(k)) joined.get(k).people.push(...g.people); else joined.set(k, { ...g, people: [...g.people] });
     }
@@ -456,7 +461,7 @@ function gdSections(c) {
 // Шкала занятости под числами (ВГ 27.12): кто сколько номеров занимает в каждую ночь, снизу вверх —
 // ретриты, группы, до/после ретрита, гости без события, предварительно. Номер считается один раз,
 // поэтому столбик + свободные = всего. Дни подряд с тем же местом на шкале — один отрезок с подписью
-const KIND_ORDER = ['in', 'group', 'around', 'guest'];
+const KIND_ORDER = ['in', 'group', 'around', 'guest', 'repair'];
 function gdScale(c) {
     const n = daysInYear(), per = SCALE_H / D.gdCaps[c], runs = D.runs.filter(g => typeOf(g.room.capacity) === c)
         .sort((x, y) => KIND_ORDER.indexOf(x.kind) - KIND_ORDER.indexOf(y.kind));
@@ -470,8 +475,8 @@ function gdScale(c) {
             for (const g of runs) {
                 if (g.from > date || g.end <= date || rooms.has(g.room.id)) continue;
                 rooms.add(g.room.id);
-                const key = g.kind + (g.kind === 'guest' ? '' : g.kind === 'group' ? g.booking.id : g.retreat.id);
-                if (!layers.has(key)) layers.set(key, { k: 0, ...(g.kind === 'guest' ? { name: tf('cost_guests_no_event', 'Гости без события'), ...STYLE.noEvent }
+                const key = g.kind + (g.kind === 'guest' || g.kind === 'repair' ? '' : g.kind === 'group' ? g.booking.id : g.retreat.id);
+                if (!layers.has(key)) layers.set(key, { k: 0, ...(g.kind === 'repair' ? { name: tf('room_status_maintenance', 'Ремонт'), ...STYLE.repair } : g.kind === 'guest' ? { name: tf('cost_guests_no_event', 'Гости без события'), ...STYLE.noEvent }
                     : g.kind === 'group' ? { name: bookingTitle(g.booking), ...STYLE.booking }
                     : { name: g.kind === 'in' ? Layout.getName(g.retreat) : aroundTitle(g), ...retreatLook(g.retreat) }) });
                 layers.get(key).k++;
@@ -537,7 +542,7 @@ function gdNight(d, c) {
     for (const g of D.runs) {
         if (typeOf(g.room.capacity) !== c || g.from > date || g.end <= date) continue;
         const here = g.people.filter(p => p.check_in <= date && (!p.check_out || p.check_out > date));
-        const label = g.kind === 'group' ? bookingTitle(g.booking) : g.kind === 'in' ? `«${Layout.getName(g.retreat)}»`
+        const label = g.kind === 'repair' ? RoomRepair.label(g.room) : g.kind === 'group' ? bookingTitle(g.booking) : g.kind === 'in' ? `«${Layout.getName(g.retreat)}»`
             : g.kind === 'around' ? aroundTitle(g) : namesOf(here) || bookingTitle(g.booking);
         if (!byRoom.has(g.room.number)) byRoom.set(g.room.number, new Set());
         byRoom.get(g.room.number).add(label || 'Без имени');

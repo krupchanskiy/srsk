@@ -1203,6 +1203,7 @@ async function loadBuildingsAndRooms() {
         if (error) { console.error('Error loading buildings:', error); return null; }
         return data;
     }, 3600000) || [];
+    await RoomRepair.refresh(buildings);
 }
 
 async function loadResidentCategories() {
@@ -2062,7 +2063,8 @@ async function updateRoomsList() {
             <div class="collapse-content p-0">
                 <div class="grid grid-cols-4 sm:grid-cols-6 gap-1 p-2">`;
 
-        rooms.forEach(room => {
+        const inRepair = rooms.filter(r => RoomRepair.closed(r, checkIn));
+        rooms.filter(r => !inRepair.includes(r)).forEach(room => {
             const occupied = roomOccupancy[room.id] || 0;
             const capacity = room.capacity || 1;
             const isFull = occupied >= capacity;
@@ -2089,7 +2091,7 @@ async function updateRoomsList() {
             </button>`;
         });
 
-        html += `</div></div></div>`;
+        html += `</div>${RoomRepair.note(inRepair)}</div></div>`;
     });
 
     roomsList.innerHTML = html || '<div class="text-center py-4 opacity-50">' + t('person_no_rooms') + '</div>';

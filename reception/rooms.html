@@ -143,12 +143,16 @@
 
                 <div>
                     <label class="label"><span class="label-text font-medium" data-i18n="room_status">Статус комнаты</span></label>
-                    <select name="status" class="select select-bordered w-full">
+                    <select name="status" class="select select-bordered w-full" onchange="toggleRepairUntil()">
                         <option value="active" data-i18n="room_status_active">Готов</option>
                         <option value="dirty" data-i18n="room_status_dirty">Не убран</option>
                         <option value="maintenance" data-i18n="room_status_maintenance">На ремонте</option>
                         <option value="mothballed" data-i18n="room_status_mothballed">Законсервирована</option>
                     </select>
+                </div>
+                <div id="repairUntilBox" class="hidden">
+                    <label class="label" for="repairUntil"><span class="label-text font-medium" data-i18n="room_repair_until">С какого дня номер снова можно занимать (примерно)</span></label>
+                    <input type="date" name="repair_until" id="repairUntil" class="input input-bordered w-full">
                 </div>
 
                 <div class="modal-action">
@@ -417,14 +421,24 @@
                     form.has_wifi.checked = room.has_wifi;
                     form.description_ru.value = room.description_ru || '';
                     form.status.value = room.status || 'active';
+                    form.repair_until.value = room.repair_until || '';
+                    toggleRepairUntil();
                     deleteSection.classList.remove('hidden');
                 }
             } else {
                 title.textContent = t('add_room');
                 deleteSection.classList.add('hidden');
+                toggleRepairUntil();
             }
 
             Layout.$('#roomModal').showModal();
+        }
+
+        // Срок — только у ремонта, и без него ремонт не сохранить
+        function toggleRepairUntil() {
+            const f = Layout.$('#roomForm'), on = f.status.value === 'maintenance';
+            Layout.$('#repairUntilBox').classList.toggle('hidden', !on);
+            f.repair_until.required = on;
         }
 
         function closeRoomModal() {
@@ -447,8 +461,9 @@
                 has_kitchen: form.has_kitchen.checked,
                 has_wifi: form.has_wifi.checked,
                 description_ru: form.description_ru.value.trim() || null,
+                // Статус номер не выключает: на консервации он бронируется, на ремонте — после срока (ВГ 27.12)
                 status: form.status.value,
-                is_active: form.status.value === 'active'
+                repair_until: form.status.value === 'maintenance' ? form.repair_until.value || null : null
             };
 
             try {

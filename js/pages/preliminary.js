@@ -927,8 +927,10 @@ function renderRoomOptions(buildingId, selectedRoomId, registrationId) {
         }
         const isFull = occupiedForCheck >= capacity;
 
-        const label = `${room.number} (${occupied}/${capacity})`;
-        const disabled = isFull ? 'disabled' : '';
+        // На ремонте до срока — не предлагаем (кроме номера, где человек уже стоит)
+        const inRepair = room.id !== currentRoomId && RoomRepair.closed(room, reg && getRegCheckIn(reg));
+        const label = `${room.number} (${inRepair ? RoomRepair.label(room) : `${occupied}/${capacity}`})`;
+        const disabled = isFull || inRepair ? 'disabled' : '';
         const selected = selectedRoomId === room.id ? 'selected' : '';
 
         html += `<option value="${room.id}" ${disabled} ${selected}>${label}</option>`;
@@ -2155,6 +2157,7 @@ async function loadBuildingsAndRooms() {
     if (floorPlansRes.error) console.error('Error loading floor plans:', floorPlansRes.error);
 
     let allBuildings = allBuildingsData || [];
+    await RoomRepair.refresh(allBuildings);
 
     // Фильтруем временные здания по датам ретрита
     if (retreat?.start_date && retreat?.end_date) {
@@ -2319,7 +2322,8 @@ function renderPlacementListView() {
             <div class="collapse-content p-0">
                 <div class="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-1 p-2">`;
 
-        rooms.forEach(room => {
+        const inRepair = rooms.filter(r => RoomRepair.closed(r, placementState.checkIn));
+        rooms.filter(r => !inRepair.includes(r)).forEach(room => {
             const occupied = placementState.occupancy[room.id] || 0;
             const capacity = room.capacity || 1;
             const isFull = occupied >= capacity;
@@ -2346,7 +2350,7 @@ function renderPlacementListView() {
             </button>`;
         });
 
-        html += `</div></div></div>`;
+        html += `</div>${RoomRepair.note(inRepair)}</div></div>`;
     });
 
     roomsList.innerHTML = html || `<div class="text-center py-4 opacity-50">${t('preliminary_no_rooms')}</div>`;
@@ -2456,7 +2460,7 @@ function renderPlacementPlanView() {
     rooms.forEach(room => {
         const occupied = placementState.occupancy[room.id] || 0;
         const capacity = room.capacity || 1;
-        const isFull = occupied >= capacity;
+        const isFull = occupied >= capacity || RoomRepair.closed(room, placementState.checkIn);
 
         let fillColor;
         if (isFull) {

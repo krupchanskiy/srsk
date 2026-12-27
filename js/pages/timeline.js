@@ -92,7 +92,7 @@ let roomPlaceMap = new Map();      // room_id → «Здание №N» — ст
 // Флаг права на редактирование таймлайна
 const canEditTimeline = () => window.hasPermission?.('edit_timeline') ?? false;
 
-// Статус номера (мигр. 902, ВГ 18.12): Готов · Не убран · Ремонт · Консервация — «на сейчас», без дат.
+// Статус номера (мигр. 902, ВГ 18.12): Готов · Не убран · Ремонт (со сроком, мигр. 1000) · Консервация.
 // Место после выезда само «не убрано» (residents.needs_cleaning), снимается вручную
 let roomStatusMap = new Map();     // room_id → { status, number, at, by, dirtyResIds: Set, dirtyWholeIds: Set }
 const ROOM_STATUS_ICON = {
@@ -213,7 +213,7 @@ async function loadTimelineData() {
             return data;
         }),
         Layout.db.from('rooms')
-            .select('id, number, floor, building_id, capacity, status, status_changed_at, status_changed_by, plan_x, plan_y, plan_width, plan_height, room_types(slug)')
+            .select('id, number, floor, building_id, capacity, status, repair_until, status_changed_at, status_changed_by, plan_x, plan_y, plan_width, plan_height, room_types(slug)')
             .eq('is_active', true)
             .order('building_id')
             .order('floor')
@@ -3741,7 +3741,7 @@ async function loadRoomStatuses(rooms) {
             v.spiritual_name || `${v.first_name || ''} ${v.last_name || ''}`.trim()));
     }
     roomStatusMap = new Map(rooms.map(r => [r.id, {
-        status: r.status || 'active', number: r.number, at: r.status_changed_at,
+        status: r.status || 'active', repair_until: r.repair_until, number: r.number, at: r.status_changed_at,
         by: names.get(r.status_changed_by) || '', dirtyResIds: new Set(), dirtyWholeIds: new Set()
     }]));
     const dirty = (dirtyRes.data || []).filter(r => roomStatusMap.has(r.room_id));
@@ -3776,6 +3776,7 @@ function roomStatusTitle(roomId, dirtyPlaces) {
             .replace('%u', st.by || '—');
         parts.push(line);
     }
+    if (st.status === 'maintenance') parts.push(RoomRepair.label(st));
     if (dirtyPlaces) parts.push(tf('timeline_room_dirty_places', 'не убрано мест: %n').replace('%n', dirtyPlaces));
     return parts.join(' · ');
 }
@@ -3825,15 +3826,21 @@ async function setRoomStatus(roomId, status) {
     const st = roomStatusMap.get(roomId);
     if (!st || !canEditTimeline()) return;
     // «Готов» при неубранных местах — тоже действие: снимает отметки с мест
-    if (status === st.status && !(status === 'active' && st.dirtyResIds.size)) {
+    if (status === st.status && status !== 'maintenance' && !(status === 'active' && st.dirtyResIds.size)) {
         document.getElementById('roomStatusModal').close();
         return;
     }
     const q = tf('timeline_room_status_confirm', 'Номер %s: поставить «%t»?')
         .replace('%s', st.number).replace('%t', roomStatusName(status));
-    if (!confirm(q)) return;
-    if (status !== st.status) {
-        const { error } = await Layout.db.from('rooms').update({ status }).eq('id', roomId);
+    // Ремонт — со сроком (ВГ 27.12): своё окно вместо вопроса, у уже ремонтируемого меняет срок
+    let repairUntil = null;
+    if (status === 'maintenance') {
+        document.getElementById('roomStatusModal').close();
+        repairUntil = await RoomRepair.ask({ id: roomId, number: st.number, repair_until: st.repair_until });
+        if (!repairUntil) return;
+    } else if (!confirm(q)) return;
+    if (status !== st.status || repairUntil) {
+        const { error } = await Layout.db.from('rooms').update({ status, repair_until: repairUntil }).eq('id', roomId);
         if (error) { Layout.handleError(error, tf('timeline_room_status_change', 'Изменить статус')); return; }
     }
     // Номер готов — значит убраны и все места
@@ -5248,6 +5255,8 @@ async function loadMoveRooms() {
             .or(`check_out.is.null,check_out.gt.${checkIn}`)
     ]);
 
+    await RoomRepair.refresh(buildingsData);
+
     // Порядок и набор — как в сетке шахматки: сначала наши здания, потом временные,
     // и временные — только если их аренда пересекается с датами гостя
     const buildings = (buildingsData || [])
@@ -5304,7 +5313,8 @@ async function loadMoveRooms() {
             <div class="collapse-content p-0">
                 <div class="grid grid-cols-3 gap-1 p-2">`;
 
-        rooms.forEach(room => {
+        const inRepair = rooms.filter(r => r.id !== currentRoomId && RoomRepair.closed(r, checkIn));
+        rooms.filter(r => !inRepair.includes(r)).forEach(room => {
             const isCurrent = room.id === currentRoomId;
             const capacity = room.capacity || 1;
             // 999 — номер снят целиком другой бронью: показываем как полный
@@ -5341,7 +5351,7 @@ async function loadMoveRooms() {
             </button>`;
         });
 
-        html += `</div></div></div>`;
+        html += `</div>${RoomRepair.note(inRepair)}</div></div>`;
     });
 
     roomsList.innerHTML = html;
@@ -6028,7 +6038,7 @@ function renderTable() {
             if (rst) html += ` <span class="room-st-mark room-st-${stShown}">${roomStatusIcon(stShown)}</span>`;
             if (rst && canEditTimeline())
                 html += `<button type="button" class="room-st-action" data-action="room-status" data-room-id="${room.id}" title="${e(tf('timeline_room_status_change', 'Изменить статус'))}">${e(tf('timeline_room_action', 'Статус'))}</button>`;
-            if (stShown !== 'active') html += `<div class="room-st-sub room-st-${stShown}">(${e(roomStatusLabel(stShown))})</div>`;
+            if (stShown !== 'active') html += `<div class="room-st-sub room-st-${stShown}">(${e(stShown === 'maintenance' ? RoomRepair.label(rst) : roomStatusLabel(stShown))})</div>`;
             // Мероприятие с «Доп. кроватями» в видимом периоде (854) — кнопка поставить её в номер
             // У номера «2+1» своя доп. кровать — временная не нужна
             if (extraBedRetreat && !room.beds.some(b => b.isTempExtra || b.isExtra) && canEditTimeline())

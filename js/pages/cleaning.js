@@ -48,7 +48,7 @@ async function load() {
     today = DateUtils.todayAshramISO();
     const [b, r, s, c, g, f] = await Promise.all([
         Layout.db.from('buildings').select('id, name_ru, name_en, name_hi, sort_order, is_temporary').eq('is_active', true),
-        Layout.db.from('rooms').select('id, number, floor, building_id, status').eq('is_active', true),
+        Layout.db.from('rooms').select('id, number, floor, building_id, status, repair_until').eq('is_active', true),
         Utils.fetchAll((from, to) => Layout.db.from('residents')
             .select(`id, room_id, status, check_in, check_out, arrived_at, continues_from, cleaning_done, cleaning_skipped, needs_cleaning,
                 guest_name, vaishnavas(first_name, last_name, spiritual_name), bookings(name, contact_name)`)
@@ -543,10 +543,14 @@ function renderRoom() {
 
 async function changeStatus(status) {
     const r = roomById(openRoomId);
-    if (r.status === status) return;
-    if (!confirm(fill(tf('cln_state_confirm', '{r}: поставить «{s}»?'), { r: roomName(r), s: statusName(status) })
+    if (r.status === status && status !== 'maintenance') return;
+    let repair_until = null;
+    if (status === 'maintenance') {   // ремонт — со сроком (мигр. 1000)
+        repair_until = await RoomRepair.ask(r);
+        if (!repair_until) return;
+    } else if (!confirm(fill(tf('cln_state_confirm', '{r}: поставить «{s}»?'), { r: roomName(r), s: statusName(status) })
         + (STATUS_CLASS[status] && livingOn(r.id, today).length ? '\n' + tf('cln_state_lives', 'В этом номере сейчас живут') : ''))) return;
-    if (await guard(Layout.db.from('rooms').update({ status }).eq('id', r.id), tf('cln_state', 'Состояние номера'))) await reload();
+    if (await guard(Layout.db.from('rooms').update({ status, repair_until }).eq('id', r.id), tf('cln_state', 'Состояние номера'))) await reload();
 }
 
 // ==================== ГРАФИК СМЕНЫ БЕЛЬЯ (ВОЛНЫ) ====================

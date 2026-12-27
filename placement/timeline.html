@@ -20,7 +20,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="../css/common.css?v=32">
-    <link rel="stylesheet" href="../css/board-top.css?v=1">
+    <link rel="stylesheet" href="../css/board-top.css?v=2">
     <style>
         /* Карточка заселения и брони (ВГ 24.12): даты → люди карточками → прасад → остальное свёрнуто */
         #actionModal .modal-box:has(#checkinScreen:not(.hidden)),
@@ -806,12 +806,7 @@
         <!-- Заголовок страницы -->
         <div class="flex justify-between items-center gap-4 mb-4">
             <div class="flex items-center gap-4 shrink-0">
-                <!-- Название и кнопка перехода; «Расписание» — с того же дня, что сейчас слева (?date=X открывает с X−2) -->
-                <div class="bt-switch">
-                    <h1 data-i18n="timeline_title">Шахматка</h1>
-                    <a href="../ashram/retreat-calendar.html" data-permission="view_retreats"
-                       onclick="this.href = '../ashram/retreat-calendar.html?date=' + formatDateYMD(getDateForDay(2 + Math.round(document.getElementById('tableContainer').scrollLeft / (CELL_WIDTH * 2))))"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 7.5L7.5 3m0 0L12 7.5M7.5 3v13.5m13.5 0L16.5 21m0 0L12 16.5m4.5 4.5V7.5"/></svg><span data-i18n="retreat_calendar">Расписание</span></a>
-                </div>
+                <h1 class="bt-title" data-i18n="timeline_title">Шахматка</h1>
                 <!-- Навигация по месяцам -->
                 <div class="flex items-center gap-1">
                     <button class="btn btn-sm btn-ghost btn-square" onclick="shiftMonth(-1)" title="Месяц назад" data-i18n-title="timeline_prev_month">
@@ -829,6 +824,9 @@
                     <select id="monthPicker" class="select select-bordered select-sm w-auto pr-8" onchange="pickMonth(this.value)"
                             title="Перейти к месяцу"></select>
                 </div>
+                <!-- Кнопка перехода, на телефоне — сразу после названия; «Расписание» — с того же дня, что сейчас слева (?date=X открывает с X−2) -->
+                <a class="bt-switch btn btn-sm btn-outline btn-primary" href="../ashram/retreat-calendar.html" data-i18n="retreat_calendar" data-permission="view_retreats"
+                       onclick="this.href = '../ashram/retreat-calendar.html?date=' + formatDateYMD(getDateForDay(2 + Math.round(document.getElementById('tableContainer').scrollLeft / (CELL_WIDTH * 2))))">Расписание</a>
                 <button class="btn btn-sm btn-outline btn-primary" onclick="TimelineArrivals.open()" data-i18n="arr_title">Кто заезжает</button>
                 <!-- Поиск -->
                 <div class="flex items-center gap-0.5 shrink-0">
@@ -1729,10 +1727,11 @@
     <script src="../js/house-guard.js?v=5"></script>
     <script src="../js/arrival-time.js?v=3"></script>
     <script src="../js/booking-contact.js?v=2"></script>
-    <script src="../js/group-booking.js?v=28"></script>
+    <script src="../js/room-repair.js?v=1"></script>
+    <script src="../js/group-booking.js?v=29"></script>
     <script src="../js/resident-delete-guard.js?v=1"></script>
     <script src="../js/timeline-arrivals.js?v=2"></script>
-    <script src="../js/pages/timeline.js?v=163"></script>
+    <script src="../js/pages/timeline.js?v=164"></script>
 
 </body>
 </html>
