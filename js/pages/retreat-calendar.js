@@ -559,10 +559,22 @@ function gdNight(d, c) {
         + (cross ? `<div class="text-error mt-1">⚠ ${cross.map(o => e(`№${o.room} ${o.who || ''} — «${Layout.getName(o.retreat)}»`)).join('; ')}</div>` : '');
 }
 
-// Окошко расклада: наведение мышью, на телефоне — нажатие
+// Пояснения под знаком «?» у названия строки — чтобы не занимать место над доской (ВГ 27.12)
+const HELP = {
+    gd: ['Число — сколько номеров этого типа свободно целиком в эту ночь, в скобках — всего. «Два плюс один» — двухместные.',
+        'Жёлтый — свободно меньше трети, красный — ни одного.',
+        'Подчёркнутое число — уже за вычетом номеров, нужных ретритам (предварительно, пока их люди не стоят в шахматке). «⚠−3» — трёх не хватает.',
+        'Наведите на число или шкалу (на телефоне — нажмите) — будет видно, кем заняты номера в эту ночь.',
+        'Нажмите на название строки — она раскроется: шкала показывает, сколько номеров занимают ретриты, группы и гости, ниже — полосы с именами, по последнюю ночь.'],
+    rent: ['Гостиницы, которые ШРСК снимает: полоса на срок аренды, при наведении — сколько номеров свободно.']
+};
+const helpBtn = key => `<button type="button" class="rc-help" data-help="${key}" aria-label="Пояснение" aria-describedby="rcNight">?</button>`;
+
+// Окошко расклада и пояснений: наведение мышью, на телефоне — нажатие
 function showNight(cell) {
     const pop = document.getElementById('rcNight');
-    pop.innerHTML = gdNight(+cell.dataset.d, +cell.dataset.c);
+    pop.innerHTML = cell.dataset.help ? HELP[cell.dataset.help].map(x => `<p style="margin:4px 0">${e(x)}</p>`).join('')
+        : gdNight(+cell.dataset.d, +cell.dataset.c);
     pop.classList.remove('hidden');
     const r = cell.getBoundingClientRect(), h = pop.offsetHeight, w = pop.offsetWidth;
     pop.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
@@ -734,7 +746,7 @@ function render() {
         const open = gdOpen.has(c), label = `${gdLabel(c)} (${D.gdCaps[c]})`;
         if (open) html += '<div class="rc-gdbox">';
         html += line(label, cells, open ? 46 : 34, { cls: 'sub', lineCls: open ? 'gdhead' : '', labelHtml: `<button type="button" class="rc-toggle" data-action="gd-toggle" data-c="${c}" aria-expanded="${open}">
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>${e(label)}</button>` });
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>${e(label)}</button>${helpBtn('gd')}` });
         if (open) html += line(tf('rc_gd_busy', 'Занято'), gdScale(c), SCALE_H, { cls: 'sub gdin', lineCls: 'gdin gdscale', attrs: `data-gd-in="${c}"` });
         for (const s of open ? gdSections(c) : []) {
             assignLanes(s.items);
@@ -762,7 +774,7 @@ function render() {
     }
     if (rentBars.length) {
         assignLanes(rentBars);
-        html += line(tf('rc_row_rent', 'Аренда'), rentBars.map(bar).join(''), rentBars.lanes * BAR_H + 6, { cls: 'group' });
+        html += line(tf('rc_row_rent', 'Аренда'), rentBars.map(bar).join(''), rentBars.lanes * BAR_H + 6, { cls: 'group', labelHtml: e(tf('rc_row_rent', 'Аренда')) + helpBtn('rent') });
     }
     html += '</div>';
     hideNight();
@@ -784,7 +796,6 @@ function renderLegend() {
     html += sw(STYLE.guru, '', tf('rc_maharajas', 'Махараджи'));
     if (perms.seePlans) html += sw(STYLE.club, '', 'Club108');
     html += `<span><span class="sw" style="--c:#dc2626;--bg:#fff;border-width:2px"></span>⚠ пересечение</span>`;
-    html += `<span class="opacity-80 basis-full">Числа в строках ГД — сколько номеров этого типа свободно целиком в эту ночь (в скобках — всего; «два плюс один» — двухместные). Жёлтый — меньше трети, красный — ни одного. Подчёркнутое число — уже за вычетом номеров, нужных ретритам (предварительно, пока их люди не стоят в шахматке); «⚠−3» — трёх не хватает. Наведите на число (на телефоне — нажмите), и будет видно, кем заняты номера в эту ночь. Нажмите на название строки ГД — она раскроется: шкала показывает, сколько номеров занимают ретриты, группы и гости, ниже — полосы с именами, по последнюю ночь. Аренда — гостиницы, которые ШРСК снимает: полоса на срок аренды, при наведении — сколько номеров свободно.</span>`;
     document.getElementById('rcLegend').innerHTML = html;
 }
 
@@ -1156,7 +1167,7 @@ function bindEvents() {
                 case 'maharaja-del': deleteMaharaja(btn.dataset.id); return;
             }
         }
-        const night = ev.target.closest('[data-d]');
+        const night = ev.target.closest('[data-d], [data-help]');
         if (night) { showNight(night); return; }
         const pl = ev.target.closest('[data-open-plan]');
         if (pl) { openPlan(D.plans.find(p => p.id === pl.dataset.openPlan)); return; }
@@ -1184,9 +1195,11 @@ function bindEvents() {
         }
     });
     document.addEventListener('mouseover', ev => {
-        const cell = ev.target.closest?.('[data-d]');
+        const cell = ev.target.closest?.('[data-d], [data-help]');
         if (cell) showNight(cell); else hideNight();
     });
+    document.addEventListener('focusin', ev => { if (ev.target.matches('[data-help]:focus-visible')) showNight(ev.target); });
+    document.addEventListener('focusout', ev => { if (ev.target.matches('[data-help]')) hideNight(); });
     document.getElementById('rcBoard').addEventListener('scroll', () => { hideNight(); requestAnimationFrame(fitLabels); }, { passive: true });
     document.fonts?.ready.then(() => { textW.clear(); fitLabels(); });
     document.getElementById('rcTimeline').addEventListener('click', ev => {

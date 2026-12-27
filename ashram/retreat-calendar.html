@@ -74,7 +74,12 @@
         .rc-num.held { text-decoration: underline dotted; text-underline-offset: 3px; }
         /* Строки ГД раскрываются, при наведении на число — расклад ночи (ВГ 27.12) */
         .rc-num[data-d] { cursor: pointer; }
-        .rc-toggle { display: flex; align-items: center; gap: 4px; width: 100%; height: 100%; text-align: left; }
+        .rc-toggle { display: flex; align-items: center; gap: 4px; min-width: 0; height: 100%; text-align: left; }
+        .rc-lab:has(.rc-help) { padding-right: 4px; }
+        .rc-help { flex: none; width: 18px; height: 18px; margin-left: 5px; border: 1px solid currentColor; border-radius: 50%; font-size: 12px; font-weight: 600; line-height: 16px;
+                   text-align: center; color: #4b5563; background: #fff; cursor: help; position: relative; }
+        .rc-help::after { content: ''; position: absolute; inset: -8px -6px; }
+        .rc-help:hover { color: #185fa5; }
         .rc-toggle svg { flex: none; transition: transform .15s; }
         .rc-toggle[aria-expanded="true"] { font-weight: 600; }
         .rc-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
@@ -82,7 +87,7 @@
         .rc-gdbox { border: solid #185fa5; border-width: 2px 0; }
         .rc-gdbox .rc-lab { border-left: 2px solid #185fa5; }
         .rc-line.gdhead .rc-lab, .rc-line.gdhead .rc-track { background-color: #e6f1fb; }
-        .rc-line.gdhead .rc-toggle { color: #0c447c; font-size: 15px; white-space: nowrap; }
+        .rc-line.gdhead .rc-toggle { color: #0c447c; font-size: 14px; white-space: nowrap; }
         .rc-line.gdhead .rc-num { font-size: 20px; font-weight: 600; line-height: 46px; }
         .rc-line.gdhead .rc-num.ok { color: #0c447c; }
         .rc-line.gdhead .rc-num.whole { font-size: 13px; }
@@ -313,6 +318,6 @@
     <script src="../js/meal-group-editor.js?v=3"></script>
     <script src="../js/booking-contact.js?v=2"></script>
     <script src="../js/group-booking.js?v=28"></script>
-    <script src="../js/pages/retreat-calendar.js?v=31"></script>
+    <script src="../js/pages/retreat-calendar.js?v=32"></script>
 </body>
 </html>
