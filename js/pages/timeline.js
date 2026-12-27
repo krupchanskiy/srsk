@@ -1079,6 +1079,7 @@ function renderLegend() {
     </div>`;
 
     legend.innerHTML = categoriesHtml + selfHtml + bookingHtml + notEatingHtml + cleaningHtml;
+    document.getElementById('btColorsText').textContent = tf('board_colors', 'Цвета');
 }
 
 // Переключение экранов

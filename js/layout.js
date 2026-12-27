@@ -60,8 +60,7 @@ const modules = {
             // Ресепшен — кто живёт сейчас; Размещение — кто приедет (ВГ 25.12.2026)
             { id: 'reception', items: [
                 { id: 'timeline', href: 'placement/timeline.html' },
-                // То же «Расписание» из «Управления» (ВГ 27.12)
-                { id: 'retreat_calendar', href: 'ashram/retreat-calendar.html' },
+                // «Расписание» — переключателем на самой шахматке (ВГ 27.12)
                 { id: 'prasad', href: 'reception/prasad.html' },
                 { id: 'groups', href: 'vaishnavas/groups.html' },
                 { id: 'cleaning', href: 'reception/cleaning.html' },
@@ -209,8 +208,7 @@ const modules = {
             { id: 'ashram', items: [
                 { id: 'retreats', href: 'ashram/retreats.html' },
                 { id: 'retreat_calendar', href: 'ashram/retreat-calendar.html' },
-                // Та же шахматка из «Проживания» — чтобы не переключать раздел (ВГ 27.12)
-                { id: 'timeline', href: 'placement/timeline.html' },
+                // «Шахматка» — переключателем на самом расписании (ВГ 27.12)
                 { id: 'festivals', href: 'ashram/festivals.html' }
             ]},
             { id: 'dashboards', items: [

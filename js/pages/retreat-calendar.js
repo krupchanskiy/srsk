@@ -796,6 +796,7 @@ function renderLegend() {
     if (perms.seePlans) html += sw(STYLE.club, '', 'Club108');
     html += `<span><span class="sw" style="--c:#dc2626;--bg:#fff;border-width:2px"></span>⚠ пересечение</span>`;
     document.getElementById('rcLegend').innerHTML = html;
+    document.getElementById('btColorsText').textContent = tf('board_colors', 'Цвета');
 }
 
 const scrollTop = () => { const b = document.getElementById('rcBoard'); b.scrollTop = 0; b.scrollLeft = 0; };

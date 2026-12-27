@@ -1,0 +1,25 @@
+/* Верх «Шахматки» и «Расписания»: название, кнопка перехода на вторую страницу и «Цвета» (ВГ 27.12).
+   На компьютере кнопка под названием, на телефоне — справа в одну линию */
+.bt-switch { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; flex-shrink: 0; margin: -12px 0 -6px; min-width: 8.5rem; }
+.bt-switch h1 { font-size: 1.5rem; line-height: 1.75rem; font-weight: 700; }
+.bt-switch a { display: inline-flex; align-items: center; gap: 4px; position: relative; font-size: .9rem; line-height: 1.25rem; font-weight: 600; color: #4b5563;
+    padding: 0 8px 0 5px; margin-left: -1px; border: 1px solid #9ca3af; border-radius: 6px; background: #fff; }
+.bt-switch a::after { content: ''; position: absolute; inset: -3px -6px -9px; }
+.bt-switch a:hover { color: #111827; border-color: #4b5563; }
+.bt-switch svg { width: 14px; height: 14px; }
+
+.bt-colors { position: relative; flex-shrink: 0; }
+.bt-colors > button i { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+.bt-colors > button > span { display: inline-flex; gap: 3px; }
+.bt-pop { display: none; position: absolute; top: 100%; right: 0; padding-top: 6px; z-index: 60; }
+.bt-colors > button[aria-expanded="true"] + .bt-pop { display: block; }
+@media (hover: hover) { .bt-colors:hover .bt-pop { display: block; } }
+.bt-list { display: flex; flex-direction: column; gap: 7px; width: max-content; max-width: calc(100vw - 32px); max-height: 70vh; overflow-y: auto;
+    padding: 12px 16px; background: #fff; color: #1f2937; border: 1px solid #d1d5db; border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, .18); font-size: 14px; }
+.bt-list .text-xs { font-size: 14px; color: #1f2937; }
+@media (max-width: 767px) {
+    .bt-switch { flex-direction: row; align-items: center; gap: 10px; margin: 0; min-width: 0; }
+    .bt-pop:has(#rcLegend) { right: -48px; }
+    .bt-switch a { min-height: 2rem; padding: 0 10px 0 7px; }
+}
+@media print { .bt-colors, .bt-switch a { display: none; } }

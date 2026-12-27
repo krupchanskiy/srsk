@@ -20,6 +20,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="../css/common.css?v=32">
+    <link rel="stylesheet" href="../css/board-top.css?v=1">
     <style>
         /* Карточка заселения и брони (ВГ 24.12): даты → люди карточками → прасад → остальное свёрнуто */
         #actionModal .modal-box:has(#checkinScreen:not(.hidden)),
@@ -805,7 +806,12 @@
         <!-- Заголовок страницы -->
         <div class="flex justify-between items-center gap-4 mb-4">
             <div class="flex items-center gap-4 shrink-0">
-                <h1 class="text-2xl font-bold" data-i18n="timeline_title">Шахматка</h1>
+                <!-- Название и кнопка перехода; «Расписание» — с того же дня, что сейчас слева (?date=X открывает с X−2) -->
+                <div class="bt-switch">
+                    <h1 data-i18n="timeline_title">Шахматка</h1>
+                    <a href="../ashram/retreat-calendar.html" data-permission="view_retreats"
+                       onclick="this.href = '../ashram/retreat-calendar.html?date=' + formatDateYMD(getDateForDay(2 + Math.round(document.getElementById('tableContainer').scrollLeft / (CELL_WIDTH * 2))))"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 7.5L7.5 3m0 0L12 7.5M7.5 3v13.5m13.5 0L16.5 21m0 0L12 16.5m4.5 4.5V7.5"/></svg><span data-i18n="retreat_calendar">Расписание</span></a>
+                </div>
                 <!-- Навигация по месяцам -->
                 <div class="flex items-center gap-1">
                     <button class="btn btn-sm btn-ghost btn-square" onclick="shiftMonth(-1)" title="Месяц назад" data-i18n-title="timeline_prev_month">
@@ -823,9 +829,6 @@
                     <select id="monthPicker" class="select select-bordered select-sm w-auto pr-8" onchange="pickMonth(this.value)"
                             title="Перейти к месяцу"></select>
                 </div>
-                <!-- «Расписание» с того же дня, что сейчас слева (?date=X открывает с X−2) -->
-                <a class="btn btn-sm btn-outline" href="../ashram/retreat-calendar.html" data-permission="view_retreats" data-i18n="retreat_calendar"
-                   onclick="this.href = '../ashram/retreat-calendar.html?date=' + formatDateYMD(getDateForDay(2 + Math.round(document.getElementById('tableContainer').scrollLeft / (CELL_WIDTH * 2))))">Расписание</a>
                 <button class="btn btn-sm btn-outline btn-primary" onclick="TimelineArrivals.open()" data-i18n="arr_title">Кто заезжает</button>
                 <!-- Поиск -->
                 <div class="flex items-center gap-0.5 shrink-0">
@@ -850,9 +853,11 @@
                 </div>
             </div>
 
-            <!-- Легенда: всегда одна строка, при нехватке места прокручивается, а не переносится -->
-            <div class="flex items-center gap-2 min-w-0">
-                <div class="flex items-center gap-x-2.5 min-w-0 overflow-x-auto" id="legend"></div>
+            <div class="flex items-center gap-2 shrink-0">
+                <div class="bt-colors">
+                    <button type="button" class="btn btn-sm btn-ghost gap-1.5" aria-expanded="false" aria-controls="legend"><span><i style="background:#10b981"></i><i style="background:#3b82f6"></i><i style="background:#f97316"></i></span><b class="font-semibold" id="btColorsText">Цвета</b></button>
+                    <div class="bt-pop"><div class="bt-list" id="legend"></div></div>
+                </div>
                 <button class="btn btn-ghost btn-sm btn-square shrink-0" onclick="toggleFullscreen(this)" title="На весь экран" data-i18n-title="timeline_fullscreen">
                     <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5v-4m0 4h-4m4 0l-5-5" />
@@ -1707,7 +1712,7 @@
     <script src="../js/translit.js"></script>
     <script src="../js/auto-translate.js"></script>
     <script src="../js/date-utils.js?v=5"></script>
-    <script src="../js/layout.js?v=160"></script>
+    <script src="../js/layout.js?v=161"></script>
     <script>
     function toggleFullscreen(btn) {
         const isFS = document.body.classList.toggle('board-fullscreen');
@@ -1718,6 +1723,7 @@
         if (ev.target.closest('#tableContainer > footer button')) document.getElementById('tableContainer').scrollTo({ top: 0, behavior: 'smooth' });
     });
     </script>
+    <script src="../js/board-top.js?v=1"></script>
     <script src="../js/retreat-select.js?v=2"></script>
     <script src="../js/meal-group-editor.js?v=3"></script>
     <script src="../js/house-guard.js?v=5"></script>
@@ -1726,7 +1732,7 @@
     <script src="../js/group-booking.js?v=28"></script>
     <script src="../js/resident-delete-guard.js?v=1"></script>
     <script src="../js/timeline-arrivals.js?v=2"></script>
-    <script src="../js/pages/timeline.js?v=162"></script>
+    <script src="../js/pages/timeline.js?v=163"></script>
 
 </body>
 </html>
