@@ -114,9 +114,9 @@
         body.board-fullscreen #rcLegend, body.board-fullscreen #rcAlerts { display: none; }
         @media print { .rc-board { max-height: none !important; overflow: visible; } #rcBoard > footer { display: none; } }
 
-        /* Верх закреплён, подвал — одна строка: «Наверх» и подпись, как в шахматке (ВГ 27.12) */
+        /* Верх закреплён, подвал — одна строка с подписью; «Наверх» не нужно, прокрутка короткая (ВГ 27.12) */
         #rcBoard > footer { position: sticky; left: 0; width: calc(100vw - 2rem); margin-top: 0; }
-        #rcBoard > footer nav, #rcBoard > footer #footerNav { display: none; }
+        #rcBoard > footer nav, #rcBoard > footer #footerNav, #rcBoard > footer div:has(> button) { display: none; }
         #rcBoard > footer > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; column-gap: 1rem; padding-top: 2px; padding-bottom: 2px; }
         #rcBoard > footer #footerMotto { margin-top: 0; }
         /* Страница ровно по высоте окна, прокручивается только доска. На телефоне высоту не фиксируем */
@@ -335,6 +335,6 @@
     <script src="../js/meal-group-editor.js?v=3"></script>
     <script src="../js/booking-contact.js?v=2"></script>
     <script src="../js/group-booking.js?v=28"></script>
-    <script src="../js/pages/retreat-calendar.js?v=34"></script>
+    <script src="../js/pages/retreat-calendar.js?v=35"></script>
 </body>
 </html>

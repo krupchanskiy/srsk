@@ -1201,10 +1201,6 @@ function bindEvents() {
     document.addEventListener('focusout', ev => { if (ev.target.matches('[data-help]')) hideNight(); });
     document.getElementById('rcBoard').addEventListener('scroll', () => { hideNight(); requestAnimationFrame(fitLabels); }, { passive: true });
     document.fonts?.ready.then(() => { textW.clear(); fitLabels(); });
-    // «Наверх» в подвале доски: прокручивается сама доска, а не страница
-    document.getElementById('rcBoard').addEventListener('click', ev => {
-        if (ev.target.closest('footer button')) ev.currentTarget.scrollTo({ top: 0, behavior: 'smooth' });
-    });
     document.getElementById('rcTimeline').addEventListener('click', ev => {
         const day = addDays(start, 2 + Math.round(document.getElementById('rcBoard').scrollLeft / DW));   // ?date=X открывает с X−2
         ev.currentTarget.href = `../placement/timeline.html?date=${day}`;
