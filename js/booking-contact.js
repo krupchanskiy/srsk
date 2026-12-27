@@ -57,6 +57,9 @@ const BookingContact = (() => {
     const picked = sel => sel.value ? sel.selectedOptions[0]?.textContent || '' : '';
     const handledText = (whoSel, viaSel) => [picked(whoSel), picked(viaSel)].filter(Boolean).join(' · ');
 
+    // Гость уже уехал — о пустом контакте не предупреждаем (ВГ 27.12)
+    const isPast = checkOut => !!checkOut && checkOut < DateUtils.toISO(new Date());
+
     // ---------- ссылки ----------
     // «8 926 …» — российский номер, для ссылок нужен код страны; без кода страны (10 цифр) чат не открыть
     const digits = p => String(p || '').replace(/\D/g, '').replace(/^8(\d{10})$/, '7$1');
@@ -88,5 +91,5 @@ const BookingContact = (() => {
         return { ...b, handled_name: nameOf(v) };
     }
 
-    return { tr, fill, handledText, viaLabel, phoneHtml, telegramHtml, viaHtml, load };
+    return { tr, isPast, fill, handledText, viaLabel, phoneHtml, telegramHtml, viaHtml, load };
 })();

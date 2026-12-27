@@ -627,11 +627,12 @@ function renderSummaries() {
     const val = id => $(id).value.trim();
     const handled = BookingContact.handledText($('gbHandledBy'), $('gbContactVia'));
     const card = ownContactCard();
-    const noContact = !val('gbContactPhone') && !val('gbContactTelegram') && !S.contactEmail && !S.booking?.contact_email
+    const noContact = !BookingContact.isPast(val('gbOut')) && !val('gbContactPhone') && !val('gbContactTelegram') && !S.contactEmail && !S.booking?.contact_email
         && !card?.phone && !card?.telegram;
     $('gbMoreSum').textContent = [noContact && '⚠ ' + tf('booking_no_guest_contact', 'Нет контакта гостя'),
         val('gbContactName'), val('gbContactPhone'), val('gbContactTelegram'),
-        handled && `${tf('booking_handled_by', 'Договаривался')}: ${handled}`, val('gbNotes')].filter(Boolean).join(' · ');
+        handled && `${tf('booking_handled_by', 'Договаривался')}: ${handled}`, val('gbNotes')].filter(Boolean).join(' · ')
+        || tf('timeline_not_filled', 'не заполнено');
     const from = $('gbIn').value, to = $('gbOut').value;
     const hidden = $('gbMeals').classList.contains('hidden') || !from || !($('gbBreakfast').checked || $('gbLunch').checked);
     $('gbMealDates').classList.toggle('hidden', hidden);

@@ -1416,7 +1416,7 @@ function refreshStayForm(prefix) {
         const handled = BookingContact.handledText(form.handled_by, form.contact_via);
         if (handled) more.splice(3, 0, `${tf('booking_handled_by', 'Договаривался')}: ${handled}`);
         const card = vaishnavas.find(v => v.id === form.vaishnava_id.value);
-        if (!form.contact_phone.value.trim() && !form.contact_telegram.value.trim() && !cardHasContact(card))
+        if (!BookingContact.isPast(to) && !form.contact_phone.value.trim() && !form.contact_telegram.value.trim() && !cardHasContact(card))
             more.unshift('⚠ ' + tf('booking_no_guest_contact', 'Нет контакта гостя'));
     }
     form.querySelector('.sf-more-sum').textContent = more.map(v => v.trim()).filter(Boolean).join(' · ') || tf('timeline_not_filled', 'не заполнено');
@@ -3484,7 +3484,7 @@ function openResidentModal(guestData, buildingName, roomName) {
         const tg = b.contact_telegram || own?.telegram || own?.telegram_username;
         const contact = [e(b.contact_name || ''), phone && BookingContact.phoneHtml(phone),
             tg && BookingContact.telegramHtml(tg), b.contact_email && e(b.contact_email)].filter(Boolean).join(' · ');
-        const noContact = res.status !== 'checked_out' && !phone && !tg && !b.contact_email
+        const noContact = res.status !== 'checked_out' && !BookingContact.isPast(res.check_out) && !phone && !tg && !b.contact_email
             && !res.guest_phone && !res.guest_telegram && !res.guest_email && !cardHasContact(card);
         if (contact || noContact) {
             infoHtml += `<div class="flex justify-between gap-3 py-1 border-b">
