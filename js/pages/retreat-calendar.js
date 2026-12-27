@@ -566,7 +566,7 @@ const HELP = {
         'Подчёркнутое число — уже за вычетом номеров, нужных ретритам (предварительно, пока их люди не стоят в шахматке). «⚠−3» — трёх не хватает.',
         'Наведите на число или шкалу (на телефоне — нажмите) — будет видно, кем заняты номера в эту ночь.',
         'Нажмите на название строки — она раскроется: шкала показывает, сколько номеров занимают ретриты, группы и гости, ниже — полосы с именами, по последнюю ночь.'],
-    rent: ['Гостиницы, которые ШРСК снимает: полоса на срок аренды, при наведении — сколько номеров свободно.']
+    rent: ['Гостиницы за территорией, которые ШРСК снимает: полоса на срок аренды, при наведении — сколько номеров свободно.']
 };
 const helpBtn = key => `<button type="button" class="rc-help" data-help="${key}" aria-label="Пояснение" aria-describedby="rcNight">?</button>`;
 
@@ -774,7 +774,7 @@ function render() {
     }
     if (rentBars.length) {
         assignLanes(rentBars);
-        html += line(tf('rc_row_rent', 'Аренда'), rentBars.map(bar).join(''), rentBars.lanes * BAR_H + 6, { cls: 'group', labelHtml: e(tf('rc_row_rent', 'Аренда')) + helpBtn('rent') });
+        html += line(tf('rc_row_rent', 'Жильё вне ШРСК'), rentBars.map(bar).join(''), rentBars.lanes * BAR_H + 6, { cls: 'group', labelHtml: e(tf('rc_row_rent', 'Жильё вне ШРСК')) + helpBtn('rent') });
     }
     html += '</div>';
     hideNight();
