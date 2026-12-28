@@ -152,3 +152,31 @@ body.fin-page .modal-box {
         to { opacity: 1; transform: translateY(0); }
     }
 }
+
+/* ---------- Окна начисления и оплаты гостя (ВГ 28.12): верх и итог на месте, листается середина ---------- */
+body.fin-page .modal-box.fin-win {
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    max-height: 92vh;
+    overflow: hidden;
+}
+.fin-win .fin-top { padding: 1.1rem 1.25rem 0.75rem; }
+#payWin .fin-top { padding-right: 3.5rem; }
+.fin-win .fin-mid { padding: 0 1.25rem 1.25rem; overflow-y: auto; flex: 1; min-height: 0; }
+.fin-win .fin-foot {
+    padding: 0.85rem 1.25rem;
+    border-top: 1px solid var(--fin-border);
+    background: #fff;
+    box-shadow: 0 -6px 16px rgb(0 0 0 / 0.06);
+}
+@media (max-width: 640px) {
+    body.fin-page .modal-box.fin-win {
+        width: 100%;
+        max-width: 100%;
+        height: 100dvh;
+        max-height: 100dvh;
+        border-radius: 0;
+    }
+    .fin-win .fin-top, .fin-win .fin-mid, .fin-win .fin-foot { padding-left: 1rem; padding-right: 1rem; }
+}

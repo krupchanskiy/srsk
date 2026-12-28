@@ -15,11 +15,12 @@
     <script>tailwind.config = { theme: { extend: { screens: { 'desktop': '1200px' } } } }</script>
     <link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="../css/common.css?v=32">
-    <link rel="stylesheet" href="../css/fin.css?v=1">
+    <link rel="stylesheet" href="../css/fin.css?v=2">
     <style>
         /* «Гости без события»: без оргвзноса и CRM, свои кнопки */
         body.no-event-mode .col-org-fee, body.no-event-mode .hide-no-event { display: none !important; }
         body:not(.no-event-mode) .only-no-event { display: none !important; }
+        body.no-event-mode:not(.gv-debts) .gv-debts-part { display: none !important; }
         /* сводка организатору группы — та же вёрстка, что уходит в PDF */
         #grSummaryBody h2 { font-size: 1.15rem; font-weight: 700; }
         .gr-sum { border-collapse: collapse; width: 100%; }
@@ -34,7 +35,7 @@
 <main class="container mx-auto px-4 py-6 flex-1">
     <div id="receiptBanner" class="alert alert-info flex-wrap mb-4 hidden"></div>
     <div class="flex flex-wrap justify-between items-center gap-3 mb-6">
-        <h1 class="text-2xl font-bold"><span data-i18n="nav_fin_participants">Участники</span><span class="only-no-event"> · <span data-i18n="fin_no_event_guests">Гости без события</span></span></h1>
+        <h1 class="text-2xl font-bold"><span class="hide-no-event" data-i18n="nav_fin_participants">Участники</span><span class="only-no-event" data-i18n="fin_no_event_guests">Гости без события</span></h1>
         <div class="flex flex-wrap gap-2 items-center">
             <!-- «Гости без события» — отдельный режим: выбора ретрита в нём нет, только возврат (ВГ, 28.09) -->
             <button type="button" id="noEventBackBtn" class="btn btn-sm btn-ghost only-no-event">← К ретритам</button>
@@ -59,14 +60,35 @@
         </div>
     </div>
 
-    <div id="noEventTariffLine" class="only-no-event text-sm -mt-4 mb-4"></div>
     <!-- общий курс устарел (3 дня — жёлтое, 7 — красное), если он здесь в ходу -->
     <div id="rateAlert" class="mb-4"></div>
+
+    <!-- Гости без события (ВГ 28.12): сразу список — кому начислить и у кого принять; должники прошлых периодов здесь же -->
+    <div class="only-no-event mb-4">
+        <div class="flex flex-wrap items-center gap-2 mb-3">
+            <input type="search" id="gvSearch" class="input input-bordered w-full sm:w-52 h-10" placeholder="Имя или номер комнаты" aria-label="Имя или номер комнаты">
+            <div id="gvSummary" class="flex flex-wrap items-center gap-2"></div>
+            <div class="flex flex-wrap items-center gap-2 sm:ml-auto">
+                <div class="join">
+                    <button type="button" class="btn btn-sm h-10 join-item" data-gv-step="month">Месяц</button>
+                    <button type="button" class="btn btn-sm h-10 join-item" data-gv-step="quarter">Квартал</button>
+                    <button type="button" class="btn btn-sm h-10 join-item" data-gv-step="year">Год</button>
+                </div>
+                <select id="gvPeriod" class="select select-bordered select-sm h-10 font-semibold" aria-label="Период"></select>
+            </div>
+        </div>
+        <div id="gvBody" class="bg-base-100 rounded-2xl shadow-sm divide-y divide-base-200"></div>
+        <!-- Поддержание ШРСК: расходы на гостей без события за период (только суперпользователи) -->
+        <div id="gvUpkeep" class="mt-4"></div>
+        <div id="gvRate" class="mt-4 text-sm"></div>
+        <div id="noEventTariffLine" class="mt-1 text-sm"></div>
+        <button type="button" class="btn btn-ghost btn-sm mt-3" onclick="this.setAttribute('aria-expanded', document.body.classList.toggle('gv-debts'))" aria-expanded="false">Долги и авансы по видам, все периоды</button>
+    </div>
 
     <!-- Организатор стороннего мероприятия: первым в списке, назначается отсюда (ВГ 16.12) -->
     <div id="orgLine" class="hidden text-sm mb-3"></div>
     <!-- Панель: поиск по имени + фильтр-чипы + итог долгов/авансов -->
-    <div class="flex flex-wrap items-center gap-3 mb-3" id="participantsToolbar" style="display:none">
+    <div class="flex flex-wrap items-center gap-3 mb-3 gv-debts-part" id="participantsToolbar" style="display:none">
         <input type="search" id="pSearch" class="input input-bordered input-sm w-56"
                data-i18n-placeholder="fin_search_name" placeholder="Поиск по имени…">
         <div class="join hide-no-event">
@@ -78,9 +100,8 @@
         <div id="pSummary" class="text-sm ml-auto"></div>
     </div>
 
-    <!-- Гости без события: сверху долги и авансы из любых периодов, ниже — визиты за период (ВГ, 28.09) -->
-    <h2 class="only-no-event font-semibold text-lg mb-2">Долги и авансы <span class="font-normal text-sm opacity-60">— все периоды</span></h2>
-    <div class="card bg-base-100 shadow-sm">
+    <!-- У гостей без события таблица свёрнута: открывается кнопкой под списком -->
+    <div class="card bg-base-100 shadow-sm gv-debts-part">
         <div class="card-body p-0">
             <div class="overflow-x-auto">
                 <table class="table table-sm">
@@ -101,43 +122,6 @@
                 </table>
             </div>
             <div class="px-4 py-2 text-xs opacity-70" data-i18n="fin_color_legend">Красным — долг участника · зелёным — аванс (мы должны участнику)</div>
-        </div>
-    </div>
-
-    <!-- Визиты гостей без события за период: из шахматки, с начислением и итогом по гостю -->
-    <div class="only-no-event mt-6">
-        <div class="flex flex-wrap items-center gap-2 mb-2">
-            <h2 class="font-semibold text-lg mr-2">Визиты</h2>
-            <div class="join">
-                <button type="button" class="btn btn-sm join-item" data-gv-step="month">Месяц</button>
-                <button type="button" class="btn btn-sm join-item" data-gv-step="quarter">Квартал</button>
-                <button type="button" class="btn btn-sm join-item" data-gv-step="year">Год</button>
-            </div>
-            <select id="gvPeriod" class="select select-bordered select-sm font-semibold"></select>
-            <input type="search" id="gvSearch" class="input input-bordered input-sm w-48" placeholder="Поиск по имени…">
-            <div class="join">
-                <button type="button" class="join-item btn btn-sm" data-gv-filter="all">Все</button>
-                <button type="button" class="join-item btn btn-sm" data-gv-filter="uncharged">Не начислено</button>
-                <button type="button" class="join-item btn btn-sm" data-gv-filter="debt">Долг</button>
-                <button type="button" class="join-item btn btn-sm" data-gv-filter="paid">Оплачено</button>
-            </div>
-            <div id="gvSummary" class="text-sm ml-auto"></div>
-        </div>
-        <!-- Поддержание ШРСК: расходы на гостей без события за период (только суперпользователи) -->
-        <div id="gvUpkeep" class="mb-3 max-w-2xl"></div>
-        <div class="card bg-base-100 shadow-sm">
-            <div class="card-body p-0">
-                <div class="overflow-x-auto">
-                    <table class="table table-sm">
-                        <thead><tr>
-                            <th>Гость</th><th>Номер</th><th>Даты</th><th class="text-right">Ночей</th>
-                            <th class="text-right">Начислено за визит</th>
-                            <th class="text-right" title="Итог по гостю за все визиты: долг, аванс или оплачено">Итог по гостю</th>
-                        </tr></thead>
-                        <tbody id="gvBody"></tbody>
-                    </table>
-                </div>
-            </div>
         </div>
     </div>
 </main>
@@ -426,11 +410,12 @@
 
 <!-- Модалка: начисление гостям без события — по визитам шахматки -->
 <dialog id="guestChargeModal" class="modal">
-    <div class="modal-box max-w-5xl">
-        <h3 class="font-bold text-lg mb-1">Начислить гостю без события</h3>
-        <div id="gcHint" class="text-xs opacity-60 mb-3">Отметьте гостей из шахматки. Ночи, цена номера и питание подставятся по тарифам — любую цифру можно поправить</div>
-        <!-- После выбора список сворачивается в кнопку (ВГ, 28.09: громоздко) -->
-        <div id="gcPicked" class="hidden flex justify-end mb-3"></div>
+    <div class="modal-box fin-win max-w-5xl">
+        <div class="fin-top flex items-start justify-between gap-3">
+            <div><h2 id="gcTitle" class="text-xl font-bold">Начислить</h2><div id="gcHint" class="text-gray-600"></div></div>
+            <button type="button" class="btn btn-ghost btn-circle btn-sm" onclick="document.getElementById('guestChargeModal').close()" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="fin-mid">
         <div id="gcPicker">
         <div class="flex flex-wrap items-center gap-2 mb-2">
             <input type="date" id="gcFrom" class="input input-bordered input-sm">
@@ -441,21 +426,20 @@
             <input type="search" id="gcRoom" class="input input-bordered input-sm w-24" placeholder="№ комнаты" inputmode="numeric">
             <input type="search" id="gcSearch" class="input input-bordered input-sm w-44" placeholder="Поиск по имени…">
         </div>
-        <div class="overflow-x-auto max-h-64 overflow-y-auto border border-base-300 rounded-lg mb-3">
+        <div class="overflow-x-auto  border border-base-300 rounded-lg mb-3">
             <table class="table table-xs">
                 <thead><tr><th></th><th>Гость</th><th>Номер</th><th>Даты</th><th class="text-right">Ночей</th><th></th></tr></thead>
                 <tbody id="gcVisits"></tbody>
             </table>
         </div>
-        <div id="gcPickerDone" class="hidden flex justify-end mb-3">
-            <button type="button" class="btn btn-sm btn-primary" onclick="FinGuests.collapsePicker()">Готово — к расчёту</button>
-        </div>
         </div>
         <div id="gcForms"></div>
-        <div class="modal-action items-center flex-wrap">
-            <div id="gcTotal" class="mr-auto text-sm w-full sm:w-auto"></div>
-            <button type="button" class="btn" onclick="document.getElementById('guestChargeModal').close()" data-i18n="cancel">Отмена</button>
-            <button type="button" id="gcSave" class="btn btn-primary">Начислить</button>
+        </div>
+        <div class="fin-foot flex flex-wrap items-center gap-3">
+            <div id="gcTotal" class="order-first mr-auto w-full md:w-auto"></div>
+            <button type="button" id="gcPickerDone" class="btn btn-primary hidden w-full md:w-auto" onclick="FinGuests.collapsePicker()">Готово — к расчёту</button>
+            <button type="button" id="gcOnly" class="btn btn-ghost w-full sm:w-auto sm:flex-1 md:flex-none">Только начислить</button>
+            <button type="button" id="gcSave" class="btn btn-primary order-first sm:order-none w-full sm:w-auto sm:flex-1 md:flex-none">Начислить</button>
         </div>
     </div>
     <form method="dialog" class="modal-backdrop"><button>close</button></form>
@@ -587,17 +571,17 @@
 <script src="../js/auth-check.js?v=18"></script>
 <script src="../js/cache.js?v=2"></script>
 <script src="../js/utils.js?v=23"></script>
-<script src="../js/layout.js?v=161"></script>
+<script src="../js/layout.js?v=162"></script>
 <script src="../js/date-utils.js?v=5"></script>
 <script src="../js/retreat-select.js?v=2"></script>
 <script src="../js/fin-utils.js?v=27"></script>
 <script src="../js/cash-calc.js?v=4"></script>
-<script src="../js/pages/fin-pay.js?v=1"></script>
-<script src="../js/pages/fin-participants.js?v=103"></script>
+<script src="../js/pages/fin-pay.js?v=2"></script>
+<script src="../js/pages/fin-participants.js?v=104"></script>
 <script src="../js/arrival-time.js?v=3"></script>
 <script src="../js/fin-agreement.js?v=2"></script>
 <script src="../js/fin-bail.js?v=1"></script>
-<script src="../js/pages/fin-guests.js?v=35"></script>
+<script src="../js/pages/fin-guests.js?v=36"></script>
 <script src="../js/pages/fin-group.js?v=39"></script>
 
 </body>

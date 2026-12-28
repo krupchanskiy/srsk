@@ -497,7 +497,12 @@ async function renderRateAlert() {
     const общие = Object.keys(retreatRates).filter(c => c !== 'INR' && !retreatRateOwn[c]);
     const для = currentRetreat;
     const html = currentRetreat && общие.length ? await FinUtils.staleRateAlert(общие) : '';
-    if (для === currentRetreat) el.innerHTML = html;
+    if (для !== currentRetreat) return;
+    // гости без события: курс — одной строкой под списком (ВГ 28.12)
+    const низ = document.getElementById('gvRate');
+    if (низ) низ.innerHTML = !noEventMode ? '' : `Общий курс: ${общие.map(c => `1 ${FinUtils.symbol(c)} = ${retreatRates[c].toLocaleString('ru-RU', { maximumFractionDigits: 2 })} ₹`).join(' · ') || 'не заведён'}
+        <a href="dictionaries.html?tab=rates" class="link font-medium ml-2 ${html.includes('alert-error') ? 'text-error' : html ? 'text-amber-800' : ''}">${html ? '⚠ Курс устарел, обновить' : 'Изменить'}</a>`;
+    el.innerHTML = noEventMode ? '' : html;
 }
 
 function renderCardRates() {

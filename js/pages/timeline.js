@@ -36,6 +36,24 @@ let retreatTimesMap = new Map();
 const SELF_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.5 20.118a7.5 7.5 0 0115 0"/></svg>';
 // Есть примечание у брони или места — значок «записка», текст в подсказке плашки (ТЗ 01.10, п. 6)
 const NOTE_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline;margin-left:3px;vertical-align:-1px"><path d="M8 10h8M8 14h5M21 12a9 9 0 01-13.5 7.8L3 21l1.2-4.5A9 9 0 1121 12z"/></svg>';
+// «Платят вместе» (1006, ВГ 28.12): у гостя без события в группе вместо человечка — двое и «G» («G1», «G2»)
+const GROUP_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="11" viewBox="0 0 26 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.75 7a3.5 3.5 0 11-7 0 3.5 3.5 0 017 0zM2 20a7.25 7.25 0 0114.5 0M17 3.8a3.3 3.3 0 010 6.4M19.5 13.6A6.8 6.8 0 0124 20"/></svg>';
+let payGroups = new Map();         // id визита → { group_id, label, name, members, stays }
+async function loadPayGroups() {
+    payGroups = new Map();
+    const { data, error } = await Layout.db.rpc('fin_pay_group_marks');
+    if (!error) for (const g of (data || [])) for (const id of (g.stays || [])) payGroups.set(id, g);
+}
+// Гость без события: только у них пометка группы, у ретритных — буквы ретрита
+const noEventGuest = res => !res.retreat_id && res.category_id === GUEST_CATEGORY_ID;
+function payGroupMark(res) {
+    const g = noEventGuest(res) && payGroups.get(res.id);
+    if (!g) return '';
+    const payer = g.members.find(m => m.is_payer)?.name;
+    const title = [g.name, `${tf('timeline_pay_together', 'Платят вместе')}: ${g.members.length}`,
+        payer ? `${tf('timeline_pay_payer', 'Главный, кто платит')}: ${payer}` : ''].filter(Boolean).join(' · ');
+    return `<span class="self-mark pay-group" title="${Layout.escapeHtml(title)}">${GROUP_ICON}<b>${Layout.escapeHtml(g.label)}</b></span>`;
+}
 const GUEST_CATEGORY_ID = '6ad3bfdd-cb95-453a-b589-986717615736'; // resident_categories: «Гость»
 let extraBedRetreat = null;  // мероприятие с «Доп. кроватями» в видимом периоде (854)
 let allRetreats = [];         // для выбора ретрита при заселении (наши и сторонние мероприятия)
@@ -371,6 +389,7 @@ async function loadTimelineData() {
     if (residents.some(r => !r.retreat_id)) {
         const { data, error } = await Layout.db.rpc('fin_no_event_uncharged');
         if (!error) for (const row of (data || [])) uncharged.add(row.resident_id);
+        await loadPayGroups();
     }
 
     // Сделка отменена, а бронь в шахматке осталась: сами не снимаем (иначе не заметим, что место
@@ -1072,13 +1091,19 @@ function renderLegend() {
         <span class="text-xs text-gray-600">${selfLabel}</span>
     </div>`;
 
+    // Группа, где один платит за нескольких (1006)
+    const payGroupHtml = `<div class="flex items-center gap-1 whitespace-nowrap">
+        <span class="h-3 px-0.5 rounded shrink-0 flex items-center justify-center gap-0.5 text-[9px] font-bold leading-none" style="background: #3b82f6; color: #fff;">${GROUP_ICON}G</span>
+        <span class="text-xs text-gray-600">${e(tf('timeline_pay_together', 'Платят вместе'))}</span>
+    </div>`;
+
     // Пропуск питания — крестик на полосе (ВГ 08.10)
     const notEatingHtml = `<div class="flex items-center gap-1 whitespace-nowrap">
         <span class="w-3 h-3 rounded shrink-0 flex items-center justify-center legend-away" style="background: #0e9f6e; color: #fff;">${AWAY_X}</span>
         <span class="text-xs text-gray-600">${e(tf('timeline_not_eating', 'Не ест'))}</span>
     </div>`;
 
-    legend.innerHTML = categoriesHtml + selfHtml + bookingHtml + notEatingHtml + cleaningHtml;
+    legend.innerHTML = categoriesHtml + selfHtml + payGroupHtml + bookingHtml + notEatingHtml + cleaningHtml;
     document.getElementById('btColorsText').textContent = tf('board_colors', 'Цвета');
 }
 
@@ -3297,6 +3322,8 @@ function openResidentModal(guestData, buildingName, roomName) {
             <span>${uncharged.has(res.id) ? `<span class="text-gray-500 mr-1">${Layout.escapeHtml(tf('timeline_not_charged', 'Не начислено и не оплачено'))} ·</span>` : ''}<a href="${finHref(res)}" class="link link-primary font-medium">${Layout.escapeHtml(tf('timeline_charge_payment', 'Начисление и оплата'))} →</a></span>
         </div>`;
     }
+    // Кто платит вместе и кнопка в начисление или оплату (1006)
+    if (noEventGuest(res)) infoHtml += '<div id="residentPayGroup"></div>';
 
     // Группа (стороннее мероприятие): платит организатор за все места — из карточки любого
     // члена группы сразу в окно «Начислить группе», его строка подсвечена (ВГ 12.12)
@@ -3558,6 +3585,7 @@ function openResidentModal(guestData, buildingName, roomName) {
 
     document.getElementById('residentInfo').innerHTML = infoHtml;
     renderKidsRow();
+    renderPayGroup();
     loadResidentHistory(res);
 
     // Кнопки действий (только если есть права на редактирование)
@@ -4453,6 +4481,89 @@ function renderKidsRow() {
         <span class="text-gray-500">${e(tf('timeline_kids_no_bed', 'Дети без кровати'))}:</span>
         <span class="flex flex-wrap justify-end items-center gap-1">${chips}</span>
     </div>`;
+}
+
+// ----- «Платят вместе» в окне гостя без события (1006): только деньги — место, даты и статус у каждого свои -----
+const payMemberId = m => m.participant_id || m.resident_id;
+let payPick = false;            // выбирают, с кем из соседей платят вместе
+// Соседи по номеру или по брони на те же дни, ещё без группы
+function payNeighbours(res) {
+    const end = r => r.check_out || '9999';
+    return periodResidents.filter(r => r.id !== res.id && noEventGuest(r) && r.status !== 'cancelled' && !payGroups.has(r.id)
+        && ((res.room_id && r.room_id === res.room_id) || (res.booking_id && r.booking_id === res.booking_id))
+        && r.check_in < end(res) && res.check_in < end(r)
+        && !(r.vaishnava_id && r.vaishnava_id === res.vaishnava_id));
+}
+function renderPayGroup(keepPick) {
+    const box = document.getElementById('residentPayGroup');
+    if (!box || !currentResident) return;
+    if (!keepPick) payPick = false;
+    const res = currentResident.rawData, g = payGroups.get(res.id);
+    const admin = window.hasPermission?.('fin_admin'), fin = admin || window.hasPermission?.('fin_observer');
+    const debt = debtorsSet.has(finKey(res)), free = uncharged.has(res.id);
+    const go = fin && (debt || (free && admin))
+        ? `<a href="${finHref(res)}" target="_blank" class="btn btn-primary btn-sm">${e(free ? tf('timeline_pay_charge', 'Начислить')
+            : g ? tf('timeline_pay_accept_group', 'Принять оплату за группу') : tf('timeline_pay_accept', 'Принять оплату'))}</a>` : '';
+    if (g) {
+        const lead = g.members.find(m => m.is_payer);
+        box.innerHTML = `<div class="py-2 border-b space-y-2">
+            <div class="flex flex-wrap justify-between gap-2"><b class="flex items-center gap-1">${GROUP_ICON} ${e(g.label)} · ${e(tf('timeline_pay_together', 'Платят вместе'))}, ${g.members.length}</b><span id="payGroupDebt"></span></div>
+            <div>${g.members.map(m => e(m.name || '—')).join(', ')}</div>
+            ${admin ? `<label class="flex flex-wrap items-center gap-2"><span class="text-gray-500">${e(tf('timeline_pay_payer', 'Главный, кто платит'))}</span>
+                <select id="payGroupLead" class="select select-bordered select-sm max-w-[14rem]">${g.members.map(m => `<option value="${payMemberId(m)}" ${m.is_payer ? 'selected' : ''}>${e(m.name || '—')}</option>`).join('')}</select></label>
+            <div class="flex gap-2"><input type="text" id="payGroupName" maxlength="60" class="input input-bordered input-sm flex-1 min-w-0" aria-label="${e(tf('timeline_pay_group_name', 'Название, если нужно: Семья Патель'))}"
+                placeholder="${e(tf('timeline_pay_group_name', 'Название, если нужно: Семья Патель'))}" value="${e(g.name || '')}"><button type="button" class="btn btn-sm" data-action="pay-name">${e(t('save'))}</button></div>`
+            : `<div class="text-gray-500">${e(tf('timeline_pay_payer', 'Главный, кто платит'))}: ${e(lead?.name || '—')}</div>${g.name ? `<div>${e(g.name)}</div>` : ''}`}
+            <div class="flex flex-wrap gap-2">${go}${admin ? `<button type="button" class="btn btn-ghost btn-sm" data-action="pay-split">${e(tf('timeline_pay_split', 'Разбить группу'))}</button>` : ''}</div>
+        </div>`;
+        if (fin) payGroupDebt(g);
+        return;
+    }
+    const near = admin ? payNeighbours(res) : [];
+    if (!near.length) { box.innerHTML = go ? `<div class="py-2 border-b">${go}</div>` : ''; return; }
+    box.innerHTML = `<div class="py-2 border-b space-y-2">
+        <div>${e(tf('timeline_pay_each', 'Каждый платит за себя'))}</div>
+        ${payPick ? `<div class="flex flex-col gap-2">${near.map(r => `<label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" class="checkbox checkbox-sm" data-pay-with="${r.id}" checked> ${e(selfSeatName(r))}</label>`).join('')}</div>`
+            : `<div class="text-gray-500">${e(tf('timeline_pay_in_room', 'В номере ещё'))}: ${near.map(r => e(selfSeatName(r))).join(', ')}</div>`}
+        <div class="flex flex-wrap gap-2">${go}<button type="button" class="btn btn-outline btn-sm" data-action="pay-join">${e(tf('timeline_pay_together', 'Платят вместе'))}</button></div>
+    </div>`;
+}
+// Один сосед — объединяем сразу; несколько — сначала отметить, с кем
+function joinPayGroup(btn) {
+    const res = currentResident.rawData, near = payNeighbours(res);
+    if (near.length > 1 && !payPick) { payPick = true; renderPayGroup(true); return; }
+    const on = new Set([...document.querySelectorAll('[data-pay-with]:checked')].map(x => x.dataset.payWith));
+    const all = [res, ...(near.length > 1 ? near.filter(r => on.has(r.id)) : near)];
+    if (all.length < 2) { payPick = false; renderPayGroup(); return; }
+    savePayGroup({ members: [...new Set(all.map(r => r.vaishnava_id).filter(Boolean))], residents: all.filter(r => !r.vaishnava_id).map(r => r.id),
+        payer_id: res.vaishnava_id || res.id }, btn);
+}
+async function savePayGroup(change, btn) {
+    const res = currentResident.rawData, g = payGroups.get(res.id);
+    if (change.split && !confirm(tf('timeline_pay_split_confirm', 'Разбить группу? Каждый будет платить отдельно. Начисления и внесённые деньги не изменятся'))) return;
+    const base = g ? { members: g.members.map(m => m.participant_id).filter(Boolean), residents: g.members.map(m => m.resident_id).filter(Boolean),
+        payer_id: g.members.filter(m => m.is_payer).map(payMemberId)[0] } : {};
+    btn.disabled = true;
+    const { data, error } = await Layout.db.rpc('fin_pay_group_save', { payload: { ...base, ...change } });
+    btn.disabled = false;
+    if (error || !data?.ok) { Layout.showNotification(error?.message || data?.error?.message || t('error'), 'error'); renderPayGroup(); return; }
+    await loadPayGroups();
+    renderPayGroup();
+    renderTable();
+}
+// Общий долг — только тем, кому открыты финансы
+let noEventRetreat = null;
+async function payGroupDebt(g) {
+    const ids = g.members.map(m => m.participant_id).filter(Boolean), res = currentResident;
+    if (!ids.length) return;
+    if (!noEventRetreat) noEventRetreat = (await Layout.db.rpc('fin_get_no_event_retreat')).data;
+    const list = await Promise.all(ids.map(id => Layout.db.rpc('fin_get_participant_balance', { p_participant: id, p_retreat: noEventRetreat })));
+    const el = document.getElementById('payGroupDebt');
+    if (!el || currentResident !== res || list.some(x => x.error)) return;
+    const sum = {};
+    list.forEach(({ data }) => { const n = Number(data?.net) || 0, c = data?.currency || 'INR'; if (n > 0.005) sum[c] = (sum[c] || 0) + n; });
+    const text = Object.entries(sum).map(([c, v]) => `${{ INR: '₹', USD: '$', EUR: '€', RUB: '₽' }[c] || c} ${v.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}`).join(' + ');
+    el.innerHTML = text ? `<span class="text-error font-medium">${e(tf('timeline_pay_group_debt', 'Долг группы'))} ${e(text)}</span>` : '';
 }
 
 // ----- Дети в форме брони: черновик, пишется в базу по «Сохранить» -----
@@ -5750,7 +5861,7 @@ let _searchMatches = [];
 let _searchIndex = 0;
 let _searchCurrentId = null;
 // Ищем по имени и по департаменту: «кухня» подсветит всех, кто едет в Кухню, и покажет их число
-const guestMatchesSearch = guest => `${guest.name} ${guest.dept || ''}`.toLowerCase().includes(_searchQuery);
+const guestMatchesSearch = guest => `${guest.name} ${guest.dept || ''} ${payGroups.get(guest.rawData?.id)?.name || ''}`.toLowerCase().includes(_searchQuery);
 
 function onTimelineSearch(query) {
     _searchQuery = query.trim().toLowerCase();
@@ -6265,7 +6376,7 @@ function renderTable() {
                         const selfLabel = selfLabelRaw === 'timeline_self_guest' ? 'Гость без события — приехал не на ретрит и не на мероприятие' : selfLabelRaw;
                         // Место после «$» и «◆» — там же, где буквы ретрита: у гостя без ретрита вместо них человечек
                         const selfHtml = guest.isSelf
-                            ? `<span class="self-mark" title="${Layout.escapeHtml(selfLabel)}">${SELF_ICON}</span>`
+                            ? payGroupMark(guest.rawData) || `<span class="self-mark" title="${Layout.escapeHtml(selfLabel)}">${SELF_ICON}</span>`
                             : '';
                         // Значок «$»: красный — участник должен, зелёный — должны мы.
                         // Клик ведёт в финансы участника (суммы шахматке недоступны)
@@ -6426,6 +6537,12 @@ function setupTimelineDelegation() {
             }
             // Кнопка «Уезжает на время / Изменить» стоит в строке «Питание по дням», не в блоке действий
             if (el.dataset.action === 'meal-days') showMealDaysScreen();
+            if (el.dataset.action === 'pay-join') joinPayGroup(el);
+            if (el.dataset.action === 'pay-split') savePayGroup({ split: true }, el);
+            if (el.dataset.action === 'pay-name') savePayGroup({ name: document.getElementById('payGroupName').value }, el);
+        });
+        info.addEventListener('change', ev => {
+            if (ev.target.id === 'payGroupLead') savePayGroup({ payer_id: ev.target.value }, ev.target);
         });
     }
     // Делегирование для таблицы таймлайна
@@ -6652,7 +6769,7 @@ function renderSelfGroupHtml(kind) {
         const title = [name, dept, cat ? Layout.getName(cat) : '', retreat ? Layout.getName(retreat) : '', dates, meals,
             booked ? t('timeline_booking') : '', res.fromCrm ? crmHint : '', note].filter(Boolean).join(' · ');
         const badge = res.fromCrm ? '' : balanceBadge(res, debtorsSet.has(finKey(res)), creditorsSet.has(finKey(res)));
-        const inner = `${badge}${tag && !seatLabel ? `<span class="retreat-tag">${e(tag.tag)}</span>` : ''}${e(name)}${dept ? `<span class="opacity-80"> · ${e(dept)}</span>` : ''}${note ? NOTE_ICON : ''}${kidsBadge(res)}&nbsp;<span class="opacity-70">(${e(meals.toLowerCase())})</span>`
+        const inner = `${badge}${res.fromCrm ? '' : payGroupMark(res)}${tag && !seatLabel ? `<span class="retreat-tag">${e(tag.tag)}</span>` : ''}${e(name)}${dept ? `<span class="opacity-80"> · ${e(dept)}</span>` : ''}${note ? NOTE_ICON : ''}${kidsBadge(res)}&nbsp;<span class="opacity-70">(${e(meals.toLowerCase())})</span>`
             + (res.fromCrm ? '<span class="self-crm">CRM</span>' : '') + awayHtml;
         const cls = `guest-bar self-stay${mealsCls(res.has_meals)}${booked ? ' self-booked' : ''}`;
         const style = `width: ${width}px; --cat-color: ${catColor};`;

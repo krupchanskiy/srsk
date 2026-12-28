@@ -117,7 +117,7 @@ async function showTariffLine() {
 // ==================== СПИСОК ВИЗИТОВ ЗА ПЕРИОД ====================
 // Визиты из шахматки за месяц / квартал / год: начислено ли и итог по гостю.
 // Должники из любых периодов — в таблице над списком (fin-participants.js), ВГ 28.09
-const gv = { step: 'month', from: null, to: null, filter: 'all', list: [], запрос: 0 };
+const gv = { step: 'month', from: null, to: null, filter: 'all', list: [], группы: new Map(), запрос: 0 };
 
 function границы(step, iso) {
     const d = DateUtils.parseDate(iso);
@@ -159,11 +159,13 @@ async function loadVisitList() {
     }
     const n = ++gv.запрос;
     loadUpkeep(n);
-    if (!gv.list.length) body.innerHTML = `<tr><td colspan="6" class="text-center py-6"><span class="loading loading-spinner loading-sm"></span></td></tr>`;
-    const { data, error } = await Layout.db.rpc('fin_list_no_event_visits', { p_from: gv.from, p_to: gv.to });
+    if (!gv.list.length) body.innerHTML = '<div class="text-center py-6"><span class="loading loading-spinner loading-sm"></span></div>';
+    const [{ data, error }, метки] = await Promise.all([
+        Layout.db.rpc('fin_list_no_event_visits', { p_from: gv.from, p_to: gv.to }), Layout.db.rpc('fin_pay_group_marks')]);
     if (n !== gv.запрос) return;   // период успели сменить
     if (error) { Layout.handleError(error, 'Визиты'); return; }
     gv.list = data || [];
+    gv.группы = new Map((метки.data || []).flatMap(g => (g.stays || []).map(rid => [rid, g])));   // «G1» — как в шахматке (1006)
     renderVisitList();
 }
 
@@ -200,17 +202,17 @@ async function loadUpkeep(n) {
     const итоговая = сРемонтом.every(u => u.service.rate?.final);
     const строка = (назв, v, прим) => `<tr><td class="text-sm">${назв}<div class="text-xs opacity-60">${прим}</div></td>
         <td class="text-right font-mono whitespace-nowrap">${v == null ? '<span class="font-sans text-sm opacity-60">нет данных</span>' : inr(Math.round(v))}</td></tr>`;
-    box.innerHTML = `<div class="bg-base-100 rounded-xl shadow-sm p-4">
-        <div class="flex items-center gap-2 font-semibold">Поддержание ШРСК — расходы на гостей без события
-            <a href="maintenance.html#help" class="btn btn-ghost btn-xs btn-circle" title="Как считается">?</a></div>
-        <div class="text-xs opacity-60 mb-1">Считается так же, как у ретритов: за занятые ночи. Это расчёт, а не проводка; гостю не начисляется. Входят только те, кто платил за себя</div>
+    const раскрыт = box.querySelector('details')?.open;
+    box.innerHTML = `<details class="bg-base-100 rounded-2xl shadow-sm px-4 py-3" ${раскрыт ? 'open' : ''}>
+        <summary class="cursor-pointer font-medium">Поддержание ШРСК: расходы на гостей без события, ${inr(Math.round(свет) + Math.round(ремонт))}${безСчёта.length ? ' <span class="text-warning">⚠ не полностью</span>' : ''}</summary>
+        <div class="text-sm text-gray-600 my-2">Считается так же, как у ретритов: за занятые ночи. Это расчёт, а не проводка; гостю не начисляется. Входят только те, кто платил за себя. <a href="maintenance.html#help" class="link">Как считается</a></div>
         ${безСчёта.length ? `<div class="text-xs text-warning mb-1">⚠ Нет счёта за свет: ${безСчёта.map(имя).join(', ')} — электричество за это время не посчитано (это не ноль)</div>` : ''}
         <table class="table table-sm"><tbody>
             ${строка('Электричество', безСчёта.length === месяцы.length ? null : свет, 'свет за их номера и дни')}
             ${строка('Обслуживание', сРемонтом.length ? ремонт : null, !сРемонтом.length ? 'считается с 27.11.2026'
                 : `${ставка ? `${inr(round2(Number(ставка)))} за номер в сутки × ${round2(ночи)} ноч.; ` : ''}${итоговая ? 'сумма окончательная' : 'доля корректируется до 31 декабря'}`)}
             <tr class="font-semibold border-t-2 border-base-300"><td>Всего за период</td><td class="text-right font-mono whitespace-nowrap">${inr(Math.round(свет) + Math.round(ремонт))}</td></tr>
-        </tbody></table></div>`;
+        </tbody></table></details>`;
 }
 
 // Состояние визита: не начислено (приехал, а денег не спросили) / предстоит / долг / аванс / оплачено.
@@ -233,46 +235,80 @@ function недоначислено(v) {
 const меткаКатегории = v => v.category === 'visiting_volunteer'
     ? ' <span class="badge badge-info badge-outline badge-xs" title="Живёт не у нас, за прасад платит сам">приходящий волонтёр</span>' : '';
 
+// Одна строка — один визит; должники и авансы без визита в этом периоде — тоже строкой,
+// чтобы долг прошлых месяцев не потерялся. Сверху — кому не начислено, потом долги (ВГ 28.12)
+const ПОРЯДОК = { uncharged: 0, debt: 1, advance: 2, upcoming: 3, paid: 4, free: 5 };
+function строкиСписка() {
+    const все = gv.list.map(v => ({ v, id: v.vaishnava_id, name: v.name, st: состояние(v), net: Number(v.balance?.net) || 0, cur: v.balance?.currency || 'INR', g: gv.группы.get(v.resident_id) }));
+    const есть = new Set(gv.list.map(v => v.vaishnava_id));
+    const прежние = FinParticipants.list().filter(p => !есть.has(p.participant_id) && Math.abs(Number(p.balance?.net) || 0) > 0.005)
+        .map(p => ({ v: null, id: p.participant_id, name: p.name, st: Number(p.balance.net) > 0 ? 'debt' : 'advance', net: Number(p.balance.net), cur: p.balance.currency || 'INR' }));
+    return [...все, ...прежние];
+}
 function renderVisitList() {
     const body = document.getElementById('gvBody');
     const q = (document.getElementById('gvSearch')?.value || '').trim().toLowerCase();
-    const все = gv.list.map(v => ({ v, st: состояние(v) }));
-    const пропущено = все.filter(x => x.st === 'uncharged').length;
-    const должников = new Set(все.filter(x => x.st === 'debt').map(x => x.v.vaishnava_id)).size;
-    // О каждом пропуске — предупреждение сверху, клик ведёт к списку (ВГ)
-    document.getElementById('gvSummary').innerHTML = [
-        `визитов: ${все.length}`,
-        пропущено ? `<button type="button" class="link text-warning font-medium" data-gv-filter="uncharged">⚠ не начислено: ${пропущено}</button>` : '',
-        должников ? `<button type="button" class="link text-error" data-gv-filter="debt">с долгом: ${должников}</button>` : ''
-    ].filter(Boolean).join(' · ');
-    document.querySelectorAll('.join [data-gv-filter]').forEach(b => b.classList.toggle('btn-active', b.dataset.gvFilter === gv.filter));
-    const list = все.filter(({ v, st }) => (gv.filter === 'all' || st === gv.filter || (gv.filter === 'paid' && (st === 'advance' || st === 'free')))
-        && (!q || (v.name || '').toLowerCase().includes(q)))
-        .sort((a, b) => b.v.check_in.localeCompare(a.v.check_in) || (a.v.name || '').localeCompare(b.v.name || '', 'ru'));
-    const итог = ({ v, st }) => {
-        const cur = v.balance?.currency || 'INR';
-        const net = Math.abs(Number(v.balance?.net) || 0);
-        if (st === 'uncharged') return `<span class="badge badge-warning badge-sm whitespace-nowrap">⚠ ${Number(v.charged) > 0 ? `начислено по ${дата(v.charged_to)}` : 'не начислено'}</span>`;
-        if (st === 'upcoming') return `<span class="badge badge-ghost badge-sm">предстоит</span>`;
-        if (st === 'free') return `<span class="badge badge-ghost badge-sm whitespace-nowrap" title="${e(v.no_charge_reason)}">без оплаты · ${e(v.no_charge_reason)}</span>`;
-        if (st === 'debt') return `<span class="badge badge-error badge-outline whitespace-nowrap font-mono">Долг ${FinUtils.fmtMoney(net, cur)}</span>`;
-        if (st === 'advance') return `<span class="badge badge-success badge-outline whitespace-nowrap font-mono">Аванс ${FinUtils.fmtMoney(net, cur)}</span>`;
-        return `<span class="badge badge-success badge-outline whitespace-nowrap gap-1">${FinUtils.ICONS.check} Оплачено</span>`;
+    const все = строкиСписка(), админ = window.hasPermission?.('fin_admin');
+    const людей = st => new Set(все.filter(x => x.st === st).map(x => x.id)).size;
+    const пропущено = все.filter(x => x.st === 'uncharged').length, должников = людей('debt'), авансов = людей('advance');
+    const чип = (k, текст, cls = '') => `<button type="button" class="btn btn-sm h-10 ${gv.filter === k ? 'btn-primary' : `btn-outline bg-base-100 ${cls}`}" aria-pressed="${gv.filter === k}" data-gv-filter="${k}">${текст}</button>`;
+    document.getElementById('gvSummary').innerHTML = чип('uncharged', `${пропущено ? '⚠ ' : ''}Не начислено: ${пропущено}`, пропущено ? 'text-amber-800' : '')
+        + чип('debt', `С долгом: ${должников}`, должников ? 'text-error' : '') + (авансов ? чип('advance', `Авансы: ${авансов}`, 'text-green-800') : '')
+        + чип('paid', 'Оплачено') + чип('all', 'Все');
+    const список = все.filter(x => (gv.filter === 'all' || x.st === gv.filter || (gv.filter === 'paid' && x.st === 'free'))
+        && (!q || `${x.name || ''} ${x.g?.name || ''}`.toLowerCase().includes(q) || String(x.v?.room || '').toLowerCase() === q));
+    // люди одной группы рядом: место группы — по самому срочному из неё, главный первым
+    const место = new Map();
+    список.forEach(x => { const k = x.g?.group_id || x, м = место.get(k), п = ПОРЯДОК[x.st], d = x.v?.check_in || '';
+        место.set(k, м ? { п: Math.min(м.п, п), d: м.d > d ? м.d : d } : { п, d }); });
+    const главный = x => !!x.g?.members.find(m => (m.participant_id || m.resident_id) === ключЧеловека(x.v))?.is_payer;
+    список.sort((a, b) => { const ka = a.g?.group_id || a, kb = b.g?.group_id || b, ма = место.get(ka), мб = место.get(kb);
+        return ма.п - мб.п || мб.d.localeCompare(ма.d) || (ka === kb ? главный(b) - главный(a) : (a.g?.group_id || '').localeCompare(b.g?.group_id || ''))
+            || (a.name || '').localeCompare(b.name || '', 'ru'); });
+    const итог = x => {
+        const v = x.v, сумма = FinUtils.fmtMoney(Math.abs(x.net), x.cur);
+        const знак = (cls, текст, title = '') => `<span class="font-medium ${cls}" title="${e(title)}">${текст}</span>`;
+        if (x.st === 'uncharged') return знак('text-amber-800', `⚠ ${Number(v.charged) > 0 ? `Начислено по ${дата(v.charged_to)}` : 'Не начислено'}`);
+        if (x.st === 'upcoming') return знак('text-gray-600', 'Предстоит');
+        if (x.st === 'free') return знак('text-gray-600', `Без оплаты · ${e(v.no_charge_reason)}`);
+        if (x.st === 'debt') return знак('text-error', `Долг ${сумма}`, 'По гостю за все визиты');
+        if (x.st === 'advance') return знак('text-green-800', `Аванс ${сумма}`, 'По гостю за все визиты');
+        return знак('text-green-800', `${FinUtils.ICONS.check} Оплачено`);
     };
-    body.innerHTML = list.map(x => {
-        const v = x.v;
-        return `<tr class="cursor-pointer hover:bg-base-200" data-gv-visit="${v.resident_id}" tabindex="0">
-            <td class="font-medium">${e(v.name)}${меткаКатегории(v)}${v.vaishnava_id ? '' : ' <span class="badge badge-ghost badge-xs" title="В шахматке только имя — карточку привяжем при начислении">без карточки</span>'}</td>
-            <td class="whitespace-nowrap">${v.room ? `${e(v.building || '')} №${e(String(v.room))}` : '<span class="opacity-50">без номера</span>'}</td>
-            <td class="whitespace-nowrap">${дата(v.check_in)} — ${v.check_out ? дата(v.check_out) : '…'}</td>
-            <td class="text-right">${v.check_out ? днейМежду(v.check_in, v.check_out) : '—'}</td>
-            <td class="text-right font-mono">${Number(v.charged) > 0 ? FinUtils.fmtMoney(v.charged, v.charge_currency || 'INR') : '<span class="opacity-40">—</span>'}</td>
-            <td class="text-right">${итог(x)}</td>
-        </tr>`;
-    }).join('') || `<tr><td colspan="6" class="text-center py-6 opacity-60">${gv.list.length ? 'Ничего не найдено' : 'Гостей без события за период нет'}</td></tr>`;
+    const группой = x => {
+        if (!x.g) return '';
+        const платит = x.g.members.find(m => m.is_payer);
+        return `<div class="text-sm text-gray-600"><b>${e(x.g.label)}</b>${x.g.name ? ` ${e(x.g.name)}` : ''}: ${главный(x) ? `главный, платит за ${x.g.members.length} чел.` : `платит ${e(платит?.name || '—')}`}</div>`;
+    };
+    body.innerHTML = список.map(x => {
+        const v = x.v, rid = v?.resident_id || '', ночей = v?.check_out ? днейМежду(v.check_in, v.check_out) : null;
+        const начислить = x.st === 'uncharged' || x.st === 'upcoming', дело = админ && (начислить || x.st === 'debt');
+        const кнопка = !админ && !x.id ? '' : `<button type="button" class="btn btn-sm h-10 w-full ${!дело ? 'btn-ghost' : x.st === 'upcoming' ? 'btn-outline bg-base-100' : 'btn-primary'}" data-gv-go="${rid}" data-pid="${x.id || ''}" data-st="${x.st}">${
+            !дело ? 'Открыть' : начислить ? 'Начислить' : 'Принять оплату'}</button>`;
+        return `<div class="grid sm:grid-cols-2 lg:grid-cols-[15rem_1fr_13rem_11rem] items-center gap-x-4 gap-y-2 px-4 py-3">
+            <div class="min-w-0">${x.id ? `<button type="button" class="font-semibold text-lg leading-tight text-left hover:underline" data-gv-card="${x.id}" data-rid="${rid}" title="Счёт и платежи">${e(x.name)}</button>` : `<span class="font-semibold text-lg leading-tight">${e(x.name)}</span>`}
+                ${v ? меткаКатегории(v) : ''}${v && !x.id ? ' <span class="badge badge-ghost badge-sm" title="В шахматке только имя — карточку привяжем при начислении">без карточки</span>' : ''}${группой(x)}</div>
+            <div>${v ? `${v.room ? `<b>№${e(String(v.room))}</b> · ` : ''}${период(v)}
+                <div class="text-sm text-gray-600">${[v.room ? e(v.building || '') : 'Самостоятельно', ночей !== null ? ночи(ночей) : ''].filter(Boolean).join(', ')}</div>` : '<span class="text-gray-600">Не из этого периода</span>'}</div>
+            <div>${итог(x)}${Number(v?.charged) > 0 ? `<div class="text-sm text-gray-600">начислено ${FinUtils.fmtMoney(v.charged, v.charge_currency || 'INR')}</div>` : ''}</div>
+            ${кнопка}</div>`;
+    }).join('') || `<div class="text-center py-8">${gv.list.length ? 'Никого не нашли' : 'Гостей без события за период нет'}</div>`;
 }
 
-// Визит: уже начислено — карточка гостя (приём оплаты), иначе — окно начисления с этим визитом
+// «26 дек — 29 дек 2026»: год один раз, если он общий
+const период = v => `${v.check_out?.slice(0, 4) === v.check_in.slice(0, 4) ? дата(v.check_in).replace(/\s*\d{4}$/, '') : дата(v.check_in)} — ${v.check_out ? дата(v.check_out) : '…'}`;
+const сдвиг = (iso, n) => { const d = DateUtils.parseDate(iso); d.setDate(d.getDate() + n); return DateUtils.toISO(d); };
+const пересекаются = (a, b) => a.check_in <= (b.check_out || b.check_in) && (a.check_out || a.check_in) >= b.check_in;
+
+// Визиты остальных из группы «платят вместе» на те же дни
+async function визитыГруппы(v) {
+    const { data: люди } = await Layout.db.rpc('fin_pay_group_get', { p_ids: [v.vaishnava_id], p_residents: [] });
+    if (!люди?.length) return [];
+    const { data } = await Layout.db.rpc('fin_list_no_event_visits', { p_from: v.check_in, p_to: v.check_out || v.check_in });
+    return (data || []).filter(x => x.resident_id !== v.resident_id && люди.some(m => (m.participant_id || m.resident_id) === ключЧеловека(x)));
+}
+
+// Визит: не начислено — окно начисления, долг — окно оплаты, оплачено — карточка гостя
 async function openVisit(rid, known, extra = {}) {
     let v = known || gv.list.find(x => x.resident_id === rid);
     if (!v) {
@@ -288,9 +324,18 @@ async function openVisit(rid, known, extra = {}) {
         if (Number(v.charged) > 0 && v.vaishnava_id) { FinParticipants.openCardById(v.vaishnava_id); return; }
         Layout.showNotification('Начисляет администратор финансов', 'warning'); return;
     }
-    // Всегда через список с галочками (ВГ 01.12): отмечают, за кого платят — одного или
-    // нескольких; кому не начислено — начисление, потом оплата сразу за всех отмеченных
-    open({ rid: v.resident_id, from: v.check_in, to: v.check_out || v.check_in, ...extra });
+    // Сразу нужное окно (ВГ 28.12): не начислено — начисление, долг — оплата, оплачено — карточка.
+    // Человек из группы открывает всю группу; кому-то в ней не начислено — сначала начисление
+    const st = состояние(v);
+    if (!extra.edit && v.vaishnava_id && st !== 'uncharged' && st !== 'upcoming' && st !== 'free') {
+        const группаДолжна = (await визитыГруппы(v)).map(состояние);
+        if (!группаДолжна.includes('uncharged')) {
+            if (st === 'debt' || группаДолжна.includes('debt')) await FinPay.open([v.vaishnava_id]);
+            else await FinParticipants.openCardById(v.vaishnava_id);
+            return;
+        }
+    }
+    await open({ rid: v.resident_id, from: v.check_in, to: v.check_out || v.check_in, ...extra });
 }
 
 // ==================== ОКНО НАЧИСЛЕНИЯ ====================
@@ -310,16 +355,15 @@ async function отметитьГруппу(v, шире) {
     const нет = () => data.filter(m => !visits.some(x => изГруппы(x) === m));
     // у остальных могут быть другие даты — расширяем период, чтобы никто не потерялся
     if (шире && нет().length) {
-        const сдвиг = (iso, n) => { const d = DateUtils.parseDate(iso); d.setDate(d.getDate() + n); return DateUtils.toISO(d); };
         document.getElementById('gcFrom').value = сдвиг(v.check_in, -14);
         document.getElementById('gcTo').value = сдвиг(v.check_out || v.check_in, 14);
         await loadVisits();
     }
-    const конец = x => x.check_out || x.check_in, было = selected.size;
+    const было = selected.size;
     for (const m of data) {
         const его = visits.filter(x => изГруппы(x) === m);
         if (!его.length || ключЧеловека(v) === (m.participant_id || m.resident_id)) continue;
-        const рядом = его.filter(x => x.check_in <= конец(v) && конец(x) >= v.check_in);
+        const рядом = его.filter(x => пересекаются(x, v));
         for (const x of рядом.length ? рядом : его.slice(0, 1)) if (!selected.has(x.resident_id)) await отметить(x.resident_id, true);
     }
     группа.forEach(m => { m.отмечен = m.отмечен || visits.some(x => selected.has(x.resident_id) && изГруппы(x) === m); });
@@ -363,6 +407,7 @@ async function платятВместе(да) {
     вместе = да;
     renderForms();
 }
+
 // Главный — кто платит за группу; откроют любого, а оплата будет его
 const ктоГлавный = () => { const m = группа.find(x => x.is_payer) || группа[0]; return m && (m.participant_id || m.resident_id); };
 async function назначитьГлавного(id) {
@@ -370,31 +415,57 @@ async function назначитьГлавного(id) {
     группа.forEach(m => { m.is_payer = (m.participant_id || m.resident_id) === id; });
     renderForms();
 }
+// × у гостя: из этого расчёта уходит и дальше платит отдельно
+async function убратьГостя(rid) {
+    const id = ключЧеловека(forms[rid].v);
+    if (изГруппы(forms[rid].v) && вместе && !послеЗаписи) { await вывестиИзГруппы(id); return; }
+    selected.delete(rid);
+    delete forms[rid];
+    renderVisits();
+    renderForms();
+}
 async function вывестиИзГруппы(id) {
     const имя = группа.find(m => (m.participant_id || m.resident_id) === id)?.name || 'Гость';
-    if (!confirm(`${имя} платит отдельно? Из этого расчёта он тоже уйдёт. Начисленное и внесённое раньше не изменится`)) return;
     const было = группа;
     группа = группа.filter(m => (m.participant_id || m.resident_id) !== id);
     const места = [...selected].filter(rid => ключЧеловека(forms[rid].v) === id);
     места.forEach(rid => selected.delete(rid));
     if (!await сохранитьГруппу({ remove: [id] })) { группа = было; места.forEach(rid => selected.add(rid)); return; }
+    if (группа.length < 2) группа = [];
     места.forEach(rid => { delete forms[rid]; });
+    Layout.showNotification(`${имя} платит отдельно. Начисленное и внесённое раньше не изменилось`, 'info');
     renderVisits();
     renderForms();
 }
 const группаHtml = () => {
     const люди = new Map([...группа.map(m => [m.participant_id || m.resident_id, m.name]), ...[...selected].map(rid => [ключЧеловека(forms[rid]?.v || {}), forms[rid]?.v.name])]);
     if (послеЗаписи || люди.size < 2 || pickerOpen) return '';
-    if (!вместе) return `<div class="flex flex-wrap items-center gap-3 mb-3"><span>Каждый платит отдельно</span><button type="button" class="btn btn-ghost btn-sm px-2" data-gc-together="1">Платят вместе</button></div>`;
+    if (!вместе) return `<div class="rounded-xl bg-base-200 px-3 py-2 mb-2 flex flex-wrap items-center gap-2"><span>Каждый платит отдельно</span><button type="button" class="btn btn-ghost btn-sm" data-gc-together="1">Платят вместе</button></div>`;
     const вСписке = new Set([...selected].map(rid => ключЧеловека(forms[rid].v))), главный = ктоГлавный();
-    const ещё = [...люди].filter(([id]) => !вСписке.has(id)).map(([, n]) => n || 'без имени');
-    return `<div class="rounded-xl bg-base-200 px-3 py-2 mb-3">
-        <div class="flex flex-wrap items-center gap-x-3 gap-y-1"><b>Платят вместе, ${люди.size} чел.</b>
-            <label class="flex items-center gap-2">Главный, кто платит <select class="select select-bordered select-sm max-w-[220px]" data-gc-lead="1">${[...люди].map(([id, n]) => `<option value="${id}" ${id === главный ? 'selected' : ''}>${e(n || 'без имени')}</option>`).join('')}</select></label>
-            <button type="button" class="btn btn-ghost btn-sm px-2" data-gc-together="0">Разбить группу</button></div>
-        <div class="flex flex-wrap gap-2 mt-1">${[...люди].map(([id, n]) => `<button type="button" class="btn btn-sm bg-base-100" data-gc-out="${id}" title="Вывести: платит отдельно" aria-label="Вывести из группы: ${e(n || 'без имени')}">${e(n || 'без имени')} ${svg('M6 6l12 12M18 6L6 18', 'w-4 h-4')}</button>`).join('')}</div>
-        ${ещё.length ? `<div class="text-amber-800 mt-1">⚠ В группе, но сейчас не считаем: ${e(ещё.join(', '))}</div>` : ''}</div>`;
+    const ещё = [...люди].filter(([id]) => !вСписке.has(id));
+    return `<div class="rounded-xl bg-base-200 px-3 py-2 mb-2">
+        <div class="flex flex-wrap items-center gap-2">
+            <label class="flex flex-wrap items-center gap-2"><span>Платят вместе, деньги даёт</span> <select class="select select-bordered select-sm max-w-[220px]" data-gc-lead="1">${[...люди].map(([id, n]) => `<option value="${id}" ${id === главный ? 'selected' : ''}>${e(n || 'без имени')}</option>`).join('')}</select></label>
+            <button type="button" class="btn btn-ghost btn-sm" data-gc-together="0">Разбить группу</button></div>
+        ${ещё.length ? `<div class="flex flex-wrap items-center gap-2 text-amber-800 mt-1">⚠ В группе, но сейчас не считаем: ${ещё.map(([id, n]) => `<button type="button" class="btn btn-sm bg-base-100" data-gc-out="${id}" title="Вывести: платит отдельно" aria-label="Вывести из группы: ${e(n || 'без имени')}">${e(n || 'без имени')} ${svg(ЗНАК.крест, 'w-4 h-4')}</button>`).join('')}</div>` : ''}</div>`;
 };
+
+// Соседи по номеру, которым ещё не начислено: предлагаем, сами не отмечаются (ВГ 01.12, 28.12)
+const соседиБезНачисления = () => послеЗаписи ? [] : visits.filter(x => x.room_id && !selected.has(x.resident_id) && !(Number(x.charged) > 0) && !x.no_charge_reason
+    && [...selected].some(rid => forms[rid] && !forms[rid].payOnly && forms[rid].v.room_id === x.room_id && пересекаются(x, forms[rid].v)));
+function соседиHtml() {
+    const l = соседиБезНачисления();
+    if (!l.length) return '';
+    const сколько = l.length === 1 ? 'один гость' : ({ 2: 'двое', 3: 'трое', 4: 'четверо' }[l.length] || `${l.length} чел.`);
+    return `<div class="rounded-xl bg-amber-50 border border-amber-300 px-3 py-3 mb-3"><div class="font-medium">${new Set(l.map(x => x.room_id)).size > 1 ? 'В этих номерах' : 'В этом номере'} ещё ${сколько}. Начислить ${l.length === 1 ? 'и ему' : 'им'} тоже?</div>
+        <div class="flex flex-wrap gap-2 mt-2">${l.map(x => `<button type="button" class="btn btn-sm bg-base-100 border-gray-300 h-auto min-h-8 py-1" data-gc-plus="${x.resident_id}">+ ${e(x.name)}</button>`).join('')}
+        ${l.length > 1 ? '<button type="button" class="btn btn-sm btn-primary" data-gc-plus="all">Отметить всех</button>' : ''}</div></div>`;
+}
+async function добавитьСоседей(кого) {
+    for (const rid of кого === 'all' ? соседиБезНачисления().map(x => x.resident_id) : [кого]) await toggleVisit(rid);
+    if (вместе) await сохранитьГруппу();
+    renderForms();
+}
 
 let послеЗаписи = null;   // из окна оплаты: записали — вернуться туда, а не в карточку
 async function open(opts = {}) {
@@ -432,8 +503,8 @@ async function open(opts = {}) {
         await отметить(opts.rid, true);
         if (!opts.edit) await отметитьГруппу(visits.find(v => v.resident_id === opts.rid), true);
     }
-    // группа уже собрана раньше — сразу расчёт; список открывается кнопкой «Изменить»
-    if (selected.size > 1 && группа.length) { collapsePicker(); renderForms(); }
+    // гость известен — сразу расчёт (ВГ 28.12); других добавляют подсказкой о соседях или списком
+    if (selected.size) { collapsePicker(); renderForms(); }
     // карандаш у начисления — сразу правка визита, а не «уже начислено → к оплате»
     if (opts.edit && forms[opts.rid]) { forms[opts.rid].payOnly = false; collapsePicker(); renderForms(); }
     // «Исправить начисление» из оплаты: один гость или все сразу, каждый — «было → стало»
@@ -442,10 +513,6 @@ async function open(opts = {}) {
         [...selected].forEach(rid => { forms[rid].payOnly = false; });
         if (selected.size) { collapsePicker(); renderForms(); }
     }
-    // Выбор не пропускаем (ВГ 01.12): список всех гостей на эти даты остаётся открытым,
-    // он отмечен — отметили одного, платит один; отметили других (сосед, группа) — за всех
-    const отмечен = [...selected][0];
-    if (отмечен) document.querySelector(`#gcVisits [data-gc-visit="${отмечен}"]`)?.scrollIntoView({ block: 'center' });
 }
 
 async function loadVisits() {
@@ -465,26 +532,19 @@ async function loadVisits() {
     renderVisits();
 }
 
-// Свёрнутый выбор: кто отмечен + «изменить»
 function renderPicker() {
-    const picked = document.getElementById('gcPicked');
-    const свернуть = !pickerOpen && selected.size > 0;
-    document.getElementById('gcPicker').classList.toggle('hidden', свернуть);
-    document.getElementById('gcPickerDone').classList.toggle('hidden', !selected.size);
-    picked.classList.toggle('hidden', !свернуть);
-    // два шага (ВГ 01.12): пока открыт список — только галочки, расчёт и «Начислить»
-    // появляются после «Готово — к расчёту»
+    // список с галочками — отдельный шаг: пока он открыт, расчёта и «Начислить» нет
     const выбор = pickerOpen || !selected.size;
-    document.getElementById('gcForms').classList.toggle('hidden', выбор);
-    document.getElementById('gcSave').classList.toggle('hidden', выбор);
-    document.getElementById('gcHint').classList.toggle('hidden', !выбор);
+    const скрыть = (id, да) => document.getElementById(id).classList.toggle('hidden', да);
+    скрыть('gcPicker', !выбор);
+    скрыть('gcForms', выбор);
+    скрыть('gcSave', выбор);
+    скрыть('gcPickerDone', !выбор || !selected.size);
+    if (выбор) скрыть('gcOnly', true);
     // списку нужна ширина, расчёту — нет
     const окно = document.querySelector('#guestChargeModal .modal-box');
     окно.classList.toggle('max-w-5xl', выбор);
     окно.classList.toggle('max-w-3xl', !выбор);
-    if (свернуть) {
-        picked.innerHTML = `<button type="button" class="btn btn-outline btn-sm" onclick="FinGuests.expandPicker()">Изменить список гостей</button>`;
-    }
 }
 
 function collapsePicker() { pickerOpen = false; renderPicker(); renderTotal(); }
@@ -787,7 +847,7 @@ function применитьДоговорённости(f) {
 // Окно показывают гостю: своя цена, договорённость и тариф видны только под карандашом,
 // снаружи — просто сумма. Карандаш + «Готово» — подтверждение вместо отдельного окна
 let ui = {};
-const новыйВид = () => ({ pen: null, cal: null, calAll: false, month: '', from: '', to: '', b: true, l: true, menu: null, leave: null, leaveWho: '', extra: new Set() });
+const новыйВид = () => ({ pen: null, cal: null, calAll: false, month: '', from: '', to: '', b: true, l: true, leave: null, leaveWho: '', extra: new Set(), comment: new Set(), open: {}, split: null });
 
 const svg = (d, cls = 'w-5 h-5') => `<svg xmlns="http://www.w3.org/2000/svg" class="${cls} inline-block shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="${d}"/></svg>`;
 const ЗНАК = {
@@ -798,7 +858,7 @@ const ЗНАК = {
     человек: 'M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z',
     календарь: 'M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5A2.25 2.25 0 0121 11.25v7.5',
     вниз: 'M19.5 8.25l-7.5 7.5-7.5-7.5', вверх: 'M4.5 15.75l7.5-7.5 7.5 7.5',
-    ещё: 'M6.75 12a.75.75 0 11-1.5 0 .75.75 0 011.5 0zM12.75 12a.75.75 0 11-1.5 0 .75.75 0 011.5 0zM18.75 12a.75.75 0 11-1.5 0 .75.75 0 011.5 0z'
+    крест: 'M6 6l12 12M18 6L6 18'
 };
 const МЕСЯЦЫ = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
 const ДНИ = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
@@ -949,21 +1009,20 @@ function подсказкаЗаезда(t) {
     return h < ArrivalTime.NIGHT ? 'ночью, на следующий день' : h < ArrivalTime.BH ? 'успевает на завтрак' : h < ArrivalTime.LH ? 'успевает на обед' : 'в этот день не ест';
 }
 
-// Верх: номер, заезд, ночи, выезд. ff — люди одного номера с одними датами
+// Заезд, ночи, выезд. ff — люди одного номера с одними датами
 function плиткиHtml(ff) {
     const f = ff[0], v = f.v, key = v.resident_id;
     const вв = сВыездом(ff);
     const приезд = общее(ff, x => x.arrTime), выезд = общее(вв, x => x.depTime);
     const ушли = общее(ff, x => x.leaveOut || '');
     const n = общее(ff, x => x.nights);
-    const плитка = (назв, крупно, низ) => `<div class="bg-base-200 rounded-lg p-3"><div class="${СЕРЫЙ}">${назв}</div><div class="text-lg font-semibold leading-snug">${крупно}</div>${низ}</div>`;
+    const плитка = (назв, крупно, низ, cls = '') => `<div class="bg-base-200 rounded-xl p-3 ${cls}"><div class="${СЕРЫЙ}">${назв}</div><div class="text-lg font-semibold leading-snug">${крупно}</div>${низ}</div>`;
     const время = (k, val, назв) => `<input type="time" step="900" class="${ПОЛЕ} w-28 mt-1" data-gc-time="${key}" data-k="${k}" aria-label="${назв}" value="${e(val || '')}">`;
     const поздний = выезд ? FinAgreement.lateFactor(выезд) : 0;
-    return `<div class="grid grid-cols-2 md:grid-cols-4 gap-2 mb-3">
-        ${плитка('Номер', v.room ? `№${e(String(v.room))}` : 'Без номера', `<div class="${СЕРЫЙ}">${v.room ? `${e(v.building || '')}, <span class="whitespace-nowrap">${v.capacity}-местный</span>` : 'живёт самостоятельно'}</div>`)}
+    return `<div class="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-3">
         ${плитка('Заезд', деньМесяц(v.check_in), v.room_id ? `${время('arrTime', приезд, 'Время заезда')}<div class="${СЕРЫЙ}">${приезд === null ? 'время у всех разное' : подсказкаЗаезда(приезд)}</div>` : '')}
         ${плитка('Живёт', !v.check_out ? '…' : v.room_id ? (n === null ? 'по-разному' : ночи(n)) : ночи(днейМежду(v.check_in, v.check_out)),
-            v.room_id && v.check_out ? `<button type="button" class="btn btn-outline btn-xs h-auto min-h-7 py-1 mt-2 bg-base-100" data-gc-leave="${key}" aria-expanded="${ui.leave === key}">Выехал раньше</button>` : '')}
+            v.room_id && v.check_out ? `<button type="button" class="btn btn-outline btn-xs h-auto min-h-7 py-1 mt-2 bg-base-100" data-gc-leave="${key}" aria-expanded="${ui.leave === key}">Выехал раньше</button>` : '', 'order-last col-span-2 sm:order-none sm:col-span-1')}
         ${плитка('Выезд', v.check_out ? (ушли === null ? 'по-разному' : деньМесяц(ушли || v.check_out)) : 'не указан',
             v.room_id && вв.length ? `${время('depTime', выезд, 'Время выезда')}<div class="${СЕРЫЙ}">${выезд === null ? 'время у всех разное' : !выезд ? 'время не указано' : поздний ? `поздний, ${поздний === 1 ? 'сутки' : 'полсуток'}` : 'вовремя'}</div>`
                 : ушли ? `<div class="${СЕРЫЙ}">раньше: было ${дата(v.check_out)}</div>` : '')}
@@ -995,11 +1054,14 @@ function плательщикHtml(ff) {
     if (!в[0]?.v.room_id || в.length < 2) return '';
     const платит = плательщикНомера(в[0].v);
     const имя = (f, i) => в.some(x => x !== f && x.v.name === f.v.name) ? `${f.v.name} (${i + 1})` : f.v.name;
-    const кн = (вкл, attrs, текст) => `<button type="button" class="btn btn-sm ${вкл ? 'btn-primary' : 'btn-outline'}" aria-pressed="${вкл}" ${attrs}>${текст}</button>`;
-    return `<div class="flex flex-wrap items-center gap-2 mb-3 text-sm">За номер платит
-        ${кн(!платит, `data-gc-payer="" data-key="${e(ключНомера(в[0].v))}"`, 'каждый за себя')}
-        ${в.map((f, i) => кн(платит === f.v.resident_id, `data-gc-payer="${f.v.resident_id}"`, e(имя(f, i)))).join('')}
-    </div>`;
+    const кн = (вкл, attrs, текст) => `<button type="button" class="btn btn-sm h-auto min-h-8 py-1 ${вкл ? 'btn-primary' : 'btn-outline bg-base-100'}" aria-pressed="${вкл}" ${attrs}>${текст}</button>`;
+    const ключ = ключНомера(в[0].v), цена = общее(в, f => f.roomPrice), делим = общее(в, f => f.people), раскрыт = ui.split === ключ;
+    const что = платит ? `За весь номер ${e(String(в[0].v.room))} платит <b>${e(forms[платит].v.name)}</b>`
+        : цена && делим ? `Цена номера ${inr(цена)} делится поровну${делим > 1 ? ` на ${делим}` : ''}` : 'За номер каждый платит за себя';
+    return `<div class="mt-3 mb-2"><div class="flex flex-wrap items-center gap-2"><span>${что}</span>
+            <button type="button" class="link font-medium" data-gc-split="${e(ключ)}" aria-expanded="${раскрыт}">Изменить</button></div>
+        ${раскрыт ? `<div class="flex flex-wrap gap-2 mt-2">${кн(!платит, `data-gc-payer="" data-key="${e(ключ)}"`, 'Поровну')}
+            ${в.map((f, i) => кн(платит === f.v.resident_id, `data-gc-payer="${f.v.resident_id}"`, `Весь номер: ${e(имя(f, i))}`)).join('')}</div>` : ''}</div>`;
 }
 
 // ---------- блоки «Проживание» и «Питание» ----------
@@ -1145,8 +1207,10 @@ function ужеHtml(rid, f, r) {
 function толькоОплатаHtml(rid, f) {
     const v = f.v, net = Number(v.balance?.net) || 0, cur = v.balance?.currency || 'INR';
     const сп = f.old?.length ? изменения(f).filter(x => x.меняется) : [];
-    return `<div class="border border-base-300 rounded-xl p-4 mb-3 flex flex-wrap items-center gap-2" data-gc-form="${rid}">
-        <div class="font-semibold">${e(v.name)} <span class="font-normal text-sm text-gray-600">· ${v.room ? `${e(v.building || '')} №${e(String(v.room))}` : 'самостоятельное проживание'} · ${дата(v.check_in)} — ${v.check_out ? дата(v.check_out) : '…'}</span></div>
+    return `<div class="border border-base-300 rounded-xl bg-base-100 pl-3 pr-2 py-3 mt-2 flex flex-wrap items-center gap-2" data-gc-form="${rid}">
+        <div class="w-full flex items-start gap-1"><div class="flex-1 min-w-0"><span class="font-semibold text-lg">${e(v.name)}</span>
+            <span class="block ${СЕРЫЙ}">${v.room ? `№${e(String(v.room))}` : 'Самостоятельно'} · ${период(v)}</span></div>
+            ${selected.size > 1 ? `<button type="button" class="btn btn-ghost btn-square btn-sm" data-gc-rm="${rid}" aria-label="Убрать, платит отдельно: ${e(v.name)}" title="Убрать: платит отдельно">${svg(ЗНАК.крест)}</button>` : ''}</div>
         <span class="text-sm">уже начислено ${FinUtils.fmtMoney(v.charged, v.charge_currency || 'INR')}${net > 0.005 ? ` · <span class="text-error">долг ${FinUtils.fmtMoney(net, cur)}</span>` : net < -0.005 ? ` · <span class="text-success">аванс ${FinUtils.fmtMoney(-net, cur)}</span>` : ' · оплачено'} — войдёт в оплату</span>
         <button type="button" class="btn btn-ghost btn-sm ml-auto text-primary" data-gc-recalc="${rid}" data-on="1" title="Даты или питание поменялись — прежние начисления отменятся, новое по шахматке; переплату выдадите сдачей">пересчитать</button>
         <button type="button" class="btn btn-ghost btn-sm ${сп.length ? 'text-warning font-semibold' : ''}" data-gc-addcharge="${rid}">${сп.length ? 'начислить изменения' : 'изменить / добавить'}</button>
@@ -1154,42 +1218,48 @@ function толькоОплатаHtml(rid, f) {
     </div>`;
 }
 
-function человекHtml(rid, f, один) {
-    const v = f.v, r = расчёт(f), id = f.person.mode === 'new' ? null : f.person.id;
-    const имя = id ? `<a class="btn btn-outline btn-sm h-auto min-h-8 py-1 text-base font-semibold normal-case" href="../vaishnavas/person.html?id=${encodeURIComponent(id)}" target="_blank" title="Открыть карточку человека">${svg(ЗНАК.человек)} ${e(v.name)}</a>`
-        : `<span class="text-base font-semibold">${e(v.name)}</span>`;
-    const доп = ui.extra.has(rid) || f.extraAmt > 0;
-    return `<div class="flex flex-wrap items-center gap-2 ${один ? 'mb-3' : 'mt-4'}">${имя}
-            <span class="ml-auto flex items-center gap-2">
-                ${один || f.freeOn ? '' : `<span class="font-semibold whitespace-nowrap">${суммаФормы(f, r)}</span>`}
-                ${v.vaishnava_id ? `<button type="button" class="btn btn-outline btn-sm" data-gc-card="${v.vaishnava_id}">Счёт и платежи</button>` : ''}
-                <button type="button" class="btn btn-outline btn-square btn-sm" data-gc-menu="${rid}" aria-label="Ещё действия" aria-expanded="${ui.menu === rid}">${svg(ЗНАК.ещё)}</button>
-            </span></div>
-        ${ui.menu === rid ? `<div class="bg-base-200 rounded-lg p-2 mb-2 flex flex-wrap gap-2">
-            <button type="button" class="btn btn-sm" data-gc-free="${rid}">${f.freeOn ? 'Начислять как обычно' : 'Без оплаты — ни за что не платит'}</button>
-            ${Number(v.charged) > 0 && !f.recalc && !f.freeOn ? `<button type="button" class="btn btn-sm" data-gc-recalc="${rid}" data-on="1">Пересчитать заново</button>` : ''}</div>` : ''}
-        ${один && !f.freeOn ? '%ПЛИТКИ%' : ''}
-        ${f.freeOn ? `<div class="bg-base-200 rounded-lg p-3 mt-2 text-sm">
+// Свёрнут — одна строка: кто, где, когда и сколько; раскрыт — блоки и действия.
+// Не хватает карточки человека — раскрыт сам: без неё не записать
+const раскрытЛи = (rid, f) => ui.open[rid] ?? (selected.size === 1 || f.recalc || (f.person.mode !== 'linked' && !карточкаНеНужна(f)));
+function человекHtml(rid, f, плитки) {
+    const v = f.v, r = расчёт(f), id = f.person.mode === 'new' ? null : f.person.id, открыт = раскрытЛи(rid, f), несколько = selected.size > 1;
+    const доп = ui.extra.has(rid) || f.extraAmt > 0, коммент = ui.comment.has(rid) || f.comment;
+    const где = v.room ? `№${e(String(v.room))} · ` : '';
+    const строкой = f.freeOn ? 'без оплаты' : [r.проживание + r.доплата > 0 && `<span class="whitespace-nowrap">Проживание ${inr(round2(r.проживание + r.доплата))}</span>`, r.питание > 0 && `<span class="whitespace-nowrap">Питание ${inr(r.питание)}</span>`, r.доп > 0 && `<span class="whitespace-nowrap">Дополнительно ${inr(r.доп)}</span>`].filter(Boolean).join(' · ');
+    const кн = (attrs, текст, cls = 'btn-outline bg-base-100') => `<button type="button" class="btn btn-sm font-normal ${cls}" ${attrs}>${текст}</button>`;
+    return `<div class="rounded-xl border border-base-300 bg-base-100 mt-2" data-gc-form="${rid}"><div class="flex items-center gap-1 pr-2">
+            <button type="button" class="flex flex-1 items-center gap-3 px-3 py-3 min-w-0 text-left" data-gc-open="${rid}" aria-expanded="${открыт}">
+                <span class="flex-1 min-w-0"><span class="font-semibold text-lg">${e(v.name)}</span>${несколько && вместе && !послеЗаписи && ключЧеловека(v) === ктоГлавный() ? ' <span class="badge badge-neutral">главный</span>' : ''}
+                    <span class="block ${СЕРЫЙ}">${где}${период(v)}</span>${строкой && !открыт ? `<span class="block ${СЕРЫЙ}">${строкой}</span>` : ''}</span>
+                ${f.freeOn ? '' : `<b class="text-lg whitespace-nowrap">${суммаФормы(f, r)}</b>`}${svg(открыт ? ЗНАК.вверх : ЗНАК.вниз)}</button>
+            ${несколько ? `<button type="button" class="btn btn-ghost btn-square btn-sm" data-gc-rm="${rid}" aria-label="Убрать, платит отдельно: ${e(v.name)}" title="Убрать: платит отдельно">${svg(ЗНАК.крест)}</button>` : ''}</div>
+        ${!открыт ? '' : `<div class="px-3 pb-3">${f.freeOn ? `<div class="bg-base-200 rounded-lg p-3 text-sm">
             <label class="flex flex-wrap items-center gap-2"><b>Без оплаты.</b> Причина *
                 <input type="text" list="gcFreeReasons" class="${ПОЛЕ} flex-1 min-w-48" data-gc-f="${rid}" data-k="freeReason" value="${e(f.freeReason)}"></label>
             <datalist id="gcFreeReasons"><option value="Гость ШРСК"><option value="За счёт ШРСК"><option value="Пожертвование"></datalist>
             <div class="text-gray-600 mt-2">Начисления не будет, визит перестанет висеть «не начислено», серый $ в шахматке уйдёт.
-                <button type="button" class="link link-primary" data-gc-free="${rid}">Начислять как обычно</button></div></div>` : `
+                <button type="button" class="link link-primary" data-gc-free="${rid}">Начислять как обычно</button></div></div>` : `${плитки}
         ${ужеHtml(rid, f, r)}
         ${f.person.mode === 'linked' ? '' : personHtml(rid, f)}
         ${проживаниеHtml(rid, f)}
         ${питаниеHtml(rid, f)}
-        ${блок('bg-base-200 border-gray-400', ЗНАК.плюс, 'Дополнительно', доп ? суммаИли(r.доп) : `<button type="button" class="btn btn-outline btn-sm bg-base-100 font-normal" data-gc-extra="${rid}">Добавить</button>`,
-            доп ? `<div class="flex flex-wrap items-center gap-2 mt-2">
+        ${доп ? блок('bg-base-200 border-gray-400', ЗНАК.плюс, 'Дополнительно', суммаИли(r.доп), `<div class="flex flex-wrap items-center gap-2 mt-2">
                 <input type="number" min="0" step="any" class="${ПОЛЕ} w-28" aria-label="Сумма, ₹" placeholder="₹" data-gc-f="${rid}" data-k="extraAmt" value="${f.extraAmt || ''}">
-                <input type="text" class="${ПОЛЕ} flex-1 min-w-40" aria-label="За что" placeholder="За что (такси, стирка…)" data-gc-f="${rid}" data-k="extraDesc" value="${e(f.extraDesc)}"></div>`
-                : `<div class="${СЕРЫЙ}">Такси, стирка</div>`)}
-        <input type="text" class="${ПОЛЕ} w-full mt-2" aria-label="Комментарий к начислению" placeholder="Комментарий к начислению (необязательно)" data-gc-f="${rid}" data-k="comment" value="${e(f.comment)}">`}`;
+                <input type="text" class="${ПОЛЕ} flex-1 min-w-40" aria-label="За что" placeholder="За что (такси, стирка…)" data-gc-f="${rid}" data-k="extraDesc" value="${e(f.extraDesc)}"></div>`) : ''}
+        ${коммент ? `<input type="text" class="${ПОЛЕ} w-full mt-2" aria-label="Комментарий к начислению" placeholder="Комментарий к начислению" data-gc-f="${rid}" data-k="comment" value="${e(f.comment)}">` : ''}`}
+        <div class="flex flex-wrap gap-2 mt-3">
+            ${!f.freeOn && !доп ? кн(`data-gc-extra="${rid}"`, '+ Дополнительно: такси, стирка') : ''}
+            ${!f.freeOn && !коммент ? кн(`data-gc-comment="${rid}"`, 'Комментарий', 'btn-ghost') : ''}
+            ${f.freeOn ? '' : кн(`data-gc-free="${rid}"`, 'Без оплаты', 'btn-ghost')}
+            ${Number(v.charged) > 0 && !f.recalc && !f.freeOn ? кн(`data-gc-recalc="${rid}" data-on="1"`, 'Пересчитать заново', 'btn-ghost') : ''}
+            ${v.vaishnava_id ? кн(`data-gc-card="${v.vaishnava_id}"`, 'Счёт и платежи', 'btn-ghost') : ''}
+            ${id ? `<a class="btn btn-ghost btn-sm font-normal" href="../vaishnavas/person.html?id=${encodeURIComponent(id)}" target="_blank">Карточка человека</a>` : ''}
+        </div></div>`}</div>`;
 }
 
 function renderForms() {
     const wrap = document.getElementById('gcForms');
-    // люди одного номера с одними датами — под общим верхом
+    // люди одного номера с одними датами — рядом
     const группы = new Map();
     const главный = ктоГлавный();
     if (главный) selected = new Set([...selected].sort((a, b) => (ключЧеловека(forms[b]?.v || {}) === главный) - (ключЧеловека(forms[a]?.v || {}) === главный)));
@@ -1199,16 +1269,16 @@ function renderForms() {
         const k = f.payOnly ? rid : ключНомера(f.v) || rid;
         группы.set(k, [...(группы.get(k) || []), f]);
     }
-    wrap.innerHTML = группаHtml() + [...группы.values()].map(ff => {
-        const f = ff[0], rid = f.v.resident_id;
-        if (f.payOnly) return толькоОплатаHtml(rid, f);
-        const живые = ff.filter(x => !x.freeOn);
-        const плитки = живые.length ? плиткиHtml(живые) : '';
-        return `<div class="border border-base-300 rounded-xl p-3 sm:p-4 mb-3" data-gc-form="${rid}">${ff.length === 1
-            ? человекHtml(rid, f, true).replace('%ПЛИТКИ%', () => плитки)
-            : `<div class="text-lg font-semibold mb-3">${Utils.pluralize(ff.length, { ru: ['гость', 'гостя', 'гостей'] }, 'ru')} в номере</div>${плитки}${плательщикHtml(живые)}
-               ${ff.map(x => `<div data-gc-form="${x.v.resident_id}">${человекHtml(x.v.resident_id, x, false)}</div>`).join('')}`}</div>`;
-    }).join('');
+    // один номер — заезд и выезд общие, сверху; разные — внутри каждого
+    const общий = группы.size === 1;
+    wrap.innerHTML = соседиHtml() + [...группы.values()].map((ff, i) => {
+        const f = ff[0];
+        if (f.payOnly) return (i ? '' : группаHtml()) + толькоОплатаHtml(f.v.resident_id, f);
+        const живые = ff.filter(x => !x.freeOn), плитки = живые.length ? плиткиHtml(живые) : '';
+        // раньше других раскрытый в номере показывает заезд и выезд — они у соседей те же
+        const первый = живые.find(x => раскрытЛи(x.v.resident_id, x));
+        return (общий ? плитки : '') + (i ? '' : группаHtml()) + ff.map(x => человекHtml(x.v.resident_id, x, !общий && x === первый ? плитки : '')).join('') + плательщикHtml(живые);
+    }).join('') + (послеЗаписи ? '' : `<button type="button" class="btn btn-outline bg-base-100 mt-3" onclick="FinGuests.expandPicker()">+ Добавить гостей из других номеров</button>`);
     renderTotal();
 }
 
@@ -1282,22 +1352,36 @@ function периодПитания(f, from, to) {
     f.base = в(f.baseAll);
 }
 
+const заСколько = n => ({ 1: 'одного гостя', 2: 'двоих', 3: 'троих', 4: 'четверых' }[n] || Utils.pluralize(n, { ru: ['гостя', 'гостей', 'гостей'] }, 'ru'));
+function renderTitle() {
+    const vv = [...selected].map(rid => forms[rid]?.v).filter(Boolean), выбор = pickerOpen || !vv.length;
+    const номера = [...new Set(vv.filter(v => v.room).map(v => String(v.room)))];
+    document.getElementById('gcTitle').textContent = выбор ? 'Кому начисляем' : послеЗаписи ? 'Исправить начисление' : 'Начислить';
+    document.getElementById('gcHint').textContent = выбор ? 'Отметьте гостей из шахматки. Ночи, цена номера и питание подставятся сами'
+        : !номера.length ? 'Живёт самостоятельно, начисляется питание'
+        : номера.length === 1 ? (v => `${v.building || ''}, номер ${v.room}, ${v.capacity}-местный`)(vv.find(v => v.room)) : `Номера ${номера.join(', ')}`;
+}
 function renderTotal() {
-    const ff = [...selected].map(rid => forms[rid]).filter(Boolean), rr = ff.map(расчёт);
+    renderTitle();
+    const ff = [...selected].map(rid => forms[rid]).filter(Boolean), rr = ff.map(расчёт), выбор = pickerOpen || !selected.size;
     const сумма = k => round2(rr.reduce((a, r) => a + r[k], 0));
-    const части = [['проживание', round2(сумма('проживание') + rr.reduce((a, r) => a + (r.доплата || 0), 0))], ['питание', сумма('питание')], ['дополнительно', сумма('доп')]]
-        .filter(([, x]) => x > 0).map(([назв, x]) => `${назв} ${inr(x)}`);
     // часть уже начислена — это сумма по расчёту, а не то, что осталось заплатить
-    const назв = ff.some(f => f.payOnly || f.recalc || режимИзменений(f)) ? 'По расчёту' : 'К оплате';
-    document.getElementById('gcTotal').innerHTML = pickerOpen && selected.size ? `Отмечено: ${selected.size}`
-        : !selected.size ? 'Отметьте гостей в списке'
-        : `<div class="text-gray-600">${назв}${selected.size > 1 ? ` · гостей: ${selected.size}` : ''}</div>
-           <div class="text-2xl font-semibold">${inr(сумма('итого'))}</div>${части.length > 1 ? `<div class="text-gray-600">${части.join(' + ')}</div>` : ''}`;
-    document.getElementById('gcSave').disabled = !selected.size;
-    // все отмеченные уже начислены — кнопка ведёт сразу к оплате
-    const толькоОплата = selected.size && [...selected].every(rid => forms[rid]?.payOnly);
-    document.getElementById('gcSave').textContent = толькоОплата ? 'К оплате'
-        : [...selected].some(rid => forms[rid]?.recalc) ? 'Пересчитать' : 'Начислить';
+    const частью = ff.some(f => f.payOnly || f.recalc || режимИзменений(f));
+    const толькоОплата = ff.length && ff.every(f => f.payOnly);
+    document.getElementById('gcTotal').innerHTML = выбор ? (selected.size ? `Отмечено: ${selected.size}` : 'Отметьте гостей в списке')
+        : толькоОплата ? '<div class="text-gray-600">Уже начислено, осталось принять оплату</div>'
+        : `<div class="text-gray-600">${частью ? 'По расчёту' : 'Итого'} за ${заСколько(selected.size)}</div>
+           <div class="text-2xl font-bold">${inr(сумма('итого'))}</div>`;
+    const платные = ff.some(f => !f.freeOn), пересчёт = ff.some(f => f.recalc);
+    const кнопка = document.getElementById('gcSave'), только = document.getElementById('gcOnly');
+    кнопка.disabled = !selected.size;
+    // «Начислить и принять оплату» — главный путь; «Только начислить» — платить будут позже
+    const вОплату = платные && вместе && !послеЗаписи;
+    кнопка.textContent = толькоОплата ? 'Принять оплату' : послеЗаписи ? 'Сохранить и вернуться к оплате' : !платные ? 'Сохранить'
+        : !вместе && ff.length > 1 ? 'Начислить каждому' : `${пересчёт ? 'Пересчитать' : 'Начислить'} и принять оплату`;
+    только.textContent = пересчёт ? 'Только пересчитать' : 'Только начислить';
+    только.disabled = !selected.size;
+    только.classList.toggle('hidden', выбор || !вОплату || !!толькоОплата);
 }
 
 // ==================== СОХРАНЕНИЕ ====================
@@ -1311,7 +1395,7 @@ async function новаяНеДубль(f) {
     const тёзка = [...selected].map(rid => forms[rid]).find(x => x !== f && !x.payOnly && !x.freeOn && x.person.mode === 'new'
         && !карточкаНеНужна(x) && имяНовой(x).toLowerCase() === имя.toLowerCase());
     if (тёзка) {
-        Layout.showNotification(`«${имя}» вписан у двоих — впишите разные имена или нажмите «Весь номер платит этот гость»`, 'warning');
+        Layout.showNotification(`«${имя}» вписан у двоих — впишите разные имена или выберите «Весь номер: имя» под «Изменить»`, 'warning');
         return false;
     }
     if (f.person.asked === имя) return true;
@@ -1343,7 +1427,16 @@ async function сохранитьВремя(rid, f) {
         || !!await call('fin_set_arrival_time', { resident_id: rid, arrival_time: f.arrTime || null, keep_arrival_meal: keep });
 }
 
-async function save() {
+// Ошибка у свёрнутого гостя — раскрыть его и показать
+function стоп(f, текст) {
+    ui.open[f.v.resident_id] = true;
+    renderForms();
+    document.querySelector(`[data-gc-form="${f.v.resident_id}"]`)?.scrollIntoView({ block: 'nearest' });
+    Layout.showNotification(`${f.v.name}: ${текст}`, 'warning');
+}
+
+// принять: true — следом открыть оплату, false — «Только начислить»
+async function save(принять = true) {
     if (ui.время) { ui.время(); Layout.showNotification('Время изменилось — проверьте сумму и нажмите ещё раз', 'info'); return; }
     if (изменено(ui.pen)) { Layout.showNotification('Вы меняли цену — нажмите «Готово» под карандашом', 'warning'); return; }
     const retreatId = await FinParticipants.noEventRetreatId();
@@ -1357,33 +1450,33 @@ async function save() {
         const f = forms[rid];
         if (f.payOnly) continue;
         if (f.freeOn) {
-            if (!f.freeReason.trim()) { Layout.showNotification(`${f.v.name}: укажите причину «без оплаты»`, 'warning'); return; }
+            if (!f.freeReason.trim()) { стоп(f, `укажите причину «без оплаты»`); return; }
             continue;
         }
         if (карточкаНеНужна(f)) continue;
-        if (f.person.mode === 'existing' && !f.person.id) { Layout.showNotification(`${f.v.name}: выберите карточку`, 'warning'); return; }
+        if (f.person.mode === 'existing' && !f.person.id) { стоп(f, `выберите карточку`); return; }
         if (f.person.mode === 'new') {
             const np = f.person.np;
-            if (!(np.spiritual_name || np.first_name).trim()) { Layout.showNotification(`${f.v.name}: нужно имя`, 'warning'); return; }
+            if (!(np.spiritual_name || np.first_name).trim()) { стоп(f, `нужно имя`); return; }
             if (!await новаяНеДубль(f)) return;
         }
         if (f.recalc) {
-            if (!(f.recalcReason || '').trim()) { Layout.showNotification(`${f.v.name}: укажите причину перерасчёта`, 'warning'); return; }
+            if (!(f.recalcReason || '').trim()) { стоп(f, `укажите причину перерасчёта`); return; }
             if (f.old?.some(c => (c.currency_code || 'INR') !== (f.old[0].currency_code || 'INR'))) {
-                Layout.showNotification(`${f.v.name}: начисления в разных валютах — перерасчёт через карточку участника`, 'warning'); return;
+                стоп(f, `начисления в разных валютах — перерасчёт через карточку участника`); return;
             }
             continue;   // перерасчёт в ноль — допустим: всё прежнее отменится
         }
         if (режимИзменений(f)) {
             if (f.old.some(c => (c.currency_code || 'INR') !== (f.old[0].currency_code || 'INR'))) {
-                Layout.showNotification(`${f.v.name}: начисления в разных валютах — перерасчёт через карточку участника`, 'warning'); return;
+                стоп(f, `начисления в разных валютах — перерасчёт через карточку участника`); return;
             }
             if (!изменения(f).some(x => x.меняется) && !(расчёт(f).доп > 0)) {
-                Layout.showNotification(`${f.v.name}: по шахматке ничего не изменилось — начислять нечего`, 'warning'); return;
+                стоп(f, `по шахматке ничего не изменилось — начислять нечего`); return;
             }
             continue;
         }
-        if (расчёт(f).итого <= 0 && !заНомерПлатитДругой(f)) { Layout.showNotification(`${f.v.name}: нечего начислять. Не платит ни за что — выберите «Без оплаты» под кнопкой «⋯»`, 'warning'); return; }
+        if (расчёт(f).итого <= 0 && !заНомерПлатитДругой(f)) { стоп(f, `нечего начислять. Не платит ни за что — нажмите «Без оплаты»`); return; }
     }
     // выезд из номера раньше — что изменится в шахматке, с подтверждением
     const выезды = [];
@@ -1408,6 +1501,7 @@ OK — изменить даты всей брони, Отмена — толь�
         .map(rid => forms[rid].v).filter(v => Number(v.charged) > 0);
     if (повтор.length && !confirm(`Уже есть начисления: ${повтор.map(v => v.name).join(', ')}. Добавить ещё?`)) return;
 
+    if (вместе && !послеЗаписи && selected.size > 1 && [...selected].some(rid => !изГруппы(forms[rid].v)) && !await сохранитьГруппу()) return;
     let первый = null;
     const остальные = [];
     const пересчитаны = [];
@@ -1535,42 +1629,56 @@ OK — изменить даты всей брони, Отмена — толь�
         else if (!остальные.includes(pid) && pid !== первый) остальные.push(pid);
     }
     document.getElementById('guestChargeModal').close();
-    if (!толькоОплата) Layout.showNotification(пересчитаны.length ? 'Пересчитано' : первый ? 'Начислено — можно принимать оплату' : 'Сохранено', 'success');
-    await FinParticipants.reload();
+    if (!толькоОплата) Layout.showNotification(пересчитаны.length ? 'Пересчитано' : первый ? 'Начислено' : 'Сохранено', 'success');
+    await FinParticipants.refresh();
     if (послеЗаписи) { const назад = послеЗаписи; послеЗаписи = null; await назад(); return; }
-    if (первый) {
+    if (!первый) return;
+    // перерасчёт одного гостя дал переплату — сразу окно выдачи сдачи (возврат аванса с кассы)
+    const net = Number(FinParticipants.list().find(p => p.participant_id === первый)?.balance?.net) || 0;
+    if (!остальные.length && пересчитаны.includes(первый) && net < -0.005) {
         await FinParticipants.openCardById(первый);
-        // форма оплаты сразу со всеми, кому начислили: кто не платит — строку можно убрать
-        if (остальные.length && вместе) await FinParticipants.openPaymentFor(остальные);
-        // перерасчёт одного гостя дал переплату — сразу окно выдачи сдачи (возврат аванса с кассы)
-        else if (пересчитаны.includes(первый)) FinParticipants.openRefundAdvance();
+        FinParticipants.openRefundAdvance();
+        return;
     }
+    // оплата сразу за всех, кому начислили; платят отдельно — каждого открывают из списка
+    if (принять && вместе) await FinPay.open([первый, ...остальные]);
 }
 
 // ==================== СОБЫТИЯ ====================
 function init() {
     document.getElementById('tariffsForm')?.addEventListener('submit', FinUtils.lockedSubmit(submitTariffs));
     // кнопка вне формы — блокировка от двойного нажатия вручную
-    const saveBtn = document.getElementById('gcSave');
-    saveBtn?.addEventListener('click', async () => {
-        if (saveBtn.disabled) return;
-        saveBtn.disabled = true;
-        try { await save(); } finally { saveBtn.disabled = !selected.size; }
-    });
+    for (const [id, принять] of [['gcSave', true], ['gcOnly', false]]) {
+        document.getElementById(id)?.addEventListener('click', async () => {
+            const кнопки = [document.getElementById('gcSave'), document.getElementById('gcOnly')];
+            if (кнопки.some(b => b.disabled)) return;
+            кнопки.forEach(b => { b.disabled = true; });
+            try { await save(принять); } finally { кнопки.forEach(b => { b.disabled = !selected.size; }); }
+        });
+    }
     document.getElementById('gcReload')?.addEventListener('click', loadVisits);
     // список визитов за период
     document.querySelectorAll('[data-gv-step]').forEach(b => b.addEventListener('click', () => { setStep(b.dataset.gvStep); loadVisitList(); }));
     document.getElementById('gvPeriod')?.addEventListener('change', ev => { setStep(gv.step, ev.target.value); loadVisitList(); });
     document.getElementById('gvSearch')?.addEventListener('input', Layout.debounce(renderVisitList, 200));
-    document.querySelector('main')?.addEventListener('click', ev => {
+    document.querySelector('main')?.addEventListener('click', async ev => {
         const f = ev.target.closest('[data-gv-filter]');
-        if (f) { gv.filter = gv.filter === f.dataset.gvFilter && !f.closest('.join') ? 'all' : f.dataset.gvFilter; renderVisitList(); return; }
-        const row = ev.target.closest('[data-gv-visit]');
-        if (row) openVisit(row.dataset.gvVisit);
-    });
-    document.getElementById('gvBody')?.addEventListener('keydown', ev => {
-        const row = ev.target.closest('[data-gv-visit]');
-        if (row && ev.key === 'Enter') openVisit(row.dataset.gvVisit);
+        if (f) { gv.filter = f.dataset.gvFilter; renderVisitList(); return; }
+        const имя = ev.target.closest('[data-gv-card]');
+        if (имя) {
+            const есть = FinParticipants.list().some(p => p.participant_id === имя.dataset.gvCard);
+            if (есть) FinParticipants.openCardById(имя.dataset.gvCard); else openVisit(имя.dataset.rid);
+            return;
+        }
+        const кн = ev.target.closest('[data-gv-go]');
+        if (!кн || кн.disabled) return;
+        кн.disabled = true;   // пока окно открывается — от двойного нажатия
+        try {
+            const { gvGo, pid, st } = кн.dataset;
+            if (gvGo) await openVisit(gvGo);
+            else if (st === 'debt' && window.hasPermission?.('fin_admin')) await FinPay.open([pid]);
+            else await FinParticipants.openCardById(pid);
+        } finally { кн.disabled = false; }
     });
     document.getElementById('gcSearch')?.addEventListener('input', Layout.debounce(renderVisits, 200));
     document.getElementById('gcRoom')?.addEventListener('input', Layout.debounce(renderVisits, 200));
@@ -1629,10 +1737,14 @@ function init() {
             return;
         }
         if ((x = есть('people'))) { ui.pen.d.people = x.gcPeople; renderForms(); return; }
-        if ((x = есть('menu'))) { ui.menu = ui.menu === x.gcMenu ? null : x.gcMenu; renderForms(); return; }
+        if ((x = есть('plus'))) { ev.target.closest('button').disabled = true; добавитьСоседей(x.gcPlus); return; }
+        if ((x = есть('rm'))) { ev.target.closest('button').disabled = true; убратьГостя(x.gcRm); return; }
+        if ((x = есть('open'))) { ui.open[x.gcOpen] = !раскрытЛи(x.gcOpen, forms[x.gcOpen]); renderForms(); return; }
+        if ((x = есть('split'))) { ui.split = ui.split === x.gcSplit ? null : x.gcSplit; renderForms(); return; }
+        if ((x = есть('comment'))) { ui.comment.add(x.gcComment); renderForms(); document.querySelector(`[data-gc-f="${x.gcComment}"][data-k="comment"]`)?.focus(); return; }
         if ((x = есть('free'))) {
             const f = forms[x.gcFree];
-            f.freeOn = !f.freeOn; ui.menu = null; ui.pen = null;
+            f.freeOn = !f.freeOn; ui.pen = null; ui.open[x.gcFree] = true;
             renderForms();
             if (f.freeOn) document.querySelector(`[data-gc-f="${x.gcFree}"][data-k="freeReason"]`)?.focus();
             return;
