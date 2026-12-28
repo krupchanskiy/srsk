@@ -4486,10 +4486,11 @@ function renderKidsRow() {
 // ----- «Платят вместе» в окне гостя без события (1006): только деньги — место, даты и статус у каждого свои -----
 const payMemberId = m => m.participant_id || m.resident_id;
 let payPick = false;            // выбирают, с кем из соседей платят вместе
-// Соседи по номеру или по брони на те же дни, ещё без группы
+// Соседи по номеру или по брони на те же дни, ещё без группы. Места брони без имён не в счёт: объединять ещё некого
 function payNeighbours(res) {
-    const end = r => r.check_out || '9999';
-    return periodResidents.filter(r => r.id !== res.id && noEventGuest(r) && r.status !== 'cancelled' && !payGroups.has(r.id)
+    const end = r => r.check_out || '9999', named = r => r.vaishnava_id || r.guest_name;
+    if (!named(res)) return [];
+    return periodResidents.filter(r => r.id !== res.id && named(r) && noEventGuest(r) && r.status !== 'cancelled' && !payGroups.has(r.id)
         && ((res.room_id && r.room_id === res.room_id) || (res.booking_id && r.booking_id === res.booking_id))
         && r.check_in < end(res) && res.check_in < end(r)
         && !(r.vaishnava_id && r.vaishnava_id === res.vaishnava_id));
@@ -4520,11 +4521,13 @@ function renderPayGroup(keepPick) {
         return;
     }
     const near = admin ? payNeighbours(res) : [];
+    // из той же брони, но в другом номере — с номером
+    const who = r => e(selfSeatName(r)) + (r.room_id && r.room_id !== res.room_id ? ` (№${e(String(roomPlaceMap.get(r.room_id)?.room || ''))})` : '');
     if (!near.length) { box.innerHTML = go ? `<div class="py-2 border-b">${go}</div>` : ''; return; }
     box.innerHTML = `<div class="py-2 border-b space-y-2">
         <div>${e(tf('timeline_pay_each', 'Каждый платит за себя'))}</div>
-        ${payPick ? `<div class="flex flex-col gap-2">${near.map(r => `<label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" class="checkbox checkbox-sm" data-pay-with="${r.id}" checked> ${e(selfSeatName(r))}</label>`).join('')}</div>`
-            : `<div class="text-gray-500">${e(tf('timeline_pay_in_room', 'В номере ещё'))}: ${near.map(r => e(selfSeatName(r))).join(', ')}</div>`}
+        ${payPick ? `<div class="flex flex-col gap-2">${near.map(r => `<label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" class="checkbox checkbox-sm" data-pay-with="${r.id}" checked> ${who(r)}</label>`).join('')}</div>`
+            : `<div class="text-gray-500">${e(tf('timeline_pay_in_room', 'В номере ещё'))}: ${near.map(who).join(', ')}</div>`}
         <div class="flex flex-wrap gap-2">${go}<button type="button" class="btn btn-outline btn-sm" data-action="pay-join">${e(tf('timeline_pay_together', 'Платят вместе'))}</button></div>
     </div>`;
 }
