@@ -746,7 +746,7 @@ function renderCardCurrencyBtns() {
     // меняет её при приезде («привёз рубли»), переключателя 4 валют нет (ВГ, 27.09)
     const b = балансКарточки();
     if (новаяСистема(b)) {
-        const откуда = { chosen: 'выбрана кассиром', first_payment: 'по первой оплате', default: 'по умолчанию' }[b.currency_source] || '';
+        const откуда = { chosen: 'выбрана кассиром', first_payment: 'по первой оплате', default: 'по умолчанию', no_event: 'по умолчанию' }[b.currency_source] || '';
         el.innerHTML = `<label class="flex items-center gap-1 text-xs">
             <span class="opacity-60">Валюта расчёта</span>
             <select class="select select-bordered select-xs" id="cardSettleCurrency" ${window.hasPermission?.('fin_admin') ? '' : 'disabled'}>${payCurrencyOptions(b.currency)}</select>
@@ -1317,6 +1317,7 @@ async function loadCardCompanions() {
 // платит обычно один за всех, ВГ 30.11)
 async function openPaymentFor(pid) {
     const pids = Array.isArray(pid) ? pid : [pid];
+    if (noEventMode && card.id) { closeCharge(); await FinPay.open([card.id, ...pids.filter(x => x !== card.id)]); return; }
     // если у владельца карточки переплата, деньги за спутника можно не брать —
     // сначала зачёт (ВГ, 28.08)
     const мойNet = Number(participants.find(x => x.participant_id === card.id)?.balance?.net) || 0;
@@ -2402,6 +2403,8 @@ async function updateRowHint(row) {
 
 function openPayment() {
     if (!currentRetreat || !card.id) { Layout.showNotification(t('fin_select_retreat'), 'warning'); return; }
+    // гости без события — отдельное окно (ВГ, 28.12): js/pages/fin-pay.js
+    if (noEventMode) { closeCharge(); FinPay.open([card.id]); return; }
     requestIds.payment = requestIds.payment || FinUtils.newRequestId();
     document.getElementById('payDate').value = FinUtils.todayISO();
     document.getElementById('payComment').value = '';
@@ -4002,6 +4005,6 @@ async function payAnyPerson(pid, name) {
     openPayment();
 }
 
-window.FinParticipants = { currentRetreat: () => currentRetreat, ensureObjectId, reloadRates: loadRetreatRates, rateIsOwn: c => !!retreatRateOwn[c], noEventRetreatId, reload: loadParticipants, openCardById, openPaymentFor, rates: () => retreatRates, openCharge, closeCharge, openPayment, closePayment, addChargeRow, addPayRow, addOtherParticipantRow, syncFromCrm, copySummary, openRecalc, onBaseCurrencyChange, removeChange, removeDonation, addChangeRow, keepAsDonation, openWithdraw, openOtherCurrencyPicker, acceptInOtherCurrency, openRefundAdvance };
+window.FinParticipants = { currentRetreat: () => currentRetreat, list: () => participants, refresh: refreshAfterChange, receipt: () => receipt, finishReceipt, ensureObjectId, reloadRates: loadRetreatRates, rateIsOwn: c => !!retreatRateOwn[c], noEventRetreatId, reload: loadParticipants, openCardById, openPaymentFor, rates: () => retreatRates, openCharge, closeCharge, openPayment, closePayment, addChargeRow, addPayRow, addOtherParticipantRow, syncFromCrm, copySummary, openRecalc, onBaseCurrencyChange, removeChange, removeDonation, addChangeRow, keepAsDonation, openWithdraw, openOtherCurrencyPicker, acceptInOtherCurrency, openRefundAdvance };
 init();
 })();

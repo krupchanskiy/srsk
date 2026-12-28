@@ -294,6 +294,109 @@ async function openVisit(rid, known, extra = {}) {
 }
 
 // ==================== ОКНО НАЧИСЛЕНИЯ ====================
+// «Платят вместе» (1005): посчитали нескольких, гость ушёл и вернулся — открываем любого,
+// и вся группа снова отмечена. Сумм и начислений связка не меняет
+let группа = [];          // кто уже сохранён вместе с отмеченными
+let вместе = true;        // false — «каждый платит отдельно»
+const ключЧеловека = v => v.vaishnava_id || v.resident_id;
+const изГруппы = v => группа.find(m => (m.participant_id || m.resident_id) === ключЧеловека(v));
+async function отметитьГруппу(v, шире) {
+    if (послеЗаписи || изГруппы(v)) return;
+    const { data, error } = await Layout.db.rpc('fin_pay_group_get',
+        { p_ids: v.vaishnava_id ? [v.vaishnava_id] : [], p_residents: [v.resident_id] });
+    if (error) { Layout.handleError(error, 'Кто платит вместе'); return; }
+    if (!data?.length) return;
+    группа = [...группа, ...data];
+    const нет = () => data.filter(m => !visits.some(x => изГруппы(x) === m));
+    // у остальных могут быть другие даты — расширяем период, чтобы никто не потерялся
+    if (шире && нет().length) {
+        const сдвиг = (iso, n) => { const d = DateUtils.parseDate(iso); d.setDate(d.getDate() + n); return DateUtils.toISO(d); };
+        document.getElementById('gcFrom').value = сдвиг(v.check_in, -14);
+        document.getElementById('gcTo').value = сдвиг(v.check_out || v.check_in, 14);
+        await loadVisits();
+    }
+    const конец = x => x.check_out || x.check_in, было = selected.size;
+    for (const m of data) {
+        const его = visits.filter(x => изГруппы(x) === m);
+        if (!его.length || ключЧеловека(v) === (m.participant_id || m.resident_id)) continue;
+        const рядом = его.filter(x => x.check_in <= конец(v) && конец(x) >= v.check_in);
+        for (const x of рядом.length ? рядом : его.slice(0, 1)) if (!selected.has(x.resident_id)) await отметить(x.resident_id, true);
+    }
+    группа.forEach(m => { m.отмечен = m.отмечен || visits.some(x => selected.has(x.resident_id) && изГруппы(x) === m); });
+    const мимо = нет();
+    if (selected.size > было) Layout.showNotification('Отмечены все, кто платит вместе', 'info');
+    if (мимо.length) Layout.showNotification(`Из этой группы нет в списке на эти даты: ${мимо.map(m => m.name || 'без имени').join(', ')}`, 'warning');
+}
+async function сохранитьГруппу(доп = {}) {
+    const люди = [...selected].map(rid => visits.find(v => v.resident_id === rid) || forms[rid].v);
+    const есть = new Set(люди.map(ключЧеловека));
+    const остались = группа.filter(m => !есть.has(m.participant_id || m.resident_id));
+    if (люди.length < 2 && !группа.length) return true;
+    let убрать = [];
+    const сняты = остались.filter(m => m.отмечен);
+    if (!доп.split && сняты.length) {
+        const имена = сняты.map(m => m.name || 'без имени').join(', ');
+        if (confirm(`Вывести из группы: ${имена}? Дальше платит отдельно.\nОтмена — останется в группе, просто сейчас не считаем`)) убрать = сняты;
+    }
+    const дальше = остались.filter(m => !убрать.includes(m));
+    const res = await FinUtils.rpc('fin_pay_group_save', {
+        members: [...new Set([...люди.map(v => v.vaishnava_id), ...дальше.map(m => m.participant_id)].filter(Boolean))],
+        residents: [...new Set([...люди.filter(v => !v.vaishnava_id).map(v => v.resident_id), ...дальше.map(m => m.resident_id)].filter(Boolean))],
+        remove: убрать.map(m => m.participant_id || m.resident_id),
+        payer_id: (m => m ? m.participant_id || m.resident_id : ключЧеловека(люди[0]))(группа.find(m => m.is_payer && !убрать.includes(m))), ...доп });
+    if (!res?.ok) { FinUtils.handleResult(res); return false; }
+    const платит = группа.find(m => m.is_payer && !убрать.includes(m));
+    группа = доп.split ? [] : [...люди.map(v => изГруппы(v) || { participant_id: v.vaishnava_id, resident_id: v.vaishnava_id ? null : v.resident_id, name: v.name }), ...дальше];
+    if (!доп.split && !платит && группа[0]) группа[0].is_payer = true;
+    группа.forEach(m => { m.отмечен = есть.has(m.participant_id || m.resident_id); });
+    return true;
+}
+// «Готово — к расчёту»: отметили нескольких — запоминаем, что платят вместе
+async function готово() {
+    if (!послеЗаписи && вместе) await сохранитьГруппу();
+    collapsePicker();
+    renderForms();
+}
+async function платятВместе(да) {
+    if (!да && !confirm('Разбить группу? Каждый будет платить отдельно. Начисления и уже внесённые деньги не изменятся')) return;
+    if (!await сохранитьГруппу(да ? {} : { split: true })) return;
+    вместе = да;
+    renderForms();
+}
+// Главный — кто платит за группу; откроют любого, а оплата будет его
+const ктоГлавный = () => { const m = группа.find(x => x.is_payer) || группа[0]; return m && (m.participant_id || m.resident_id); };
+async function назначитьГлавного(id) {
+    if (!await сохранитьГруппу({ payer_id: id })) { renderForms(); return; }
+    группа.forEach(m => { m.is_payer = (m.participant_id || m.resident_id) === id; });
+    renderForms();
+}
+async function вывестиИзГруппы(id) {
+    const имя = группа.find(m => (m.participant_id || m.resident_id) === id)?.name || 'Гость';
+    if (!confirm(`${имя} платит отдельно? Из этого расчёта он тоже уйдёт. Начисленное и внесённое раньше не изменится`)) return;
+    const было = группа;
+    группа = группа.filter(m => (m.participant_id || m.resident_id) !== id);
+    const места = [...selected].filter(rid => ключЧеловека(forms[rid].v) === id);
+    места.forEach(rid => selected.delete(rid));
+    if (!await сохранитьГруппу({ remove: [id] })) { группа = было; места.forEach(rid => selected.add(rid)); return; }
+    места.forEach(rid => { delete forms[rid]; });
+    renderVisits();
+    renderForms();
+}
+const группаHtml = () => {
+    const люди = new Map([...группа.map(m => [m.participant_id || m.resident_id, m.name]), ...[...selected].map(rid => [ключЧеловека(forms[rid]?.v || {}), forms[rid]?.v.name])]);
+    if (послеЗаписи || люди.size < 2 || pickerOpen) return '';
+    if (!вместе) return `<div class="flex flex-wrap items-center gap-3 mb-3"><span>Каждый платит отдельно</span><button type="button" class="btn btn-ghost btn-sm px-2" data-gc-together="1">Платят вместе</button></div>`;
+    const вСписке = new Set([...selected].map(rid => ключЧеловека(forms[rid].v))), главный = ктоГлавный();
+    const ещё = [...люди].filter(([id]) => !вСписке.has(id)).map(([, n]) => n || 'без имени');
+    return `<div class="rounded-xl bg-base-200 px-3 py-2 mb-3">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1"><b>Платят вместе, ${люди.size} чел.</b>
+            <label class="flex items-center gap-2">Главный, кто платит <select class="select select-bordered select-sm max-w-[220px]" data-gc-lead="1">${[...люди].map(([id, n]) => `<option value="${id}" ${id === главный ? 'selected' : ''}>${e(n || 'без имени')}</option>`).join('')}</select></label>
+            <button type="button" class="btn btn-ghost btn-sm px-2" data-gc-together="0">Разбить группу</button></div>
+        <div class="flex flex-wrap gap-2 mt-1">${[...люди].map(([id, n]) => `<button type="button" class="btn btn-sm bg-base-100" data-gc-out="${id}" title="Вывести: платит отдельно" aria-label="Вывести из группы: ${e(n || 'без имени')}">${e(n || 'без имени')} ${svg('M6 6l12 12M18 6L6 18', 'w-4 h-4')}</button>`).join('')}</div>
+        ${ещё.length ? `<div class="text-amber-800 mt-1">⚠ В группе, но сейчас не считаем: ${e(ещё.join(', '))}</div>` : ''}</div>`;
+};
+
+let послеЗаписи = null;   // из окна оплаты: записали — вернуться туда, а не в карточку
 async function open(opts = {}) {
     if (!await loadTariff()) return;
     if (!tariff) { Layout.showNotification('Сначала заведите тарифы', 'warning'); openTariffs(); return; }
@@ -303,6 +406,9 @@ async function open(opts = {}) {
     clearTimeout(ui.timer);
     ui = новыйВид();
     pickerOpen = true;
+    послеЗаписи = opts.onDone || null;
+    группа = [];
+    вместе = true;
     const сегодня = new Date();
     const с = new Date(сегодня); с.setDate(с.getDate() - 21);
     const по = new Date(сегодня); по.setDate(по.getDate() + 7);
@@ -318,12 +424,24 @@ async function open(opts = {}) {
     if (opts.pid) {
         const свои = visits.filter(v => v.vaishnava_id === opts.pid);
         const новые = свои.filter(v => Number(v.charged) === 0);
-        for (const v of (новые.length ? новые : свои.slice(0, 1))) await toggleVisit(v.resident_id, true);
+        for (const v of (новые.length ? новые : свои.slice(0, 1))) await отметить(v.resident_id, true);
+        if (свои.length) await отметитьГруппу(новые[0] || свои[0], true);
     }
     // Из списка визитов или шахматки — этот визит
-    if (opts.rid && visits.some(v => v.resident_id === opts.rid)) await toggleVisit(opts.rid, true);
+    if (opts.rid && visits.some(v => v.resident_id === opts.rid)) {
+        await отметить(opts.rid, true);
+        if (!opts.edit) await отметитьГруппу(visits.find(v => v.resident_id === opts.rid), true);
+    }
+    // группа уже собрана раньше — сразу расчёт; список открывается кнопкой «Изменить»
+    if (selected.size > 1 && группа.length) { collapsePicker(); renderForms(); }
     // карандаш у начисления — сразу правка визита, а не «уже начислено → к оплате»
     if (opts.edit && forms[opts.rid]) { forms[opts.rid].payOnly = false; collapsePicker(); renderForms(); }
+    // «Исправить начисление» из оплаты: один гость или все сразу, каждый — «было → стало»
+    if (opts.rids) {
+        for (const rid of opts.rids) if (visits.some(v => v.resident_id === rid)) await отметить(rid, true);
+        [...selected].forEach(rid => { forms[rid].payOnly = false; });
+        if (selected.size) { collapsePicker(); renderForms(); }
+    }
     // Выбор не пропускаем (ВГ 01.12): список всех гостей на эти даты остаётся открытым,
     // он отмечен — отметили одного, платит один; отметили других (сосед, группа) — за всех
     const отмечен = [...selected][0];
@@ -407,7 +525,12 @@ function renderVisits() {
 
 // Выбор визита. Соседи по номеру сами не отмечаются (ВГ 01.12: «начисляю одному, а выдаёт
 // двоих») — их видно в списке того же номера, отмечают вручную
-async function toggleVisit(rid, on) {
+async function toggleVisit(rid) {
+    await отметить(rid);
+    const v = selected.has(rid) && visits.find(x => x.resident_id === rid);
+    if (v && вместе) await отметитьГруппу(v);
+}
+async function отметить(rid, on) {
     const v = visits.find(x => x.resident_id === rid);
     if (!v) return;
     if (on === undefined) on = !selected.has(rid);
@@ -1068,13 +1191,15 @@ function renderForms() {
     const wrap = document.getElementById('gcForms');
     // люди одного номера с одними датами — под общим верхом
     const группы = new Map();
+    const главный = ктоГлавный();
+    if (главный) selected = new Set([...selected].sort((a, b) => (ключЧеловека(forms[b]?.v || {}) === главный) - (ключЧеловека(forms[a]?.v || {}) === главный)));
     for (const rid of selected) {
         const f = forms[rid];
         if (!f) continue;
         const k = f.payOnly ? rid : ключНомера(f.v) || rid;
         группы.set(k, [...(группы.get(k) || []), f]);
     }
-    wrap.innerHTML = [...группы.values()].map(ff => {
+    wrap.innerHTML = группаHtml() + [...группы.values()].map(ff => {
         const f = ff[0], rid = f.v.resident_id;
         if (f.payOnly) return толькоОплатаHtml(rid, f);
         const живые = ff.filter(x => !x.freeOn);
@@ -1222,6 +1347,11 @@ async function save() {
     if (ui.время) { ui.время(); Layout.showNotification('Время изменилось — проверьте сумму и нажмите ещё раз', 'info'); return; }
     if (изменено(ui.pen)) { Layout.showNotification('Вы меняли цену — нажмите «Готово» под карандашом', 'warning'); return; }
     const retreatId = await FinParticipants.noEventRetreatId();
+    // исправляли не всех: у кого ничего не поменялось — начисление остаётся как есть
+    if (послеЗаписи) for (const rid of selected) {
+        const f = forms[rid];
+        if (!f.freeOn && !f.leaveOut && режимИзменений(f) && !изменения(f).some(x => x.меняется) && !(расчёт(f).доп > 0)) f.payOnly = true;
+    }
     // проверка до первой записи: всё или ничего по понятным ошибкам
     for (const rid of selected) {
         const f = forms[rid];
@@ -1407,10 +1537,11 @@ OK — изменить даты всей брони, Отмена — толь�
     document.getElementById('guestChargeModal').close();
     if (!толькоОплата) Layout.showNotification(пересчитаны.length ? 'Пересчитано' : первый ? 'Начислено — можно принимать оплату' : 'Сохранено', 'success');
     await FinParticipants.reload();
+    if (послеЗаписи) { const назад = послеЗаписи; послеЗаписи = null; await назад(); return; }
     if (первый) {
         await FinParticipants.openCardById(первый);
         // форма оплаты сразу со всеми, кому начислили: кто не платит — строку можно убрать
-        if (остальные.length) await FinParticipants.openPaymentFor(остальные);
+        if (остальные.length && вместе) await FinParticipants.openPaymentFor(остальные);
         // перерасчёт одного гостя дал переплату — сразу окно выдачи сдачи (возврат аванса с кассы)
         else if (пересчитаны.includes(первый)) FinParticipants.openRefundAdvance();
     }
@@ -1450,6 +1581,10 @@ function init() {
     });
     const forms_ = document.getElementById('gcForms');
     forms_?.addEventListener('click', ev => {
+        const гр = ev.target.closest('[data-gc-together]');
+        if (гр) { платятВместе(гр.dataset.gcTogether === '1'); return; }
+        const вон = ev.target.closest('[data-gc-out]');
+        if (вон) { вывестиИзГруппы(вон.dataset.gcOut); return; }
         // питание было выключено в шахматке по ошибке — включаем по датам визита,
         // при сохранении включится и в шахматке (ВГ, 28.09)
         const вкл = ev.target.closest('[data-gc-meals-on]');
@@ -1523,6 +1658,7 @@ function init() {
         }
     });
     forms_?.addEventListener('change', ev => {
+        if (ev.target.dataset.gcLead) { назначитьГлавного(ev.target.value); return; }
         const el = ev.target;
         const люди = key => вРасчёте().filter(f => f.v.resident_id === key || (f.v.room_id && ключНомера(f.v) === ключНомера(forms[key].v)));
         if (el.dataset.gcD) {
@@ -1578,7 +1714,7 @@ function init() {
     });
 }
 
-window.FinGuests = { open, openTariffs, showTariffLine, collapsePicker, expandPicker, типНомера, loadVisitList, openVisit,
+window.FinGuests = { open, openTariffs, showTariffLine, collapsePicker: готово, expandPicker, типНомера, loadVisitList, openVisit,
     базаПитания, сохранитьПропуски, описаниеПриёмов };
 init();
 })();
