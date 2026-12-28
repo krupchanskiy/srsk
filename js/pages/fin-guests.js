@@ -300,6 +300,8 @@ async function open(opts = {}) {
     selected = new Set();
     forms = {};
     roomPayer = {};
+    clearTimeout(ui.timer);
+    ui = новыйВид();
     pickerOpen = true;
     const сегодня = new Date();
     const с = new Date(сегодня); с.setDate(с.getDate() - 21);
@@ -357,11 +359,13 @@ function renderPicker() {
     const выбор = pickerOpen || !selected.size;
     document.getElementById('gcForms').classList.toggle('hidden', выбор);
     document.getElementById('gcSave').classList.toggle('hidden', выбор);
+    document.getElementById('gcHint').classList.toggle('hidden', !выбор);
+    // списку нужна ширина, расчёту — нет
+    const окно = document.querySelector('#guestChargeModal .modal-box');
+    окно.classList.toggle('max-w-5xl', выбор);
+    окно.classList.toggle('max-w-3xl', !выбор);
     if (свернуть) {
-        const имена = [...selected].map(rid => forms[rid]?.v).filter(Boolean)
-            .map(v => `<span class="badge badge-ghost">${e(v.name)} · №${e(String(v.room || '—'))}</span>`).join(' ');
-        picked.innerHTML = `<span class="opacity-60">Выбрано:</span> ${имена}
-            <button type="button" class="btn btn-ghost btn-xs" onclick="FinGuests.expandPicker()">изменить / добавить</button>`;
+        picked.innerHTML = `<button type="button" class="btn btn-outline btn-sm" onclick="FinGuests.expandPicker()">Изменить список гостей</button>`;
     }
 }
 
@@ -458,7 +462,7 @@ async function initForm(v) {
     }
     // Договорённости места (731) и время выезда из шахматки — для доплаты за поздний выезд
     const [ag, { data: место }] = await Promise.all([FinAgreement.load([v.resident_id]),
-        Layout.db.from('residents').select('departure_time, arrival_time, moved_from, move_keep_price').eq('id', v.resident_id).maybeSingle()]);
+        Layout.db.from('residents').select('departure_time, arrival_time, keep_arrival_meal, moved_from, move_keep_price').eq('id', v.resident_id).maybeSingle()]);
     f.ag = ag[v.resident_id] || {};
     // Переезд «цена как в прежнем номере» (849): расчёт — по прежнему номеру; его договорённости уже перенесены
     if (место?.moved_from && место.move_keep_price && v.room_id) {
@@ -480,6 +484,8 @@ async function initForm(v) {
     f.depTime = место?.departure_time ? место.departure_time.slice(0, 5) : '';
     f.depTimeSaved = f.depTime;
     f.arrTime = место?.arrival_time ? место.arrival_time.slice(0, 5) : '';
+    f.arrTimeSaved = f.arrTime;
+    f.keepSaved = !!место?.keep_arrival_meal;
     // Питание — ровно то, что считает кухня: день заезда, выезда, ранний/поздний
     if (v.has_meals !== false && v.check_out) {
         // фильтр на сервере: за месяц у всех гостей больше 1000 строк — без него строки гостя обрезались
@@ -619,9 +625,22 @@ function питаниеДняВыезда(f) {
     }
 }
 
+// То же для дня заезда: до 9:00 успел на завтрак, до 14:00 — на обед
+function питаниеДняЗаезда(f) {
+    const d = f.v.check_in;
+    if (f.v.early_checkin) return;
+    const h = f.arrTime ? parseInt(f.arrTime, 10) : null;
+    const b = h !== null && h < ArrivalTime.BH, l = h === null || h < ArrivalTime.LH;
+    const снято = f.base?.some(m => m.b || m.l) && !f.meals.some(m => m.b || m.l);
+    for (const list of снято ? [f.base, f.mealsAll, f.baseAll] : [f.meals, f.base, f.mealsAll, f.baseAll]) {
+        const m = (list || []).find(x => x.d === d);
+        if (m) { m.b = b; m.l = l; }
+    }
+}
+
 // ==================== ДОГОВОРЁННОСТЬ (731) ====================
 // Делитель, цена номера и доплата за поздний выезд: своё значение вместо расчётного —
-// только через окно «Персональная договорённость»; хранится по месту, переживает новые окна
+// только через карандаш у блока; хранится по месту, переживает новые окна
 const ПОЛЯ = {
     people: { field: 'people', what: 'Делитель номера', fmt: x => `÷ ${x}`, calc: f => f.peopleCalc },
     roomPrice: { field: 'room_price', what: 'Цена номера за сутки', fmt: x => inr(x), calc: f => f.roomPriceCalc },
@@ -640,122 +659,39 @@ function применитьДоговорённости(f) {
     f.lPrice = f.ag.lunch_price ? Number(f.ag.lunch_price.value) : f.lPriceCalc;
 }
 
-const ктоВизит = v => `${v.name}${v.room ? ` · ${v.building || ''} №${v.room}` : ''} · ${дата(v.check_in)} — ${v.check_out ? дата(v.check_out) : '…'}`;
+// ==================== ВИД ОКНА (ВГ 28.12) ====================
+// Номер, заезд, ночи и выезд — крупно сверху; «Проживание» и «Питание» — свои цветные блоки.
+// Окно показывают гостю: своя цена, договорённость и тариф видны только под карандашом,
+// снаружи — просто сумма. Карандаш + «Готово» — подтверждение вместо отдельного окна
+let ui = {};
+const новыйВид = () => ({ pen: null, cal: null, calAll: false, month: '', from: '', to: '', b: true, l: true, menu: null, leave: null, leaveWho: '', extra: new Set() });
 
-async function договорённость(rid, k, value) {
-    const f = forms[rid];
-    const п = ПОЛЯ[k];
-    const calc = п.calc(f);
-    const who = ктоВизит(f.v);
-    if (value === calc || (k === 'roomPrice' && !f.roomPriceCalc)) {
-        if (k === 'roomPrice' && !f.roomPriceCalc) f.roomPrice = value;
-        if (f.ag[п.field]) { const r = await FinAgreement.clear(rid, п.field, { who, what: п.what, calcText: п.fmt(calc) }); if (r) f.ag = r; }
-    } else {
-        const c = await FinAgreement.ask({ who, what: п.what, calcText: п.fmt(calc), valueText: п.fmt(value) });
-        if (c !== null) { const r = await FinAgreement.save(rid, п.field, calc, value, c); if (r) f.ag = r; }
-    }
-    применитьДоговорённости(f);
-    renderForms();
-}
-
-const отметка = (rid, f, k) => {
-    const п = ПОЛЯ[k];
-    return FinAgreement.badge(f.ag?.[п.field], п.fmt(п.calc(f)), `data-gc-agr="${rid}" data-k="${k}"`);
+const svg = (d, cls = 'w-5 h-5') => `<svg xmlns="http://www.w3.org/2000/svg" class="${cls} inline-block shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="${d}"/></svg>`;
+const ЗНАК = {
+    дом: 'M2.25 12l8.954-8.955a1.126 1.126 0 011.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75',
+    еда: 'M7 3v18M4.5 3v5a2.5 2.5 0 005 0V3M17 21v-7m0 0V3c-2 1-3 3.5-3 6.5 0 2.5 1 4.5 3 4.5z',
+    плюс: 'M12 4.5v15m7.5-7.5h-15',
+    карандаш: 'M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487z',
+    человек: 'M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z',
+    календарь: 'M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5A2.25 2.25 0 0121 11.25v7.5',
+    вниз: 'M19.5 8.25l-7.5 7.5-7.5-7.5', вверх: 'M4.5 15.75l7.5-7.5 7.5 7.5',
+    ещё: 'M6.75 12a.75.75 0 11-1.5 0 .75.75 0 011.5 0zM12.75 12a.75.75 0 11-1.5 0 .75.75 0 011.5 0zM18.75 12a.75.75 0 11-1.5 0 .75.75 0 011.5 0z'
 };
+const МЕСЯЦЫ = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
+const ДНИ = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
+const деньМесяц = s => DateUtils.parseDate(s).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
+const ночи = n => Utils.pluralize(n, { ru: ['ночь', 'ночи', 'ночей'] }, 'ru');
+const СЕРЫЙ = 'text-sm text-gray-600';
+const ПОЛЕ = 'input input-bordered input-sm bg-base-100';
 
-// ==================== ДЛЯ ВСЕХ В НОМЕРЕ СРАЗУ (ВГ 24.12) ====================
-// Отмечено двое и больше из одного номера — цена, делитель и поздний выезд ставятся всем
-// одним действием и одним подтверждением; хранится, как и раньше, договорённостью у каждого
-function группыНомеров() {
-    const m = new Map();
-    for (const rid of selected) {
-        const f = forms[rid];
-        if (!f || f.payOnly || f.freeOn || !f.v.room_id) continue;
-        if (!m.has(f.v.room_id)) m.set(f.v.room_id, []);
-        m.get(f.v.room_id).push(f);
-    }
-    return [...m.entries()].filter(([, ff]) => ff.length > 1);
-}
-const группаНомера = room => группыНомеров().find(([id]) => id === room)?.[1] || [];
+// Живые расчёты окна (без «уже начислено» и «без оплаты»)
+const вРасчёте = () => [...selected].map(rid => forms[rid]).filter(f => f && !f.payOnly && !f.freeOn);
+const вНомере = f => f.v.room_id ? вРасчёте().filter(x => x.v.room_id === f.v.room_id) : [f];
 const свойНомер = ff => ff.filter(f => !f.extraBed);                       // на доп. кровати цена своя
 const сВыездом = ff => ff.filter(f => f.v.check_out && !f.leaveOut);
-const ктоНомер = ff => `${ff[0].v.building || ''} №${ff[0].v.room}: ${ff.map(f => f.v.name).join(', ')}`;
+const сПитанием = ff => ff.filter(f => f.meals.length);
 // Общее значение; у людей разное — null
 const общее = (ff, get) => ff.length && ff.every(f => get(f) === get(ff[0])) ? get(ff[0]) : null;
-
-// Общее питание: только дни, которые есть в ленте у всех (даты разные — остальное у каждого ниже)
-const сПитанием = ff => ff.filter(f => f.meals.length);
-const общиеДни = ff => ff.length > 1 ? ff[0].meals.map(m => m.d).filter(d => ff.every(f => f.meals.some(m => m.d === d))) : [];
-const приём = (f, d) => f.meals.find(m => m.d === d);
-
-function питаниеВсемHtml(все) {
-    const ff = сПитанием(все), дни = общиеДни(ff);
-    if (!дни.length) return '';
-    const безПитания = все.filter(f => !f.meals.length).map(f => f.v.name);
-    const естьДругие = ff.some(f => f.meals.length > дни.length);
-    const галка = (d, k, назв) => {
-        const сколько = ff.filter(f => приём(f, d)[k]).length;
-        return `<label class="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" class="checkbox checkbox-xs" data-gc-room-meal="${d}" data-m="${k}" ${сколько === ff.length ? 'checked' : ''} ${сколько && сколько < ff.length ? 'data-part' : ''}> ${назв}${сколько && сколько < ff.length ? ` <span class="opacity-70">${сколько} из ${ff.length}</span>` : ''}</label>`;
-    };
-    const кнопки = (k, назв) => `<span>${назв}:
-        <button type="button" class="link link-primary" data-gc-room-meals="${k}" data-on="1">всем</button> ·
-        <button type="button" class="link link-primary" data-gc-room-meals="${k}" data-on="0">никому</button></span>`;
-    return `<div class="mt-3">
-        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs mb-1"><span class="font-semibold uppercase opacity-60">Питание</span>
-            ${кнопки('b', 'завтраки')} ${кнопки('l', 'обеды')}</div>
-        <div class="flex flex-wrap gap-1">${дни.map(d => `<div class="border border-base-300 bg-base-100 rounded-lg px-2 py-1 text-xs">
-            <div class="font-medium">${дата(d)}</div>${галка(d, 'b', 'завтрак')}${галка(d, 'l', 'обед')}</div>`).join('')}</div>
-        ${естьДругие ? '<div class="text-xs opacity-70 mt-1">Даты у людей разные: здесь только общие дни, остальные — у каждого ниже</div>' : ''}
-        ${безПитания.length ? `<div class="text-xs opacity-70 mt-1">Без питания, не затронет: ${e(безПитания.join(', '))}</div>` : ''}
-    </div>`;
-}
-
-function приёмыВсем(room, дни, k, on) {
-    const ff = сПитанием(группаНомера(room));
-    for (const d of дни || общиеДни(ff)) for (const f of ff) { const m = приём(f, d); if (m) m[k] = on; }
-    renderForms();
-}
-
-// Кто платит за номер — прямо в общем блоке; только если у всех одни даты (иначе доли разные)
-function плательщикHtml(ff) {
-    const key = ключНомера(ff[0].v);
-    if (ff.some(f => f.extraBed || ключНомера(f.v) !== key)) return '';
-    const платит = плательщикНомера(ff[0].v);
-    // один человек в номере может быть с карточкой, остальные — места брони без имён
-    const имя = (f, i) => ff.some(x => x !== f && x.v.name === f.v.name) ? `${f.v.name} (${i + 1})` : f.v.name;
-    const кн = (вкл, attrs, текст) => `<button type="button" class="btn btn-xs ${вкл ? 'btn-primary' : 'btn-outline'}" aria-pressed="${вкл}" ${attrs}>${текст}</button>`;
-    return `<div class="flex flex-wrap items-center gap-1 mt-2">За номер платит:
-        ${кн(!платит, `data-gc-payer="" data-key="${e(key)}"`, 'каждый за себя')}
-        ${ff.map((f, i) => кн(платит === f.v.resident_id, `data-gc-payer="${f.v.resident_id}"`, e(имя(f, i)))).join('')}
-    </div>`;
-}
-
-function группыHtml() {
-    return группыНомеров().map(([room, ff]) => {
-        const св = свойНомер(ff), вв = сВыездом(ff);
-        const цена = общее(св, f => f.roomPrice), чел = общее(св, f => f.people), время = общее(вв, f => f.depTime);
-        const доплата = round2(вв.reduce((a, f) => a + расчёт(f).доплата, 0));
-        const снята = вв.some(f => f.ag?.late_fee && Number(f.ag.late_fee.value) === 0);
-        return `<div class="border border-primary/40 bg-primary/5 rounded-xl p-3 mb-3 text-sm" data-gc-room="${room}">
-            <div class="font-semibold mb-2">Для всех в номере сразу <span class="font-normal opacity-70">· ${e(ff[0].v.building || '')} №${e(String(ff[0].v.room))} · ${ff.length} чел.</span></div>
-            ${св.length > 1 ? `<div class="flex flex-wrap items-center gap-1 mb-2">
-                Номер за сутки <input type="number" min="0" step="50" class="input input-bordered input-xs w-24" data-gc-room-k="price" aria-label="Цена номера за сутки для всех" value="${цена ?? ''}" placeholder="разная">
-                ÷ <input type="number" min="1" step="1" class="input input-bordered input-xs w-20" data-gc-room-k="people" aria-label="На сколько человек делить для всех" value="${чел ?? ''}" placeholder="разное"> чел.
-                <button type="button" class="btn btn-primary btn-xs ml-1" data-gc-room-act="price">Поставить всем</button>
-            </div>` : ''}
-            ${вв.length ? `<div class="flex flex-wrap items-center gap-1">
-                Уезжают в ~ <input type="time" step="900" class="input input-bordered input-xs w-24" data-gc-room-k="time" aria-label="Время выезда для всех" value="${e(время || '')}">
-                ${время === null ? '<span class="text-xs opacity-70">сейчас у всех разное</span>' : ''}
-                · поздний выезд: <b>${доплата > 0 ? inr(доплата) : 'без доплаты'}</b>${доплата > 0 ? ' за всех' : ''}
-                ${доплата > 0 ? `<button type="button" class="btn btn-outline btn-xs ml-1" data-gc-room-act="nolate">Убрать доплату всем</button>` : ''}
-                ${снята ? `<button type="button" class="link link-primary text-xs ml-1" data-gc-room-act="late">вернуть доплату по расчёту</button>` : ''}
-            </div>` : ''}
-            ${плательщикHtml(ff)}
-            ${питаниеВсемHtml(ff)}
-        </div>`;
-    }).join('');
-}
 
 // Сохранить каждому: своё значение — договорённость, совпало с расчётом — договорённость снимается
 async function поставитьВсем(ff, k, value, comment) {
@@ -764,7 +700,8 @@ async function поставитьВсем(ff, k, value, comment) {
         const calc = п.calc(f);
         if (k === 'roomPrice' && !f.roomPriceCalc) f.roomPrice = value;   // цены нет в Тарифах — не договорённость
         const снять = value === null || value === calc || (k === 'roomPrice' && !f.roomPriceCalc);
-        if (снять ? !f.ag[п.field] : f.ag[п.field] && Number(f.ag[п.field].value) === value) continue;
+        const было = f.ag[п.field];
+        if (снять ? !было : было && Number(было.value) === value && (было.comment || '') === (comment || '')) continue;
         const ag = await FinAgreement.save(f.v.resident_id, п.field, снять ? null : calc, снять ? null : value, comment);
         if (!ag) return false;
         f.ag = ag;
@@ -773,38 +710,405 @@ async function поставитьВсем(ff, k, value, comment) {
     return true;
 }
 
-async function ценаВсем(room, цена, чел) {
-    const ff = свойНомер(группаНомера(room));
-    if (!(цена > 0) || !(чел >= 1)) { Layout.showNotification('Впишите цену номера и на сколько человек делить', 'warning'); return; }
-    // подтверждение — только если хоть у кого-то отличается от расчёта
-    const своё = ff.filter(f => чел !== f.peopleCalc || (f.roomPriceCalc && цена !== f.roomPriceCalc));
-    let c = '';
-    if (своё.length) {
-        c = await FinAgreement.ask({ who: ктоНомер(ff), what: 'Номер за сутки, всем',
-            calcText: [...new Set(своё.map(f => `${inr(f.roomPriceCalc)} ÷ ${f.peopleCalc}`))].join('; '), valueText: `${inr(цена)} ÷ ${чел}` });
-        if (c === null) return;
+// ---------- карандаш: правка с «Готово» ----------
+const БЛОК_ПОЛЯ = { stay: ['room_price', 'people'], late: ['late_fee'], food: ['breakfast_price', 'lunch_price'] };
+const изменено = p => !!p && JSON.stringify(p.d) !== p.d0;
+
+function открытьПравку(rid, k) {
+    if (ui.pen?.rid === rid && ui.pen.k === k) { ui.pen = null; return; }
+    const f = forms[rid], r = расчёт(f);
+    const c = БЛОК_ПОЛЯ[k].map(x => f.ag?.[x]?.comment).find(Boolean) || '';
+    const d = k === 'stay' ? { nights: f.nights, roomPrice: f.roomPrice, people: f.people, extraBed: f.extraBed, extraBedPrice: f.extraBedPrice,
+            arrTime: f.arrTime, depTime: f.depTime, c, all: false }
+        : k === 'late' ? { lateFee: r.доплата, c, all: false }
+        : { bPrice: f.bPrice, lPrice: f.lPrice, c, all: false };
+    ui.pen = { rid, k, d, d0: JSON.stringify(d) };
+}
+
+// как: 'ok' — введённое, 'free' — не начислять, 'tariff' — как в тарифах / по расчёту
+async function закрытьПравку(как) {
+    const { rid, k, d } = ui.pen, f = forms[rid];
+    const число = x => как === 'ok' ? (d[x] === '' || !(Number(d[x]) >= 0) ? NaN : Number(d[x])) : как === 'free' ? 0 : null;
+    const c = как === 'tariff' ? '' : (d.c || '').trim();
+    const нет = () => { Layout.showNotification('Впишите цифры: пустых и отрицательных быть не может', 'warning'); };
+    if (k === 'late') {
+        const x = число('lateFee');
+        if (Number.isNaN(x)) return нет();
+        if (!await поставитьВсем(d.all ? сВыездом(вНомере(f)) : [f], 'lateFee', x, c)) return;
+    } else if (k === 'food') {
+        const b = число('bPrice'), l = число('lPrice');
+        if (Number.isNaN(b) || Number.isNaN(l)) return нет();
+        const ff = d.all ? сПитанием(вРасчёте()) : [f];
+        if (!await поставитьВсем(ff, 'bPrice', b, c) || !await поставитьВсем(ff, 'lPrice', l, c)) return;
+    } else {
+        const людей = как === 'tariff' ? null : Number(d.people);
+        if (как === 'ok' && ([число('nights'), число('roomPrice'), число('extraBedPrice')].some(Number.isNaN) || !(людей >= 1))) return нет();
+        if (как === 'ok') {
+            f.nights = Number(d.nights);
+            f.extraBed = !!d.extraBed;
+            if (!сменитьВремя([f], 'arrTime', d.arrTime)) return;
+            сменитьВремя([f], 'depTime', d.depTime);
+        }
+        if (f.extraBed) f.extraBedPrice = как === 'tariff' ? Number(tariff.extra_bed_price) || 0 : число('extraBedPrice');
+        const ff = свойНомер(d.all ? вНомере(f) : [f]);
+        if (!await поставитьВсем(ff, 'roomPrice', как === 'tariff' ? f.roomPriceCalc : число('roomPrice'), c)) return;
+        if (как !== 'free' && !await поставитьВсем(ff, 'people', людей, c)) return;
     }
-    if (await поставитьВсем(ff, 'roomPrice', цена, c)) await поставитьВсем(ff, 'people', чел, c);
+    ui.pen = null;
     renderForms();
 }
 
-async function доплатаВсем(room, убрать) {
-    let ff = сВыездом(группаНомера(room));
-    let c = '';
-    if (убрать) {
-        ff = ff.filter(f => расчёт(f).доплата > 0);
-        c = await FinAgreement.ask({ who: ктоНомер(ff), what: 'Доплата за поздний выезд, всем',
-            calcText: inr(round2(ff.reduce((a, f) => a + расчёт(f).доплатаРасчёт, 0))), valueText: 'без доплаты' });
-        if (c === null) return;
+const карандаш = (rid, f, k, что) => {
+    const своё = БЛОК_ПОЛЯ[k].some(x => f.ag?.[x]);
+    return `<button type="button" class="btn btn-outline btn-square btn-sm bg-base-100 border-gray-300 ${своё ? 'text-primary' : ''}" data-gc-pen="${rid}" data-k="${k}"
+        aria-label="${что}: изменить" aria-expanded="${ui.pen?.rid === rid && ui.pen.k === k}">${svg(ЗНАК.карандаш, 'w-4 h-4')}</button>`;
+};
+
+function правкаHtml(rid, f, k) {
+    if (ui.pen?.rid !== rid || ui.pen.k !== k) return '';
+    const d = ui.pen.d, v = f.v;
+    const поле = (x, назв, attrs = 'min="0" step="any"') => `<label class="flex items-center gap-2 text-sm">${назв}
+        <input type="number" ${attrs} class="${ПОЛЕ} w-24" data-gc-d="${x}" value="${e(String(d[x]))}"></label>`;
+    const время = (x, назв) => `<label class="flex items-center gap-2 text-sm">${назв} <input type="time" step="900" class="${ПОЛЕ} w-28" data-gc-d="${x}" value="${e(d[x] || '')}"></label>`;
+    let поля = '', сколько = 1;
+    if (k === 'late') {
+        поля = поле('lateFee', 'Доплата ₹');
+        сколько = сВыездом(вНомере(f)).length;
+    } else if (k === 'food') {
+        поля = поле('bPrice', 'Завтрак ₹') + поле('lPrice', 'Обед ₹');
+        сколько = сПитанием(вРасчёте()).length;
+    } else {
+        const платит = плательщикНомера(v);
+        const койки = Math.max(Number(f.roomType?.capacity) || Number(v.capacity) || 1, 1);
+        const жильцов = Math.max(Number(v.whole_room ? v.booking_roommates : v.roommates) || 1, 1);
+        const кн = (n, текст) => `<button type="button" class="btn btn-xs ${Number(d.people) === n ? 'btn-primary' : 'btn-outline'}" aria-pressed="${Number(d.people) === n}" data-gc-people="${n}">${текст}</button>`;
+        поля = поле('nights', 'Ночей', 'min="0" step="1"')
+            + (d.extraBed ? поле('extraBedPrice', 'Доп. кровать за ночь ₹') : поле('roomPrice', 'Номер за сутки ₹')
+                + (платит ? '' : поле('people', 'Делим на человек', 'min="1" step="1"')
+                    + (койки !== жильцов ? `<span class="flex flex-wrap gap-1">${кн(койки, `Койко-место ÷ ${койки}`)}${кн(жильцов, `${v.whole_room ? 'Номер целиком' : 'Семья, весь номер'} ÷ ${жильцов}`)}</span>` : '')))
+            + (f.roomType && Number(v.capacity) > Number(f.roomType.capacity) ? `<label class="flex items-center gap-2 text-sm cursor-pointer">
+                <input type="checkbox" class="checkbox checkbox-sm" data-gc-d="extraBed" ${d.extraBed ? 'checked' : ''}> на доп. кровати
+                <span class="text-gray-600">(${v.capacity}-местный = ${f.roomType.capacity}-местный + доп. кровать)</span></label>` : '')
+            + (соседиВОкне(v).length > 1 ? время('arrTime', 'Приезд') + (f.leaveOut ? '' : время('depTime', 'Выезд')) : '');
+        сколько = d.extraBed ? 1 : свойНомер(вНомере(f)).length;
     }
-    await поставитьВсем(ff, 'lateFee', убрать ? 0 : null, c);
+    const сделка = БЛОК_ПОЛЯ[k].map(x => f.ag?.[x]).filter(Boolean)[0];
+    const расч = k === 'stay' ? (f.roomPriceCalc ? `номер ${inr(f.roomPriceCalc)} ÷ ${f.peopleCalc}` : '') : k === 'late' ? inr(расчёт(f).доплатаРасчёт) : `завтрак ${inr(f.bPriceCalc)}, обед ${inr(f.lPriceCalc)}`;
+    return `<div class="bg-base-100 rounded-lg p-3 mt-2 flex flex-col gap-3">
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-2">${поля}</div>
+        <input type="text" class="${ПОЛЕ} w-full" data-gc-d="c" aria-label="Комментарий для себя" placeholder="Комментарий для себя, если цена другая" value="${e(d.c)}">
+        ${сколько > 1 ? `<label class="flex items-center gap-2 text-sm cursor-pointer"><input type="checkbox" class="checkbox checkbox-sm" data-gc-d="all" ${d.all ? 'checked' : ''}>
+            ${k === 'food' ? `Цены — всем выбранным (${сколько})` : k === 'late' ? `Всем в номере (${сколько})` : `Цена и деление — всем в номере (${сколько})`}</label>` : ''}
+        <div class="${СЕРЫЙ}">${расч ? `${k === 'late' ? 'По расчёту' : 'В тарифах'}: ${расч}` : ''}${сделка ? `${расч ? ' · ' : ''}изменено ${сделка.at ? DateUtils.formatShort(new Date(сделка.at)) : ''}${сделка.by ? `, ${e(сделка.by)}` : ''}` : ''}</div>
+        <div class="flex flex-wrap gap-2">
+            <button type="button" class="btn btn-outline btn-sm" data-gc-pen-done="free">Не начислять</button>
+            <button type="button" class="btn btn-outline btn-sm" data-gc-pen-done="tariff">${k === 'late' ? 'По расчёту' : 'Как в тарифах'}</button>
+            <button type="button" class="btn btn-primary btn-sm ml-auto" data-gc-pen-done="ok">Готово</button>
+        </div>
+    </div>`;
+}
+
+// ---------- время заезда и выезда ----------
+// Ночной приезд (до 6:00) — это другая дата заезда (730): её двигают в шахматке
+function сменитьВремя(ff, k, value) {
+    ff = ff.filter(f => (f[k] || '') !== (value || ''));
+    if (k === 'arrTime' && ff.some(f => ArrivalTime.isNight(value) || ArrivalTime.isNight(f.arrTime))) {
+        Layout.showNotification('Приезд ночью (до 6:00) меняет дату заезда — поставьте это время в шахматке', 'warning');
+        return false;
+    }
+    for (const f of ff) { f[k] = value || ''; (k === 'arrTime' ? питаниеДняЗаезда : питаниеДняВыезда)(f); }
+    return true;
+}
+
+function подсказкаЗаезда(t) {
+    if (!t) return 'время не указано';
+    const h = parseInt(t, 10);
+    return h < ArrivalTime.NIGHT ? 'ночью, на следующий день' : h < ArrivalTime.BH ? 'успевает на завтрак' : h < ArrivalTime.LH ? 'успевает на обед' : 'в этот день не ест';
+}
+
+// Верх: номер, заезд, ночи, выезд. ff — люди одного номера с одними датами
+function плиткиHtml(ff) {
+    const f = ff[0], v = f.v, key = v.resident_id;
+    const вв = сВыездом(ff);
+    const приезд = общее(ff, x => x.arrTime), выезд = общее(вв, x => x.depTime);
+    const ушли = общее(ff, x => x.leaveOut || '');
+    const n = общее(ff, x => x.nights);
+    const плитка = (назв, крупно, низ) => `<div class="bg-base-200 rounded-lg p-3"><div class="${СЕРЫЙ}">${назв}</div><div class="text-lg font-semibold leading-snug">${крупно}</div>${низ}</div>`;
+    const время = (k, val, назв) => `<input type="time" step="900" class="${ПОЛЕ} w-28 mt-1" data-gc-time="${key}" data-k="${k}" aria-label="${назв}" value="${e(val || '')}">`;
+    const поздний = выезд ? FinAgreement.lateFactor(выезд) : 0;
+    return `<div class="grid grid-cols-2 md:grid-cols-4 gap-2 mb-3">
+        ${плитка('Номер', v.room ? `№${e(String(v.room))}` : 'Без номера', `<div class="${СЕРЫЙ}">${v.room ? `${e(v.building || '')}, <span class="whitespace-nowrap">${v.capacity}-местный</span>` : 'живёт самостоятельно'}</div>`)}
+        ${плитка('Заезд', деньМесяц(v.check_in), v.room_id ? `${время('arrTime', приезд, 'Время заезда')}<div class="${СЕРЫЙ}">${приезд === null ? 'время у всех разное' : подсказкаЗаезда(приезд)}</div>` : '')}
+        ${плитка('Живёт', !v.check_out ? '…' : v.room_id ? (n === null ? 'по-разному' : ночи(n)) : ночи(днейМежду(v.check_in, v.check_out)),
+            v.room_id && v.check_out ? `<button type="button" class="btn btn-outline btn-xs h-auto min-h-7 py-1 mt-2 bg-base-100" data-gc-leave="${key}" aria-expanded="${ui.leave === key}">Выехал раньше</button>` : '')}
+        ${плитка('Выезд', v.check_out ? (ушли === null ? 'по-разному' : деньМесяц(ушли || v.check_out)) : 'не указан',
+            v.room_id && вв.length ? `${время('depTime', выезд, 'Время выезда')}<div class="${СЕРЫЙ}">${выезд === null ? 'время у всех разное' : !выезд ? 'время не указано' : поздний ? `поздний, ${поздний === 1 ? 'сутки' : 'полсуток'}` : 'вовремя'}</div>`
+                : ушли ? `<div class="${СЕРЫЙ}">раньше: было ${дата(v.check_out)}</div>` : '')}
+    </div>${ui.leave === key ? раньшеHtml(ff) : ''}`;
+}
+
+// Выезд из номера раньше, чем в шахматке: всем сразу или одному
+const ктоРаньше = ff => ff.filter(f => !ui.leaveWho || f.v.resident_id === ui.leaveWho);
+function раньшеHtml(ff) {
+    const кто = ктоРаньше(ff), f = кто[0] || ff[0], v = f.v, key = ff[0].v.resident_id;
+    return `<div class="bg-base-200 rounded-lg p-3 mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+        ${ff.length > 1 ? `<label class="flex items-center gap-2">Кто <select class="select select-bordered select-sm" data-gc-leave-who="${key}"><option value="">все</option>
+            ${ff.map(x => `<option value="${x.v.resident_id}" ${ui.leaveWho === x.v.resident_id ? 'selected' : ''}>${e(x.v.name)}</option>`).join('')}</select></label>` : ''}
+        <label class="flex items-center gap-2">Дата выезда <input type="date" class="${ПОЛЕ}" data-gc-lv="${key}" data-k="leaveOut" value="${f.leaveOut || v.check_out}" min="${v.check_in}" max="${v.check_out}"></label>
+        ${f.leaveOut ? `
+        <label class="flex items-center gap-2 cursor-pointer"><input type="radio" class="radio radio-sm" name="gcLeave_${key}" data-gc-lv="${key}" data-k="leaveMode" value="gone" ${f.leaveMode !== 'self' ? 'checked' : ''}> уехал совсем</label>
+        <label class="flex items-center gap-2 cursor-pointer"><input type="radio" class="radio radio-sm" name="gcLeave_${key}" data-gc-lv="${key}" data-k="leaveMode" value="self" ${f.leaveMode === 'self' ? 'checked' : ''}> живёт сам и питается с нами до</label>
+        <input type="date" class="${ПОЛЕ}" aria-label="Питается с нами до" data-gc-lv="${key}" data-k="selfUntil" value="${f.selfUntil || v.check_out}" min="${f.leaveOut}">
+        <div class="w-full text-gray-600">${f.leaveMode === 'self'
+            ? 'Номер закроется этой датой, в шахматке откроется «Самостоятельное проживание» с питанием — его прасад начисляется отдельным визитом'
+            : 'Шахматка и кухня — по новой дате выезда'}</div>` : ''}
+    </div>`;
+}
+
+// ---------- кто платит за номер ----------
+function плательщикHtml(ff) {
+    // те же даты и тот же номер, кто-то на доп. кровати — он платит за себя
+    const в = ff.filter(f => !f.extraBed && !f.freeOn);
+    if (!в[0]?.v.room_id || в.length < 2) return '';
+    const платит = плательщикНомера(в[0].v);
+    const имя = (f, i) => в.some(x => x !== f && x.v.name === f.v.name) ? `${f.v.name} (${i + 1})` : f.v.name;
+    const кн = (вкл, attrs, текст) => `<button type="button" class="btn btn-sm ${вкл ? 'btn-primary' : 'btn-outline'}" aria-pressed="${вкл}" ${attrs}>${текст}</button>`;
+    return `<div class="flex flex-wrap items-center gap-2 mb-3 text-sm">За номер платит
+        ${кн(!платит, `data-gc-payer="" data-key="${e(ключНомера(в[0].v))}"`, 'каждый за себя')}
+        ${в.map((f, i) => кн(платит === f.v.resident_id, `data-gc-payer="${f.v.resident_id}"`, e(имя(f, i)))).join('')}
+    </div>`;
+}
+
+// ---------- блоки «Проживание» и «Питание» ----------
+const блок = (цвет, знак, назв, сумма, тело) => `<section class="rounded-xl border-l-4 px-3 sm:px-4 py-3 mt-2 ${цвет}">
+    <div class="flex flex-wrap items-center justify-between gap-3"><h4 class="text-lg font-semibold flex items-center gap-2">${svg(знак)} ${назв}</h4>
+    <span class="text-lg font-semibold whitespace-nowrap">${сумма}</span></div><div class="text-base-content">${тело}</div></section>`;
+const строка = (слева, справа) => `<div class="flex items-center justify-between gap-3 mt-1 ${СЕРЫЙ}"><div>${слева}</div><div class="flex items-center gap-2 whitespace-nowrap">${справа}</div></div>`;
+const суммаИли = x => x > 0 ? inr(x) : '—';
+
+function проживаниеHtml(rid, f) {
+    const v = f.v, r = расчёт(f);
+    if (!v.room_id) return '';
+    const платит = плательщикНомера(v), сосед = платит && платит !== rid && !f.extraBed;
+    const целиком = v.whole_room || платит === rid;
+    const есть = r.заНочь > 0;
+    const как = сосед ? `за номер платит ${e(forms[платит].v.name)}`
+        : `${ночи(f.nights)}${есть ? ` × ${inr(r.заНочь)}` : ''}${есть && !f.extraBed && !платит && f.people > 1 ? ` <span class="whitespace-nowrap">(номер ${inr(f.roomPrice)} ÷ ${f.people})</span>` : ''}`;
+    const поздно = r.доплатаРасчёт > 0 || f.ag?.late_fee;
+    return блок('bg-violet-50 border-violet-500 text-violet-900', ЗНАК.дом, 'Проживание', суммаИли(round2(r.проживание + r.доплата)),
+        строка(`<span title="${e(есть ? FinAgreement.formula({ nights: f.nights, roomPrice: f.roomPrice, people: f.people, nightPrice: r.заНочь, extraBed: f.extraBed,
+            late: r.поздний, depTime: f.depTime, lateFee: r.доплата, total: round2(r.проживание + r.доплата) }) : '')}">${как}</span>
+            ${FinAgreement.chips({ extraBed: f.extraBed, whole: целиком, people: целиком && !платит ? f.people : 0, night: ArrivalTime.isNight(f.arrTime) })}`,
+            `${поздно ? суммаИли(r.проживание) : ''}${карандаш(rid, f, 'stay', 'Проживание')}`)
+        + правкаHtml(rid, f, 'stay')
+        + (f.movedNote ? `<div class="${СЕРЫЙ} mt-1">${e(f.movedNote)}</div>` : '')
+        + (f.roomType?.price == null && !f.extraBed ? `<div class="text-sm text-red-700 mt-1">Цена номера ${f.roomType ? `«${e(f.roomType.name)}»` : `в здании «${e(v.building || '')}»`} не задана в Тарифах — нажмите карандаш и впишите</div>` : '')
+        + (поздно ? строка(r.доплата > 0 ? `Поздний выезд${f.depTime ? ` в ${f.depTime}, ${r.поздний === 1 ? 'сутки' : 'полсуток'}` : ''}` : `Выезд${f.depTime ? ` в ${f.depTime}` : ''}`,
+            `${суммаИли(r.доплата)}${карандаш(rid, f, 'late', 'Поздний выезд')}`) + правкаHtml(rid, f, 'late') : ''));
+}
+
+// «Не ест: 24.12, 25.12 без обеда» — чтобы не открывать календарь. Край без приёма — не пропуск
+function кратко(f) {
+    const д = f.meals, d = s => `${s.slice(8, 10)}.${s.slice(5, 7)}`;
+    if (!д.some(m => m.b || m.l)) return 'не питается';
+    const край = (m, k) => (m.d === f.v.check_in && k === 'b') || (m.d === (f.leaveOut || f.v.check_out) && k === 'l');
+    const нет = д.map(m => {
+        const b = !m.b && !край(m, 'b'), l = !m.l && !край(m, 'l');
+        return b && l || (b && край(m, 'l')) || (l && край(m, 'b')) ? d(m.d) : b ? `${d(m.d)} без завтрака` : l ? `${d(m.d)} без обеда` : '';
+    }).filter(Boolean);
+    return !нет.length ? 'ест каждый день' : нет.length > 8 ? `не ест: дней ${нет.length}` : `не ест: ${нет.join(', ')}`;
+}
+
+function питаниеHtml(rid, f) {
+    const v = f.v, r = расчёт(f), цвет = 'bg-orange-50 border-orange-500 text-orange-900';
+    if (v.has_meals === false && !f.mealsOn) return блок(цвет, ЗНАК.еда, 'Питание', '—', строка('В шахматке питание выключено',
+        `<button type="button" class="btn btn-outline btn-sm bg-base-100" data-gc-meals-on="${rid}" title="Включится и в шахматке, кухня посчитает его">Включить питание</button>`));
+    const раскрыт = ui.cal === rid;
+    return блок(цвет, ЗНАК.еда, 'Питание', суммаИли(r.питание),
+        (f.period ? `<div class="flex flex-wrap items-center gap-2 mt-1 text-sm">Начислить за
+            <input type="date" class="${ПОЛЕ}" aria-label="Начислить с" data-gc-period="${rid}" data-k="from" value="${f.period.from}" min="${v.check_in}" max="${v.check_out}"> —
+            <input type="date" class="${ПОЛЕ}" aria-label="Начислить по" data-gc-period="${rid}" data-k="to" value="${f.period.to}" min="${v.check_in}" max="${v.check_out}">
+            ${v.charged_to ? `<span class="text-gray-600">уже начислено по ${дата(v.charged_to)}</span>` : ''}</div>` : '')
+        + строка(`Завтраки ${r.завтраков}${f.bPrice > 0 ? ` × ${inr(f.bPrice)}` : ''}<br>Обеды ${r.обедов}${f.lPrice > 0 ? ` × ${inr(f.lPrice)}` : ''}`, карандаш(rid, f, 'food', 'Питание'))
+        + правкаHtml(rid, f, 'food')
+        + (f.meals.length ? `<div class="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2">
+            <button type="button" class="btn btn-outline btn-sm bg-base-100" data-gc-cal="${rid}" aria-expanded="${раскрыт}">${svg(ЗНАК.календарь, 'w-4 h-4')} ${раскрыт ? 'Свернуть дни' : 'Дни питания'} ${svg(раскрыт ? ЗНАК.вверх : ЗНАК.вниз, 'w-4 h-4')}</button>
+            <span class="${СЕРЫЙ}">${кратко(f)}</span></div>${раскрыт ? календарьHtml(rid, f) : ''}` : `<div class="${СЕРЫЙ} mt-1">Дней питания нет</div>`));
+}
+
+// ---------- дни питания: календарь месяца, один человек или все сразу ----------
+const когоКормим = () => ui.calAll ? сПитанием(вРасчёте()) : [forms[ui.cal]].filter(Boolean);
+const приёмыДня = (ff, d) => ff.map(f => f.meals.find(m => m.d === d)).filter(Boolean);
+
+function календарьHtml(rid, f) {
+    const всех = сПитанием(вРасчёте()).length;
+    if (всех < 2) ui.calAll = false;
+    const ff = когоКормим();
+    const дни = [...new Set(ff.flatMap(x => x.meals.map(m => m.d)))].sort();
+    const месяцы = [...new Set(дни.map(d => d.slice(0, 7)))];
+    if (!месяцы.includes(ui.month)) ui.month = месяцы[0];
+    if (!дни.includes(ui.from)) ui.from = дни[0];
+    if (!дни.includes(ui.to) || ui.to < ui.from) ui.to = ui.from;
+    const мес = дни.filter(d => d.startsWith(ui.month));
+    const кн = (вкл, attrs, текст) => `<button type="button" class="btn btn-sm ${вкл ? 'btn-primary' : 'btn-outline bg-base-100'}" aria-pressed="${вкл}" ${attrs}>${текст}</button>`;
+    const клетка = (d, k, назв) => {
+        const мм = приёмыДня(ff, d), n = мм.filter(m => m[k]).length;
+        const вид = n === мм.length ? 'bg-green-100 text-green-800' : n ? 'bg-amber-100 text-amber-900' : 'bg-red-100 text-red-800 line-through';
+        return `<button type="button" class="block w-full rounded py-1 mt-1 text-xs ${вид}" data-gc-day="${d}" data-m="${k}"
+            aria-label="${деньМесяц(d)}, ${назв}: ${n === мм.length ? 'ест' : n ? `едят ${n} из ${мм.length}` : 'не ест'}">${назв}${n && n < мм.length ? ` ${n}/${мм.length}` : ''}</button>`;
+    };
+    // пропуск до первого дня недели — чтобы числа стояли под своими днями
+    const отступ = i => i ? 0 : (DateUtils.parseDate(мес[0]).getDay() + 6) % 7;
+    return `<div class="mt-3">
+        ${всех > 1 ? `<div class="flex flex-wrap items-center gap-2 mb-2 text-sm">Кому меняем ${кн(!ui.calAll, 'data-gc-cal-who=""', e(f.v.name))}${кн(ui.calAll, 'data-gc-cal-who="1"', `Всем сразу (${всех})`)}</div>` : ''}
+        <div class="bg-base-100 rounded-lg p-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+            <label class="flex items-center gap-2">С <input type="date" class="${ПОЛЕ}" data-gc-range="from" value="${ui.from}" min="${дни[0]}" max="${дни[дни.length - 1]}"></label>
+            <label class="flex items-center gap-2">по <input type="date" class="${ПОЛЕ}" data-gc-range="to" value="${ui.to}" min="${дни[0]}" max="${дни[дни.length - 1]}"></label>
+            <button type="button" class="btn btn-outline btn-sm" data-gc-range-all>Все дни</button>
+            <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" class="checkbox checkbox-sm" data-gc-range="b" ${ui.b ? 'checked' : ''}> завтрак</label>
+            <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" class="checkbox checkbox-sm" data-gc-range="l" ${ui.l ? 'checked' : ''}> обед</label>
+            <span class="flex items-center gap-2 whitespace-nowrap">отметить
+                <button type="button" class="btn btn-outline btn-sm text-red-700" data-gc-range-set="0">Не ест</button>
+                <button type="button" class="btn btn-outline btn-sm text-green-800" data-gc-range-set="1">Ест</button></span>
+        </div>
+        ${месяцы.length > 1 ? `<div class="flex flex-wrap gap-2 mt-2">${месяцы.map(m => кн(m === ui.month, `data-gc-month="${m}"`, МЕСЯЦЫ[Number(m.slice(5)) - 1])).join('')}</div>` : ''}
+        <div class="grid grid-cols-4 sm:grid-cols-7 gap-1 mt-2">
+            ${['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'].map(x => `<div class="hidden sm:block text-center text-xs text-gray-600">${x}</div>`).join('')}
+            ${'<div class="hidden sm:block"></div>'.repeat(отступ(0))}
+            ${мес.map(d => `<div class="bg-base-100 border border-base-300 rounded-lg p-1 text-center">
+                <div class="text-xs font-semibold text-base-content">${Number(d.slice(8))}<span class="sm:hidden font-normal text-gray-600"> ${ДНИ[DateUtils.parseDate(d).getDay()]}</span></div>
+                ${клетка(d, 'b', 'завтрак')}${клетка(d, 'l', 'обед')}</div>`).join('')}
+        </div>
+        <div class="${СЕРЫЙ} mt-2">Нажмите на приём, чтобы снять или вернуть. Кухня увидит изменения после «Начислить»</div>
+    </div>`;
+}
+
+// Диапазоном «Ест»: завтрак заезда и обед выезда — только если их считает кухня; нажатием — любой
+function отметитьДни(on) {
+    if (!ui.from || !ui.to || ui.from > ui.to || !(ui.b || ui.l)) { Layout.showNotification('Проверьте даты и отметьте завтрак или обед', 'warning'); return; }
+    for (const f of когоКормим()) f.meals.forEach((m, i) => {
+        if (m.d < ui.from || m.d > ui.to) return;
+        const кухня = f.base?.find(x => x.d === m.d);
+        if (ui.b) m.b = on && !(m.d === f.v.check_in && !кухня?.b);
+        if (ui.l) m.l = on && !(m.d === (f.leaveOut || f.v.check_out) && !кухня?.l);
+    });
+    ui.month = ui.from.slice(0, 7);
     renderForms();
+}
+
+// ---------- карточка человека ----------
+const суммаФормы = (f, r) => режимИзменений(f)
+    ? (() => { const сп = изменения(f), d = round2(разницаИзменений(сп) + r.доп / ((сп[0].cur === 'INR' ? 1 : Number(FinParticipants.rates()[сп[0].cur])) || 1));
+        return `${d < 0 ? '−' : '+'}${FinUtils.fmtMoney(Math.abs(d), сп[0].cur)}`; })()
+    : inr(r.итого);
+
+function ужеHtml(rid, f, r) {
+    const v = f.v, было = FinUtils.fmtMoney(v.charged, v.charge_currency || 'INR');
+    if (Number(v.charged) <= 0) return '';
+    if (f.recalc) return `<div class="alert alert-info py-2 px-3 text-sm mt-2 flex-col items-stretch gap-2">
+        <div><b>Перерасчёт: было ${было} → станет ${inr(r.итого)}.</b> Прежние начисления визита отменятся с записью «было → стало»; переплата — сдача гостю, недоплата — долг.</div>
+        <div class="flex flex-wrap items-center gap-2">
+            <input type="text" class="${ПОЛЕ} flex-1 min-w-48" placeholder="Причина перерасчёта * (например: уезжает на день раньше)" data-gc-f="${rid}" data-k="recalcReason" value="${e(f.recalcReason || '')}">
+            <button type="button" class="link" data-gc-recalc="${rid}" data-on="0">не пересчитывать — добавить к начисленному</button>
+        </div></div>`;
+    if (режимИзменений(f)) return `<div class="alert alert-info py-2 px-3 text-sm mt-2 flex-col items-stretch gap-1">
+        <div><b>По визиту уже начислено ${было}.</b> Начислится только то, что изменилось:</div>
+        ${сводкаИзменений(f, изменения(f))}
+        <div>«Дополнительно» добавится к начисленному. <button type="button" class="link" data-gc-recalc="${rid}" data-on="1">Пересчитать всё заново с причиной</button></div></div>`;
+    return `<div class="alert alert-warning py-2 px-3 text-sm mt-2">По этому визиту уже начислено ${было}. Новое начисление добавится к нему.
+        <button type="button" class="link font-semibold" data-gc-recalc="${rid}" data-on="1">Пересчитать вместо добавления</button></div>`;
+}
+
+function толькоОплатаHtml(rid, f) {
+    const v = f.v, net = Number(v.balance?.net) || 0, cur = v.balance?.currency || 'INR';
+    const сп = f.old?.length ? изменения(f).filter(x => x.меняется) : [];
+    return `<div class="border border-base-300 rounded-xl p-4 mb-3 flex flex-wrap items-center gap-2" data-gc-form="${rid}">
+        <div class="font-semibold">${e(v.name)} <span class="font-normal text-sm text-gray-600">· ${v.room ? `${e(v.building || '')} №${e(String(v.room))}` : 'самостоятельное проживание'} · ${дата(v.check_in)} — ${v.check_out ? дата(v.check_out) : '…'}</span></div>
+        <span class="text-sm">уже начислено ${FinUtils.fmtMoney(v.charged, v.charge_currency || 'INR')}${net > 0.005 ? ` · <span class="text-error">долг ${FinUtils.fmtMoney(net, cur)}</span>` : net < -0.005 ? ` · <span class="text-success">аванс ${FinUtils.fmtMoney(-net, cur)}</span>` : ' · оплачено'} — войдёт в оплату</span>
+        <button type="button" class="btn btn-ghost btn-sm ml-auto text-primary" data-gc-recalc="${rid}" data-on="1" title="Даты или питание поменялись — прежние начисления отменятся, новое по шахматке; переплату выдадите сдачей">пересчитать</button>
+        <button type="button" class="btn btn-ghost btn-sm ${сп.length ? 'text-warning font-semibold' : ''}" data-gc-addcharge="${rid}">${сп.length ? 'начислить изменения' : 'изменить / добавить'}</button>
+        ${сп.length ? `<div class="w-full text-sm text-warning">По шахматке изменилось: ${сп.map(x => `${БЛОКИ[x.kind]} ${FinUtils.fmtMoney(x.было, x.cur)} → ${FinUtils.fmtMoney(x.станет, x.cur)}`).join(', ')}</div>` : ''}
+    </div>`;
+}
+
+function человекHtml(rid, f, один) {
+    const v = f.v, r = расчёт(f), id = f.person.mode === 'new' ? null : f.person.id;
+    const имя = id ? `<a class="btn btn-outline btn-sm h-auto min-h-8 py-1 text-base font-semibold normal-case" href="../vaishnavas/person.html?id=${encodeURIComponent(id)}" target="_blank" title="Открыть карточку человека">${svg(ЗНАК.человек)} ${e(v.name)}</a>`
+        : `<span class="text-base font-semibold">${e(v.name)}</span>`;
+    const доп = ui.extra.has(rid) || f.extraAmt > 0;
+    return `<div class="flex flex-wrap items-center gap-2 ${один ? 'mb-3' : 'mt-4'}">${имя}
+            <span class="ml-auto flex items-center gap-2">
+                ${один || f.freeOn ? '' : `<span class="font-semibold whitespace-nowrap">${суммаФормы(f, r)}</span>`}
+                ${v.vaishnava_id ? `<button type="button" class="btn btn-outline btn-sm" data-gc-card="${v.vaishnava_id}">Счёт и платежи</button>` : ''}
+                <button type="button" class="btn btn-outline btn-square btn-sm" data-gc-menu="${rid}" aria-label="Ещё действия" aria-expanded="${ui.menu === rid}">${svg(ЗНАК.ещё)}</button>
+            </span></div>
+        ${ui.menu === rid ? `<div class="bg-base-200 rounded-lg p-2 mb-2 flex flex-wrap gap-2">
+            <button type="button" class="btn btn-sm" data-gc-free="${rid}">${f.freeOn ? 'Начислять как обычно' : 'Без оплаты — ни за что не платит'}</button>
+            ${Number(v.charged) > 0 && !f.recalc && !f.freeOn ? `<button type="button" class="btn btn-sm" data-gc-recalc="${rid}" data-on="1">Пересчитать заново</button>` : ''}</div>` : ''}
+        ${один && !f.freeOn ? '%ПЛИТКИ%' : ''}
+        ${f.freeOn ? `<div class="bg-base-200 rounded-lg p-3 mt-2 text-sm">
+            <label class="flex flex-wrap items-center gap-2"><b>Без оплаты.</b> Причина *
+                <input type="text" list="gcFreeReasons" class="${ПОЛЕ} flex-1 min-w-48" data-gc-f="${rid}" data-k="freeReason" value="${e(f.freeReason)}"></label>
+            <datalist id="gcFreeReasons"><option value="Гость ШРСК"><option value="За счёт ШРСК"><option value="Пожертвование"></datalist>
+            <div class="text-gray-600 mt-2">Начисления не будет, визит перестанет висеть «не начислено», серый $ в шахматке уйдёт.
+                <button type="button" class="link link-primary" data-gc-free="${rid}">Начислять как обычно</button></div></div>` : `
+        ${ужеHtml(rid, f, r)}
+        ${f.person.mode === 'linked' ? '' : personHtml(rid, f)}
+        ${проживаниеHtml(rid, f)}
+        ${питаниеHtml(rid, f)}
+        ${блок('bg-base-200 border-gray-400', ЗНАК.плюс, 'Дополнительно', доп ? суммаИли(r.доп) : `<button type="button" class="btn btn-outline btn-sm bg-base-100 font-normal" data-gc-extra="${rid}">Добавить</button>`,
+            доп ? `<div class="flex flex-wrap items-center gap-2 mt-2">
+                <input type="number" min="0" step="any" class="${ПОЛЕ} w-28" aria-label="Сумма, ₹" placeholder="₹" data-gc-f="${rid}" data-k="extraAmt" value="${f.extraAmt || ''}">
+                <input type="text" class="${ПОЛЕ} flex-1 min-w-40" aria-label="За что" placeholder="За что (такси, стирка…)" data-gc-f="${rid}" data-k="extraDesc" value="${e(f.extraDesc)}"></div>`
+                : `<div class="${СЕРЫЙ}">Такси, стирка</div>`)}
+        <input type="text" class="${ПОЛЕ} w-full mt-2" aria-label="Комментарий к начислению" placeholder="Комментарий к начислению (необязательно)" data-gc-f="${rid}" data-k="comment" value="${e(f.comment)}">`}`;
+}
+
+function renderForms() {
+    const wrap = document.getElementById('gcForms');
+    // люди одного номера с одними датами — под общим верхом
+    const группы = new Map();
+    for (const rid of selected) {
+        const f = forms[rid];
+        if (!f) continue;
+        const k = f.payOnly ? rid : ключНомера(f.v) || rid;
+        группы.set(k, [...(группы.get(k) || []), f]);
+    }
+    wrap.innerHTML = [...группы.values()].map(ff => {
+        const f = ff[0], rid = f.v.resident_id;
+        if (f.payOnly) return толькоОплатаHtml(rid, f);
+        const живые = ff.filter(x => !x.freeOn);
+        const плитки = живые.length ? плиткиHtml(живые) : '';
+        return `<div class="border border-base-300 rounded-xl p-3 sm:p-4 mb-3" data-gc-form="${rid}">${ff.length === 1
+            ? человекHtml(rid, f, true).replace('%ПЛИТКИ%', () => плитки)
+            : `<div class="text-lg font-semibold mb-3">${Utils.pluralize(ff.length, { ru: ['гость', 'гостя', 'гостей'] }, 'ru')} в номере</div>${плитки}${плательщикHtml(живые)}
+               ${ff.map(x => `<div data-gc-form="${x.v.resident_id}">${человекHtml(x.v.resident_id, x, false)}</div>`).join('')}`}</div>`;
+    }).join('');
+    renderTotal();
+}
+
+// «Счёт и платежи» открываются поверх; начислили или отменили там — расчёт здесь собираем заново
+async function открытьСчёт(pid) {
+    await FinParticipants.openCardById(pid);
+    const окно = document.getElementById('cardModal');
+    if (!окно?.open) { Layout.showNotification('Начислений и платежей у гостя пока нет', 'info'); return; }
+    окно.addEventListener('close', async () => {
+        if (!document.getElementById('guestChargeModal').open) return;
+        const было = Object.fromEntries([...selected].map(rid => [rid, forms[rid]?.v]));
+        await loadVisits();
+        for (const [rid, v0] of Object.entries(было)) {
+            const v = visits.find(x => x.resident_id === rid);
+            if (!v || !v0) continue;
+            if (Number(v.charged) === Number(v0.charged)) { v0.balance = v.balance; continue; }
+            delete forms[rid];
+            await initForm(v);
+            Layout.showNotification(`${v.name}: начисления изменились — расчёт обновлён`, 'info');
+        }
+        renderForms();
+    }, { once: true });
 }
 
 function personHtml(rid, f) {
-    if (f.person.mode === 'linked') {
-        return `<div class="text-xs opacity-70 mb-2">Карточка: <b>${e(f.v.name)}</b></div>`;
-    }
     // за номер платит сосед, своего начислять нечего — визит закроется без карточки
     if (карточкаНеНужна(f)) {
         return `<div class="text-xs opacity-70 mb-2">Карточка не нужна — за номер платит ${e(forms[плательщикНомера(f.v)].v.name)}</div>`;
@@ -831,166 +1135,6 @@ function personHtml(rid, f) {
     </div>`;
 }
 
-function renderForms() {
-    const wrap = document.getElementById('gcForms');
-    wrap.innerHTML = группыHtml() + [...selected].map(rid => {
-        const f = forms[rid];
-        if (!f) return '';
-        const r = расчёт(f);
-        const v = f.v;
-        const было = FinUtils.fmtMoney(v.charged, v.charge_currency || 'INR');
-        const уже = Number(v.charged) <= 0 ? '' : f.recalc
-            ? `<div class="alert alert-info py-2 px-2 text-xs mb-2 flex-col items-stretch gap-1">
-                <div><b>Перерасчёт: было ${было} → станет ${inr(r.итого)}.</b> Прежние начисления визита отменятся с записью «было → стало»; переплата — сдача гостю, недоплата — долг.</div>
-                <div class="flex flex-wrap items-center gap-2">
-                    <input type="text" class="input input-bordered input-xs flex-1 min-w-48" placeholder="Причина перерасчёта * (например: уезжает на день раньше)" data-gc-f="${rid}" data-k="recalcReason" value="${e(f.recalcReason || '')}">
-                    <button type="button" class="link text-xs" data-gc-recalc="${rid}" data-on="0">не пересчитывать — добавить к начисленному</button>
-                </div>
-            </div>`
-            : режимИзменений(f) ? `<div class="alert alert-info py-2 px-2 text-xs mb-2 flex-col items-stretch gap-0.5">
-                <div><b>По визиту уже начислено ${было}.</b> Начислится только то, что изменилось по шахматке:</div>
-                ${сводкаИзменений(f, изменения(f))}
-                <div class="opacity-70">Снимите дни питания или поменяйте цену — сумма блока обновится, без удвоения. «Дополнительно» добавится к начисленному.
-                    <button type="button" class="link" data-gc-recalc="${rid}" data-on="1">Пересчитать всё заново с причиной</button></div>
-            </div>`
-            : `<div class="alert alert-warning py-1 px-2 text-xs mb-2">По этому визиту уже начислено ${было}. Новое начисление добавится к нему.
-                <button type="button" class="link font-semibold" data-gc-recalc="${rid}" data-on="1">Пересчитать вместо добавления</button></div>`;
-        const последний = f.meals.length - 1;
-        if (f.payOnly) {
-            const net = Number(v.balance?.net) || 0, cur = v.balance?.currency || 'INR';
-            const сп = f.old?.length ? изменения(f).filter(x => x.меняется) : [];
-            return `<div class="border border-base-300 rounded-xl p-3 mb-3 flex flex-wrap items-center gap-2" data-gc-form="${rid}">
-                <div class="font-semibold">${e(v.name)} <span class="font-normal text-sm opacity-60">· ${v.room ? `${e(v.building || '')} №${e(String(v.room))}` : 'самостоятельное проживание'} · ${дата(v.check_in)} — ${v.check_out ? дата(v.check_out) : '…'}</span></div>
-                <span class="text-sm">уже начислено ${FinUtils.fmtMoney(v.charged, v.charge_currency || 'INR')}${net > 0.005 ? ` · <span class="text-error">долг ${FinUtils.fmtMoney(net, cur)}</span>` : net < -0.005 ? ` · <span class="text-success">аванс ${FinUtils.fmtMoney(-net, cur)}</span>` : ' · оплачено'} — войдёт в оплату</span>
-                <button type="button" class="btn btn-ghost btn-xs ml-auto text-primary" data-gc-recalc="${rid}" data-on="1" title="Даты или питание поменялись — прежние начисления отменятся, новое по шахматке; переплату выдадите сдачей">пересчитать</button>
-                <button type="button" class="btn btn-ghost btn-xs ${сп.length ? 'text-warning font-semibold' : ''}" data-gc-addcharge="${rid}">${сп.length ? 'начислить изменения' : 'изменить / добавить'}</button>
-                ${сп.length ? `<div class="w-full text-xs text-warning">По шахматке изменилось: ${сп.map(x => `${БЛОКИ[x.kind]} ${FinUtils.fmtMoney(x.было, x.cur)} → ${FinUtils.fmtMoney(x.станет, x.cur)}`).join(', ')}</div>` : ''}
-            </div>`;
-        }
-        return `<div class="border border-base-300 rounded-xl p-3 mb-3" data-gc-form="${rid}">
-            <div class="flex flex-wrap justify-between gap-2 mb-2">
-                <div class="font-semibold">${e(v.name)} <span class="font-normal text-sm opacity-60">· ${v.room ? `${e(v.building || '')} №${e(String(v.room))} (${v.capacity}-мест.)` : 'самостоятельное проживание'} · ${дата(v.check_in)} — ${v.check_out ? дата(v.check_out) : '…'}</span></div>
-                <div class="font-mono font-semibold">${режимИзменений(f) && !f.freeOn
-                    ? (() => { const сп = изменения(f), d = round2(разницаИзменений(сп) + r.доп / ((сп[0].cur === 'INR' ? 1 : Number(FinParticipants.rates()[сп[0].cur])) || 1));
-                        return `${d < 0 ? '−' : '+'}${FinUtils.fmtMoney(Math.abs(d), сп[0].cur)}`; })()
-                    : inr(r.итого)}</div>
-            </div>
-            ${уже}
-            <label class="flex flex-wrap items-center gap-2 text-sm mb-2 cursor-pointer">
-                <input type="checkbox" class="toggle toggle-sm" data-gc-f="${rid}" data-k="freeOn" ${f.freeOn ? 'checked' : ''}>
-                Без оплаты
-                ${f.freeOn ? `<input type="text" list="gcFreeReasons" class="input input-bordered input-xs flex-1 min-w-48" placeholder="Причина *" data-gc-f="${rid}" data-k="freeReason" value="${e(f.freeReason)}">` : '<span class="text-xs opacity-60">гость ашрама, за счёт ашрама, пожертвование</span>'}
-            </label>
-            ${f.freeOn ? `<datalist id="gcFreeReasons"><option value="Гость ашрама"><option value="За счёт ашрама"><option value="Пожертвование"></datalist>
-            <div class="text-xs opacity-60">Начисления не будет, визит перестанет висеть «не начислено», серый $ в шахматке уйдёт. Частичная оплата — обычное начисление со скидкой.</div>` : `
-            ${personHtml(rid, f)}
-            ${!v.room_id ? `<div class="text-xs opacity-60 mb-3">Живёт самостоятельно — за жильё не начисляется</div>` : `
-            <div class="text-xs font-semibold uppercase opacity-60 mb-1">Проживание</div>
-            ${f.movedNote ? `<div class="text-xs opacity-70 mb-1">${e(f.movedNote)}</div>` : ''}
-            <div class="flex flex-wrap items-center gap-1 text-sm mb-3">
-                <input type="number" min="0" step="1" class="input input-bordered input-xs w-16" data-gc-f="${rid}" data-k="nights" value="${f.nights}"> ноч. ×
-                (<input type="number" min="0" step="50" class="input input-bordered input-xs w-24" data-gc-f="${rid}" data-k="roomPrice" value="${f.roomPrice}" title="Цена номера за сутки">
-                ${!f.extraBed && плательщикНомера(v) ? (плательщикНомера(v) === rid ? 'номер целиком' : '× 0 — платит сосед')
-                    : `÷ <input type="number" min="1" step="1" class="input input-bordered input-xs w-14" data-gc-f="${rid}" data-k="people" value="${f.people}" title="Сколько человек делят номер"> чел.`}
-                = <span class="font-mono">${inr(r.заНочь)}</span>)
-                = <b class="font-mono" title="${e(FinAgreement.formula({ nights: f.nights, roomPrice: f.roomPrice, people: f.people,
-                    nightPrice: r.заНочь, extraBed: f.extraBed, late: r.поздний, depTime: f.depTime, lateFee: r.доплата,
-                    total: round2(r.проживание + r.доплата) }))}">${inr(r.проживание)}</b>
-                ${отметка(rid, f, 'roomPrice')} ${отметка(rid, f, 'people')}
-                <div class="w-full">${FinAgreement.chips({ extraBed: f.extraBed, whole: v.whole_room || плательщикНомера(v) === rid,
-                    people: плательщикНомера(v) && !f.extraBed ? (плательщикНомера(v) === rid ? 1 : 0) : f.people, late: r.поздний,
-                    night: ArrivalTime.isNight(f.arrTime), agreed: Object.keys(f.ag || {}).map(k => ({ people: 'делитель', late_fee: 'доплата', room_price: 'цена номера', breakfast_price: 'цена завтрака', lunch_price: 'цена обеда' })[k] || k) })}</div>
-            </div>
-            ${v.check_out && !f.leaveOut ? `<div class="flex flex-wrap items-center gap-1 text-sm -mt-2 mb-3">
-                Уезжает ${дата(v.check_out)} в ~ <input type="time" step="900" class="input input-bordered input-xs w-24" data-gc-f="${rid}" data-k="depTime" value="${e(f.depTime)}">
-                · поздний выезд: <span class="opacity-70">${f.depTime ? FinAgreement.lateLabel(r.поздний) : 'время не указано'}</span>
-                ${r.доплатаРасчёт > 0 || f.ag?.late_fee ? `= <input type="number" min="0" step="50" class="input input-bordered input-xs w-24" data-gc-f="${rid}" data-k="lateFee" value="${r.доплата}"> ${r.доплата > 0 ? `<button type="button" class="link link-primary text-xs" data-gc-nolate="${rid}">убрать доплату</button>` : ''} ${отметка(rid, f, 'lateFee')}` : ''}
-                <div class="w-full text-xs opacity-60">До 14:00 — без доплаты, 14:00–19:00 — ½ суток, после 19:00 — сутки (цена ночи этого человека)</div>
-            </div>` : ''}
-            ${v.check_out ? `<div class="flex flex-wrap items-center gap-1 text-xs -mt-2 mb-3">
-                Выезд из номера <input type="date" class="input input-bordered input-xs" data-gc-f="${rid}" data-k="leaveOut" value="${f.leaveOut || v.check_out}" min="${v.check_in}" max="${v.check_out}">
-                ${f.leaveOut && f.leaveOut < v.check_out ? `
-                    <label class="flex items-center gap-1 cursor-pointer ml-2"><input type="radio" class="radio radio-xs" name="gcLeave_${rid}" data-gc-f="${rid}" data-k="leaveMode" value="gone" ${f.leaveMode !== 'self' ? 'checked' : ''}> уехал совсем</label>
-                    <label class="flex items-center gap-1 cursor-pointer ml-2"><input type="radio" class="radio radio-xs" name="gcLeave_${rid}" data-gc-f="${rid}" data-k="leaveMode" value="self" ${f.leaveMode === 'self' ? 'checked' : ''}> живёт сам и питается с нами до</label>
-                    <input type="date" class="input input-bordered input-xs" data-gc-f="${rid}" data-k="selfUntil" value="${f.selfUntil || v.check_out}" min="${f.leaveOut}">
-                    <div class="w-full opacity-60">${f.leaveMode === 'self'
-                        ? 'Номер закроется этой датой, в шахматке откроется «Самостоятельное проживание» с питанием — его прасад начисляется отдельным визитом'
-                        : 'Шахматка и кухня — по новой дате выезда'}</div>` : ''}
-            </div>` : ''}
-            ${(() => {
-                // соседи отмечены вместе — можно записать весь номер на одного
-                const соседи = соседиВОкне(v);
-                if (f.extraBed || соседи.length < 2) return '';
-                const платит = плательщикНомера(v);
-                const имя = платит ? forms[платит].v.name : '';
-                return `<div class="flex flex-wrap items-center gap-2 text-xs -mt-2 mb-2">
-                    <span class="opacity-60">Номер на ${соседи.length}:</span>
-                    ${платит === rid ? `<b>этот гость платит за весь номер</b>`
-                        : платит ? `<b>за номер платит ${e(имя)}</b> — здесь только питание`
-                        : `каждый платит свою долю`}
-                    ${платит !== rid ? `<button type="button" class="link link-primary" data-gc-payer="${rid}">${платит ? 'Платит этот гость' : 'Весь номер платит этот гость'}</button>` : ''}
-                    ${платит ? `<button type="button" class="link" data-gc-payer="" data-key="${e(ключНомера(v))}">Каждый за себя</button>` : ''}
-                </div>`;
-            })()}
-            ${плательщикНомера(v) ? '' : (() => {
-                const койки = Math.max(Number(f.roomType?.capacity) || Number(v.capacity) || 1, 1);
-                const жильцов = Math.max(Number(v.roommates) || 1, 1);
-                if (v.whole_room) return `<div class="text-xs -mt-2 mb-2"><b>Номер целиком (без подселения)</b> — цена номера ÷ ${Math.max(Number(v.booking_roommates) || 1, 1)} (жильцы этой брони)</div>`;
-                if (f.extraBed || койки === жильцов) return '';
-                return f.people === койки
-                    ? `<div class="text-xs -mt-2 mb-2 opacity-70">÷ ${койки} — койко-место. Семья заняла номер целиком? <button type="button" class="link link-primary" data-gc-people="${rid}" data-n="${жильцов}">÷ ${жильцов} жильцов</button></div>`
-                    : f.people === жильцов
-                    ? `<div class="text-xs -mt-2 mb-2 opacity-70">÷ ${жильцов} — номер на семью. <button type="button" class="link link-primary" data-gc-people="${rid}" data-n="${койки}">Койко-место: ÷ ${койки}</button></div>`
-                    : '';
-            })()}
-            ${f.roomType?.price == null ? `<div class="text-xs text-warning -mt-2 mb-2">Цена номера ${f.roomType ? `«${e(f.roomType.name)}»` : `в здании «${e(v.building || '')}»`} не задана в Тарифах — впишите вручную</div>` : ''}
-            ${f.roomType && Number(v.capacity) > Number(f.roomType.capacity) ? `<label class="flex flex-wrap items-center gap-1 text-sm mb-3 -mt-2 cursor-pointer">
-                <input type="checkbox" class="checkbox checkbox-xs" data-gc-f="${rid}" data-k="extraBed" ${f.extraBed ? 'checked' : ''}>
-                на доп. кровати <span class="opacity-60">(${v.capacity}-местный = ${f.roomType?.capacity}-местный + доп. кровать)</span>
-                ${f.extraBed ? `— <input type="number" min="0" step="50" class="input input-bordered input-xs w-20" data-gc-f="${rid}" data-k="extraBedPrice" value="${f.extraBedPrice}"> за ночь` : ''}
-            </label>` : ''}
-            `}
-            ${v.has_meals === false && !f.mealsOn ? `<div class="text-xs mb-3"><span class="opacity-60">Питание в шахматке выключено</span>
-                <button type="button" class="btn btn-ghost btn-xs text-primary" data-gc-meals-on="${rid}" title="Если выключено по ошибке — включится и в шахматке, кухня посчитает его">включить питание</button></div>` : `
-            <div class="text-xs font-semibold uppercase opacity-60 mb-1 flex items-center gap-2">Питание
-                <button type="button" class="btn btn-ghost btn-xs normal-case font-normal" data-gc-all="${rid}" data-on="1">все</button>
-                <button type="button" class="btn btn-ghost btn-xs normal-case font-normal" data-gc-all="${rid}" data-on="0">ничего</button>
-            </div>
-            ${f.period ? `<div class="flex flex-wrap items-center gap-1 text-sm mb-2">
-                Начислить за
-                <input type="date" class="input input-bordered input-xs" data-gc-period="${rid}" data-k="from" value="${f.period.from}" min="${v.check_in}" max="${v.check_out}">
-                —
-                <input type="date" class="input input-bordered input-xs" data-gc-period="${rid}" data-k="to" value="${f.period.to}" min="${v.check_in}" max="${v.check_out}">
-                ${v.charged_to ? `<span class="text-xs opacity-70">уже начислено по ${дата(v.charged_to)}</span>` : ''}
-            </div>` : ''}
-            <div class="flex flex-wrap gap-1 mb-1">
-                ${f.meals.map((m, i) => `<div class="border border-base-300 rounded-lg px-2 py-1 text-xs">
-                    <div class="font-medium">${дата(m.d)}</div>
-                    <label class="flex items-center gap-1 cursor-pointer" ${i === 0 ? 'title="Завтрак в день заезда = ранний заезд в шахматке"' : ''}>
-                        <input type="checkbox" class="checkbox checkbox-xs" data-gc-meal="${rid}" data-i="${i}" data-m="b" ${m.b ? 'checked' : ''}> завтрак</label>
-                    <label class="flex items-center gap-1 cursor-pointer" ${i === последний ? 'title="Обед в день выезда = поздний выезд в шахматке"' : ''}>
-                        <input type="checkbox" class="checkbox checkbox-xs" data-gc-meal="${rid}" data-i="${i}" data-m="l" ${m.l ? 'checked' : ''}> обед</label>
-                </div>`).join('') || '<span class="text-xs opacity-60">Дней питания нет</span>'}
-            </div>
-            <div class="flex flex-wrap items-center gap-1 text-sm mb-1">
-                ${r.завтраков} × <input type="number" min="0" step="10" class="input input-bordered input-xs w-20" data-gc-f="${rid}" data-k="bPrice" value="${f.bPrice}"> завтрак
-                + ${r.обедов} × <input type="number" min="0" step="10" class="input input-bordered input-xs w-20" data-gc-f="${rid}" data-k="lPrice" value="${f.lPrice}"> обед
-                = <b class="font-mono">${inr(r.питание)}</b>
-                ${отметка(rid, f, 'bPrice')} ${отметка(rid, f, 'lPrice')}
-            </div>
-            <div class="text-[11px] opacity-60 mb-3">Завтрак в день заезда и обед в день выезда уходят в шахматку (ранний заезд / поздний выезд), снятые дни в середине — кухне как пропуск</div>`}
-            <div class="text-xs font-semibold uppercase opacity-60 mb-1">Дополнительно</div>
-            <div class="flex flex-wrap items-center gap-1 mb-2">
-                <input type="number" min="0" step="10" class="input input-bordered input-xs w-24" placeholder="₹" data-gc-f="${rid}" data-k="extraAmt" value="${f.extraAmt || ''}">
-                <input type="text" class="input input-bordered input-xs flex-1 min-w-40" placeholder="За что (такси, стирка…)" data-gc-f="${rid}" data-k="extraDesc" value="${e(f.extraDesc)}">
-            </div>
-            <input type="text" class="input input-bordered input-xs w-full" placeholder="Комментарий (необязательно)" data-gc-f="${rid}" data-k="comment" value="${e(f.comment)}">`}
-        </div>`;
-    }).join('');
-    wrap.querySelectorAll('[data-part]').forEach(x => { x.indeterminate = true; });   // ест часть семьи
-    renderTotal();
-}
-
 // Выезд из номера раньше, чем в шахматке (ВГ, 03.10): ночи — по новую дату, питание этого
 // визита — тоже (в день выезда без обеда). Уехал совсем — кухня перестаёт кормить; живёт сам —
 // с этой даты «Самостоятельное проживание» с питанием, его прасад — отдельным визитом
@@ -1014,10 +1158,16 @@ function периодПитания(f, from, to) {
 }
 
 function renderTotal() {
-    const сумма = [...selected].reduce((a, rid) => a + (forms[rid] ? расчёт(forms[rid]).итого : 0), 0);
+    const ff = [...selected].map(rid => forms[rid]).filter(Boolean), rr = ff.map(расчёт);
+    const сумма = k => round2(rr.reduce((a, r) => a + r[k], 0));
+    const части = [['проживание', round2(сумма('проживание') + rr.reduce((a, r) => a + (r.доплата || 0), 0))], ['питание', сумма('питание')], ['дополнительно', сумма('доп')]]
+        .filter(([, x]) => x > 0).map(([назв, x]) => `${назв} ${inr(x)}`);
+    // часть уже начислена — это сумма по расчёту, а не то, что осталось заплатить
+    const назв = ff.some(f => f.payOnly || f.recalc || режимИзменений(f)) ? 'По расчёту' : 'К оплате';
     document.getElementById('gcTotal').innerHTML = pickerOpen && selected.size ? `Отмечено: ${selected.size}`
-        : selected.size
-        ? `Итого: <b class="font-mono">${inr(сумма)}</b> · гостей: ${selected.size}` : 'Отметьте гостей в списке';
+        : !selected.size ? 'Отметьте гостей в списке'
+        : `<div class="text-gray-600">${назв}${selected.size > 1 ? ` · гостей: ${selected.size}` : ''}</div>
+           <div class="text-2xl font-semibold">${inr(сумма('итого'))}</div>${части.length > 1 ? `<div class="text-gray-600">${части.join(' + ')}</div>` : ''}`;
     document.getElementById('gcSave').disabled = !selected.size;
     // все отмеченные уже начислены — кнопка ведёт сразу к оплате
     const толькоОплата = selected.size && [...selected].every(rid => forms[rid]?.payOnly);
@@ -1055,7 +1205,22 @@ async function новаяНеДубль(f) {
 
 const заНомерПлатитДругой = f => { const p = !f.extraBed && плательщикНомера(f.v); return !!p && p !== f.v.resident_id; };
 
+// Приём дня заезда, на который по времени опоздал, но его поставили, — «оставить» (670)
+function оставитьПриём(f) {
+    const m = f.meals[0], опоздал = ArrivalTime.missedOnArrival(f.arrTime);
+    if (f.v.early_checkin || !m || m.d !== f.v.check_in) return f.keepSaved;
+    return опоздал ? (опоздал === 'lunch' ? m.l : m.b) : false;
+}
+async function сохранитьВремя(rid, f) {
+    if (f.depTime !== f.depTimeSaved && !await call('fin_set_departure_time', { resident_id: rid, departure_time: f.depTime || null })) return false;
+    const keep = оставитьПриём(f);
+    return (f.arrTime === f.arrTimeSaved && keep === f.keepSaved)
+        || !!await call('fin_set_arrival_time', { resident_id: rid, arrival_time: f.arrTime || null, keep_arrival_meal: keep });
+}
+
 async function save() {
+    if (ui.время) { ui.время(); Layout.showNotification('Время изменилось — проверьте сумму и нажмите ещё раз', 'info'); return; }
+    if (изменено(ui.pen)) { Layout.showNotification('Вы меняли цену — нажмите «Готово» под карандашом', 'warning'); return; }
     const retreatId = await FinParticipants.noEventRetreatId();
     // проверка до первой записи: всё или ничего по понятным ошибкам
     for (const rid of selected) {
@@ -1088,7 +1253,7 @@ async function save() {
             }
             continue;
         }
-        if (расчёт(f).итого <= 0 && !заНомерПлатитДругой(f)) { Layout.showNotification(`${f.v.name}: нечего начислять`, 'warning'); return; }
+        if (расчёт(f).итого <= 0 && !заНомерПлатитДругой(f)) { Layout.showNotification(`${f.v.name}: нечего начислять. Не платит ни за что — выберите «Без оплаты» под кнопкой «⋯»`, 'warning'); return; }
     }
     // выезд из номера раньше — что изменится в шахматке, с подтверждением
     const выезды = [];
@@ -1137,7 +1302,7 @@ OK — изменить даты всей брони, Отмена — толь�
             if (!await call('fin_guest_set_no_charge', { resident_id: rid,
                 reason: `Номер оплачивает ${forms[плательщикНомера(v)].v.name}` })) return;
             // время выезда и снятое питание — в шахматку и на кухню, как у плательщика
-            if (f.depTime !== f.depTimeSaved && !await call('fin_set_departure_time', { resident_id: rid, departure_time: f.depTime || null })) return;
+            if (!await сохранитьВремя(rid, f)) return;
             if (f.base && f.meals.length && !await сохранитьПропуски(f.meals, f.base)) return;
             selected.delete(rid);
             continue;
@@ -1148,12 +1313,14 @@ OK — изменить даты всей брони, Отмена — толь�
         if (f.person.mode === 'linked' || f.person.mode === 'existing') payload.vaishnava_id = f.person.id;
         else payload.new_person = Object.fromEntries(Object.entries(f.person.np).map(([k, x]) => [k, (x || '').trim()]));
         if (f.mealsOn) payload.has_meals = true;
-        // «Уезжает в ~» из окна → место в шахматке (731): кухня считает по нему же
-        if (f.depTime !== f.depTimeSaved && !await call('fin_set_departure_time', { resident_id: rid, departure_time: f.depTime || null })) return;
+        // время заезда и выезда из окна → место в шахматке (731, 1003): кухня считает по нему же
+        if (!await сохранитьВремя(rid, f)) return;
         // края питания → шахматка, чтобы цифра кухни совпала с начислением
         // (промежуток не с заезда / не до выезда — край не трогаем)
         if (f.meals.length) {
-            const ранний = f.meals[0].b, поздний = f.meals[f.meals.length - 1].l;
+            // завтрак в день заезда уже следует из времени приезда — галочка «ранний заезд» не нужна
+            const час = f.arrTime && !ArrivalTime.isNight(f.arrTime) ? parseInt(f.arrTime, 10) : null;
+            const ранний = f.meals[0].b && (!!v.early_checkin || час === null || час >= ArrivalTime.LH), поздний = f.meals[f.meals.length - 1].l;
             if (f.meals[0].d === v.check_in && ранний !== !!v.early_checkin) payload.early_checkin = ранний;
             if (f.meals[f.meals.length - 1].d === v.check_out && поздний !== !!v.late_checkout) payload.late_checkout = поздний;
         }
@@ -1282,7 +1449,6 @@ function init() {
         if (row) toggleVisit(row.dataset.gcVisit);
     });
     const forms_ = document.getElementById('gcForms');
-    // «все / ничего» по питанию — для долгих проживаний
     forms_?.addEventListener('click', ev => {
         // питание было выключено в шахматке по ошибке — включаем по датам визита,
         // при сохранении включится и в шахматке (ВГ, 28.09)
@@ -1318,41 +1484,73 @@ function init() {
             renderForms();
             return;
         }
-        const всем = ev.target.closest('[data-gc-room-act]');
-        if (всем) {
-            const блок = всем.closest('[data-gc-room]'), room = блок.dataset.gcRoom;
-            const поле = k => Number(блок.querySelector(`[data-gc-room-k="${k}"]`).value) || 0;
-            всем.disabled = true;   // от двойного нажатия; окно перерисуется после записи
-            (всем.dataset.gcRoomAct === 'price' ? ценаВсем(room, поле('price'), поле('people'))
-                : доплатаВсем(room, всем.dataset.gcRoomAct === 'nolate')).finally(() => { всем.disabled = false; });
+        const есть = a => ev.target.closest(`[data-gc-${a}]`)?.dataset;
+        let x;
+        if ((x = есть('pen'))) { открытьПравку(x.gcPen, x.k); renderForms(); return; }
+        if ((x = есть('pen-done'))) {
+            const кн = ev.target.closest('[data-gc-pen-done]');
+            кн.disabled = true;   // от двойного нажатия; окно перерисуется после записи
+            закрытьПравку(x.gcPenDone).finally(() => { кн.disabled = false; });
             return;
         }
-        const приёмы = ev.target.closest('[data-gc-room-meals]');
-        if (приёмы) { приёмыВсем(приёмы.closest('[data-gc-room]').dataset.gcRoom, null, приёмы.dataset.gcRoomMeals, приёмы.dataset.on === '1'); return; }
-        const безДоплаты = ev.target.closest('[data-gc-nolate]');
-        if (безДоплаты) { договорённость(безДоплаты.dataset.gcNolate, 'lateFee', 0); return; }
-        const дел = ev.target.closest('[data-gc-people]');
-        if (дел) { договорённость(дел.dataset.gcPeople, 'people', Number(дел.dataset.n)); return; }
-        const агр = ev.target.closest('[data-gc-agr]');
-        if (агр) { договорённость(агр.dataset.gcAgr, агр.dataset.k, ПОЛЯ[агр.dataset.k].calc(forms[агр.dataset.gcAgr])); return; }
-        const btn = ev.target.closest('[data-gc-all]');
-        if (!btn) return;
-        const on = btn.dataset.on === '1';
-        forms[btn.dataset.gcAll].meals.forEach(m => { m.b = on; m.l = on; });
-        renderForms();
+        if ((x = есть('people'))) { ui.pen.d.people = x.gcPeople; renderForms(); return; }
+        if ((x = есть('menu'))) { ui.menu = ui.menu === x.gcMenu ? null : x.gcMenu; renderForms(); return; }
+        if ((x = есть('free'))) {
+            const f = forms[x.gcFree];
+            f.freeOn = !f.freeOn; ui.menu = null; ui.pen = null;
+            renderForms();
+            if (f.freeOn) document.querySelector(`[data-gc-f="${x.gcFree}"][data-k="freeReason"]`)?.focus();
+            return;
+        }
+        if ((x = есть('card'))) { открытьСчёт(x.gcCard); return; }
+        if ((x = есть('leave'))) { ui.leave = ui.leave === x.gcLeave ? null : x.gcLeave; ui.leaveWho = ''; renderForms(); return; }
+        if ((x = есть('extra'))) { ui.extra.add(x.gcExtra); renderForms(); document.querySelector(`[data-gc-f="${x.gcExtra}"][data-k="extraAmt"]`)?.focus(); return; }
+        if ((x = есть('cal'))) { ui.cal = ui.cal === x.gcCal ? null : x.gcCal; ui.calAll = false; renderForms(); return; }
+        if ((x = есть('cal-who'))) { ui.calAll = !!x.gcCalWho; renderForms(); return; }
+        if ((x = есть('month'))) { ui.month = x.gcMonth; renderForms(); return; }
+        if (есть('range-all')) {
+            const дни = когоКормим().flatMap(f => f.meals.map(m => m.d)).sort();
+            ui.from = дни[0]; ui.to = дни[дни.length - 1];
+            renderForms();
+            return;
+        }
+        if ((x = есть('range-set'))) { отметитьДни(x.gcRangeSet === '1'); return; }
+        if ((x = есть('day'))) {
+            // едят не все — первое нажатие ставит всем, второе снимает
+            const мм = приёмыДня(когоКормим(), x.gcDay), on = !мм.every(m => m[x.m]);
+            мм.forEach(m => { m[x.m] = on; });
+            renderForms();
+        }
     });
     forms_?.addEventListener('change', ev => {
         const el = ev.target;
-        if (el.dataset.gcRoomMeal) {
-            приёмыВсем(el.closest('[data-gc-room]').dataset.gcRoom, [el.dataset.gcRoomMeal], el.dataset.m, el.checked);
-        } else if (el.dataset.gcRoomK) {
-            if (el.dataset.gcRoomK !== 'time') return;   // цена и делитель — по кнопке «Поставить всем»
-            for (const f of сВыездом(группаНомера(el.closest('[data-gc-room]').dataset.gcRoom))) { f.depTime = el.value; питаниеДняВыезда(f); }
+        const люди = key => вРасчёте().filter(f => f.v.resident_id === key || (f.v.room_id && ключНомера(f.v) === ключНомера(forms[key].v)));
+        if (el.dataset.gcD) {
+            ui.pen.d[el.dataset.gcD] = el.type === 'checkbox' ? el.checked : el.value;
+            if (el.dataset.gcD === 'extraBed') renderForms();
+        } else if (el.dataset.gcTime) {
+            // браузер шлёт change на каждую цифру («1» → 01:00) — ждём, пока допишут
+            clearTimeout(ui.timer);
+            const { gcTime, k } = el.dataset;
+            ui.время = () => {
+                clearTimeout(ui.timer);
+                ui.время = null;
+                const ff = люди(gcTime);
+                сменитьВремя(k === 'depTime' ? сВыездом(ff) : ff, k, el.value);
+                renderForms();
+                document.querySelector(`[data-gc-time="${gcTime}"][data-k="${k}"]`)?.focus();
+            };
+            ui.timer = setTimeout(ui.время, 800);
+        } else if (el.dataset.gcLeaveWho) {
+            ui.leaveWho = el.value;
             renderForms();
-        } else if (el.dataset.gcMeal) {
-            const f = forms[el.dataset.gcMeal];
-            f.meals[Number(el.dataset.i)][el.dataset.m] = el.checked;
+        } else if (el.dataset.gcLv) {
+            for (const f of ктоРаньше(люди(el.dataset.gcLv))) {
+                if (el.dataset.k === 'leaveOut') выездИзНомера(f, el.value); else f[el.dataset.k] = el.value;
+            }
             renderForms();
+        } else if (el.dataset.gcRange) {
+            ui[el.dataset.gcRange] = el.type === 'checkbox' ? el.checked : el.value;
         } else if (el.dataset.gcPeriod) {
             const f = forms[el.dataset.gcPeriod];
             const p = { ...f.period, [el.dataset.k]: el.value };
@@ -1368,11 +1566,7 @@ function init() {
         } else if (el.dataset.gcF) {
             const f = forms[el.dataset.gcF];
             const k = el.dataset.k;
-            if (k === 'leaveOut') { выездИзНомера(f, el.value); renderForms(); return; }
-            if (ПОЛЯ[k]) { const x = Number(el.value) || 0; договорённость(el.dataset.gcF, k, k === 'people' ? Math.max(x, 1) : x); return; }
-            if (k === 'depTime') { f.depTime = el.value; питаниеДняВыезда(f); renderForms(); return; }
-            f[k] = ['extraBed', 'freeOn'].includes(k) ? el.checked
-                : ['extraDesc', 'comment', 'freeReason', 'leaveMode', 'selfUntil', 'recalcReason'].includes(k) ? el.value : Number(el.value) || 0;
+            f[k] = k === 'extraAmt' ? Number(el.value) || 0 : el.value;
             renderForms();
         }
     });
@@ -1380,6 +1574,7 @@ function init() {
     forms_?.addEventListener('input', ev => {
         const el = ev.target;
         if (el.dataset.gcNp) forms[el.dataset.gcNp].person.np[el.dataset.k] = el.value;
+        if (el.dataset.gcD && el.type !== 'checkbox') ui.pen.d[el.dataset.gcD] = el.value;
     });
 }
 

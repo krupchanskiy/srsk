@@ -428,9 +428,9 @@
 <dialog id="guestChargeModal" class="modal">
     <div class="modal-box max-w-5xl">
         <h3 class="font-bold text-lg mb-1">Начислить гостю без события</h3>
-        <div class="text-xs opacity-60 mb-3">Отметьте гостей из шахматки. Ночи, цена номера и питание подставятся по тарифам — любую цифру можно поправить</div>
-        <!-- После выбора список сворачивается в строку «Выбрано: …» (ВГ, 28.09: громоздко) -->
-        <div id="gcPicked" class="hidden flex flex-wrap items-center gap-2 mb-3 text-sm"></div>
+        <div id="gcHint" class="text-xs opacity-60 mb-3">Отметьте гостей из шахматки. Ночи, цена номера и питание подставятся по тарифам — любую цифру можно поправить</div>
+        <!-- После выбора список сворачивается в кнопку (ВГ, 28.09: громоздко) -->
+        <div id="gcPicked" class="hidden flex justify-end mb-3"></div>
         <div id="gcPicker">
         <div class="flex flex-wrap items-center gap-2 mb-2">
             <input type="date" id="gcFrom" class="input input-bordered input-sm">
@@ -452,8 +452,8 @@
         </div>
         </div>
         <div id="gcForms"></div>
-        <div class="modal-action items-center">
-            <div id="gcTotal" class="mr-auto text-sm"></div>
+        <div class="modal-action items-center flex-wrap">
+            <div id="gcTotal" class="mr-auto text-sm w-full sm:w-auto"></div>
             <button type="button" class="btn" onclick="document.getElementById('guestChargeModal').close()" data-i18n="cancel">Отмена</button>
             <button type="button" id="gcSave" class="btn btn-primary">Начислить</button>
         </div>
@@ -596,7 +596,7 @@
 <script src="../js/arrival-time.js?v=3"></script>
 <script src="../js/fin-agreement.js?v=2"></script>
 <script src="../js/fin-bail.js?v=1"></script>
-<script src="../js/pages/fin-guests.js?v=33"></script>
+<script src="../js/pages/fin-guests.js?v=34"></script>
 <script src="../js/pages/fin-group.js?v=39"></script>
 
 </body>
