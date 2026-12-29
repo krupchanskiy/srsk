@@ -1629,14 +1629,15 @@
                     </div>
                     <!-- Уезжают вместе: этот же номер или та же бронь (группа), тот же день выезда (ВГ 03.12) -->
                     <div id="checkoutMatesBlock" class="hidden rounded-lg border border-base-300 p-3 space-y-2">
-                        <div class="text-sm font-medium" data-i18n="timeline_checkout_mates_title">Выселить вместе — с той же датой, временем и «куда едет»:</div>
+                        <div class="text-sm font-medium" data-i18n="timeline_checkout_mates_title2">Выселить вместе</div>
+                        <div class="text-xs text-gray-600" data-i18n="timeline_checkout_mates_hint">Дата общая. Время и «куда едет» — как выше, а если у человека указано своё, останется его. Обед в день выезда у каждого свой.</div>
                         <div id="checkoutMatesList" class="space-y-1 max-h-48 overflow-y-auto"></div>
                     </div>
                 </div>
 
                 <div class="modal-action">
                     <button class="btn btn-ghost" onclick="showResidentInfoScreen()" data-i18n="cancel">Отмена</button>
-                    <button class="btn btn-warning" onclick="checkoutResident()" data-i18n="timeline_checkout_action">Выселить</button>
+                    <button id="checkoutSubmit" class="btn btn-warning" onclick="checkoutResident()" data-i18n="timeline_checkout_action">Выселить</button>
                 </div>
             </div>
 
@@ -1745,7 +1746,7 @@
     <script src="../js/group-booking.js?v=29"></script>
     <script src="../js/resident-delete-guard.js?v=1"></script>
     <script src="../js/timeline-arrivals.js?v=2"></script>
-    <script src="../js/pages/timeline.js?v=169"></script>
+    <script src="../js/pages/timeline.js?v=170"></script>
 
 </body>
 </html>

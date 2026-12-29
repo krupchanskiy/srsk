@@ -4078,10 +4078,12 @@ async function checkoutResident() {
         if (pErr) Layout.handleError(pErr, t('timeline_checkout_action'));
     }
 
-    // Выселить вместе: та же дата, время и «куда едет» (ВГ 03.12)
+    // Выселить вместе: та же дата, время и «куда едет» (ВГ 03.12); своё время, «куда едет»
+    // и обед в день выезда у каждого остаются (ВГ 29.12)
     for (const m of mates) {
-        const mUpd = { check_out: checkoutDate, departure_time: dep.time, late_checkout: dep.legacy, status: 'checked_out' };
-        if (nextDest !== undefined && askDestination(m)) mUpd.next_destination = nextDest;
+        const mUpd = { check_out: checkoutDate, status: 'checked_out' };
+        if (!mateOwnTime(m, res)) mUpd.departure_time = dep.time;
+        if (nextDest !== undefined && askDestination(m) && !mateOwnDest(m, res)) mUpd.next_destination = nextDest;
         const { error: mErr } = await Layout.db.from('residents').update(mUpd).eq('id', m.id);
         if (mErr) { Layout.handleError(mErr, selfSeatName(m)); continue; }
         const mPred = stayPartners(m).pred;
@@ -4887,12 +4889,18 @@ function showCheckoutScreen() {
     document.getElementById('checkoutMatesList').innerHTML = checkoutMatesList.map(r => {
         const place = r.room_id && r.room_id === res.room_id
             ? tf('timeline_checkout_mate_room', 'этот номер')
-            : [r.bookings?.name ? `${tf('timeline_group', 'группа')} «${r.bookings.name}»` : tf('timeline_checkout_mate_booking', 'та же бронь'),
+            : [r.bookings?.name ? `${tf('timeline_group', 'группа')} «${r.bookings.name}»`
+                : r.booking_id && r.booking_id === res.booking_id || !payGroups.has(r.id) ? tf('timeline_checkout_mate_booking', 'та же бронь')
+                : tf('timeline_pay_together', 'Платят вместе').toLowerCase(),
                r.room_id ? `№${roomPlaceMap.get(r.room_id)?.room || ''}` : ''].filter(Boolean).join(' · ');
+        const own = [mateOwnTime(r, res) ? `~${r.departure_time.slice(0, 5)}` : '',
+            mateOwnDest(r, res) && askDestination(r) ? `→ ${r.next_destination}` : ''].filter(Boolean).join(' ');
         return `<label class="flex items-center gap-2 cursor-pointer text-sm">
             <input type="checkbox" class="checkbox checkbox-sm" value="${e(r.id)}" checked>
-            <span>${e(selfSeatName(r))}</span><span class="text-xs opacity-70">${e(place)}</span></label>`;
+            <span>${e(selfSeatName(r))} <span class="text-xs text-gray-600">${e([place, own].filter(Boolean).join(' · '))}</span></span></label>`;
     }).join('');
+    document.getElementById('checkoutMatesList').onchange = updateCheckoutSubmit;
+    updateCheckoutSubmit();
 }
 
 // ── Заселить вместе (ВГ 04.12): как «Выселить вместе» — номер и группа, тот же день заезда ──
@@ -4969,11 +4977,24 @@ function checkoutMates(res, firstPart) {
     // выселяются вместе с группой, если стоят в её номерах на то же событие (ВГ 06.12, свадьба)
     const groupRooms = new Set(res.booking_id
         ? periodResidents.filter(r => r.booking_id === res.booking_id && r.room_id).map(r => r.room_id) : []);
+    // «Платят вместе» (1006) — тоже группа, хотя брони у каждого свои (ВГ 29.12)
+    const pay = payGroups.get(res.id)?.group_id;
     return periodResidents.filter(r => r.id !== res.id && r.id !== firstPart?.id && !contByPred.has(r.id)
         && r.status === 'confirmed' && r.arrived_at && r.check_out === res.check_out
         && ((res.room_id && r.room_id === res.room_id) || (res.booking_id && r.booking_id === res.booking_id)
-            || (!r.booking_id && groupRooms.has(r.room_id) && r.retreat_id === res.retreat_id)))
+            || (!r.booking_id && groupRooms.has(r.room_id) && r.retreat_id === res.retreat_id)
+            || (pay && payGroups.get(r.id)?.group_id === pay)))
         .sort((a, b) => (b.room_id === res.room_id) - (a.room_id === res.room_id) || selfSeatName(a).localeCompare(selfSeatName(b)));
+}
+
+// Своё у выселяемого вместе: время или «куда едет» указаны и отличаются от того, у кого открыто окно, —
+// общим значением не затираем (ВГ 29.12)
+const mateOwnTime = (m, res) => !!m.departure_time && m.departure_time !== res.departure_time;
+const mateOwnDest = (m, res) => !!m.next_destination && m.next_destination !== res.next_destination;
+
+function updateCheckoutSubmit() {
+    const n = 1 + document.querySelectorAll('#checkoutMatesList input:checked').length;
+    document.getElementById('checkoutSubmit').textContent = t('timeline_checkout_action') + (n > 1 ? ` (${n})` : '');
 }
 
 // Иностранец = гражданство указано и не Индия (как в Form III)
