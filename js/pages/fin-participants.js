@@ -1756,9 +1756,10 @@ async function loadMealRibbon(row) {
             if (row.dataset.ribbonFor !== ключ) return;
             row.ribbon = { meals, base, places: Object.fromEntries((места || []).map(p => [p.id, p])),
                 bPrice: Number(mealTariff.breakfast_price) || 0, lPrice: Number(mealTariff.lunch_price) || 0 };
+            // цена дня не разделена — в пропорции общей цены, как в crm_calc_participation (1011)
+            const { bPrice, lPrice } = row.ribbon, делёжка = { b: round2((прайс.day || 0) * bPrice / ((bPrice + lPrice) || 1)) };
             if (прайс.day != null) Object.assign(row.ribbon, {
-                dPrice: прайс.day, bPrice: прайс.bf ?? 0, lPrice: прайс.ln ?? 0,
-                нетЦены: [прайс.bf == null && 'завтрака', прайс.ln == null && 'обеда'].filter(Boolean)
+                dPrice: прайс.day, bPrice: прайс.bf ?? делёжка.b, lPrice: прайс.ln ?? round2(прайс.day - (прайс.bf ?? делёжка.b))
             });
             // цены тарифа — в рупиях; перевод в валюту расчёта — как у любой строки
             row.querySelector('.chg-currency').value = 'INR';
@@ -1812,7 +1813,6 @@ function renderMealRibbon(row) {
             + ${c.обедов} × <input type="number" min="0" step="10" class="input input-bordered input-xs w-20" data-rb-price="lPrice" value="${r.lPrice}"> обед
             = <b class="font-mono">${FinUtils.fmtMoney(c.итого, 'INR')}</b>
         </div>
-        ${r.нетЦены?.length && (c.завтраков || c.обедов) ? `<div class="text-xs text-warning mt-1">⚠ В прайсе ретрита нет цены ${r.нетЦены.join(' и ')} за один приём — впишите цену здесь или заведите в CRM → Цены ретрита</div>` : ''}
         <div class="text-[11px] opacity-60 mt-1">Снятый приём — кухня не готовит на него (пропуск); завтрак в день заезда и обед в день выезда — ранний заезд / поздний выезд в шахматке${безМеста ? '. Дни, когда участник ещё не расселён, — только в деньгах, кухня узнает после расселения' : ''}</div>`;
     if (!wrap._delegated) {
         wrap._delegated = true;

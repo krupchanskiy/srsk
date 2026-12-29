@@ -217,6 +217,9 @@ const modules = {
             { id: 'access', items: [
                 { id: 'user_management', href: 'settings/user-management.html' }
             ]},
+            { id: 'stay_tariffs', items: [
+                { id: 'stay_tariffs', href: 'settings/tariffs.html' }
+            ]},
             { id: 'fin_visas', items: [
                 { id: 'fin_visas', href: 'settings/visas.html' }
             ]},
@@ -353,6 +356,7 @@ const pagePermissions = {
     // Settings
     'settings/translations.html': 'view_translations',
     'settings/user-management.html': 'manage_users',
+    'settings/tariffs.html': 'superuser_only_tariffs', // права ни у кого нет → видят только суперпользователи (ВГ 29.12)
     'settings/visas.html': 'superuser_only_visas', // права ни у кого нет → видят только суперпользователи (ВГ 22.12)
 
     // CRM - Продажи
@@ -671,7 +675,7 @@ async function loadTranslations(retried = false) {
     // бампается номер в имени ключа ниже — и кэш сбрасывается сам
     const СУТКИ = 24 * 60 * 60 * 1000;
 
-    const data = await Cache.getOrLoad('translations_v91', async () => {
+    const data = await Cache.getOrLoad('translations_v92', async () => {
         // Одним запросом, а не страницами по тысяче: PostgREST больше тысячи
         // строк за раз не отдаёт, и клиент ходил пять раз подряд, каждый раз
         // ожидая предыдущий ответ — это секунды до первой отрисовки
@@ -707,7 +711,7 @@ async function loadTranslations(retried = false) {
 
     if (!hasAllKeys && !retried) {
         // Кэш устарел, инвалидируем и перезагружаем (только 1 раз)
-        Cache.invalidate('translations_v91');
+        Cache.invalidate('translations_v92');
         return loadTranslations(true);
     }
 

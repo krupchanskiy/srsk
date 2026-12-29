@@ -52,7 +52,7 @@
             </div>
             <div class="only-no-event flex gap-2">
                 <button type="button" class="btn btn-sm btn-primary" data-permission="fin_admin" onclick="FinGuests.open()">+ <span data-i18n="fin_new_guest_charge">Начислить гостю</span></button>
-                <button type="button" class="btn btn-sm" data-permission="fin_admin" onclick="FinGuests.openTariffs()" data-i18n="fin_stay_tariffs">Тарифы</button>
+                <a class="btn btn-sm" data-permission="superuser_only_tariffs" href="../settings/tariffs.html" data-i18n="fin_stay_tariffs">Тарифы</a>
             </div>
             <div class="flex gap-2" data-permission="fin_admin">
                 <!-- Кнопки без контекста участника убраны (ТЗ 3.1, Точка 2):
@@ -465,59 +465,23 @@
     <form method="dialog" class="modal-backdrop"><button>close</button></form>
 </dialog>
 
-<!-- Модалка: тарифы для гостей без события (действуют с даты) -->
-<dialog id="tariffsModal" class="modal">
-    <div class="modal-box max-w-2xl">
-        <h3 class="font-bold text-lg mb-1" data-i18n="fin_stay_tariffs">Тарифы</h3>
-        <div class="text-xs opacity-60 mb-3">Цены за сутки в ₹ для гостей без события и групп. Новые цены действуют с указанной даты; уже сделанные начисления не меняются</div>
-        <form id="tariffsForm">
-            <label class="form-control mb-3 max-w-xs"><span class="label-text text-xs">Действует с</span>
-                <input type="date" id="trfDate" class="input input-bordered input-sm" required></label>
-            <!-- номера — те же, что в справочнике услуг CRM и прайсе ретритов: здание × вместимость (ВГ, 29.09) -->
-            <div class="text-xs font-semibold uppercase opacity-60 mb-1">Проживание — за номер в сутки</div>
-            <div class="text-[11px] opacity-60 mb-1">Пусто — цена не задана: в окне начисления её впишут вручную. 3-местные считаются по 2-местному + доп. кровать</div>
-            <table class="table table-xs mb-3">
-                <thead><tr><th>Номер</th><th class="text-right w-32">₹ / сутки</th><th class="text-right">с даты</th></tr></thead>
-                <tbody id="trfRooms"></tbody>
-            </table>
-            <div class="grid grid-cols-3 gap-2 mb-3">
-                <label class="form-control"><span class="label-text text-xs">Завтрак</span>
-                    <input type="number" id="trfBreakfast" min="0" step="10" class="input input-bordered input-sm" required></label>
-                <label class="form-control"><span class="label-text text-xs">Обед</span>
-                    <input type="number" id="trfLunch" min="0" step="10" class="input input-bordered input-sm" required></label>
-                <label class="form-control"><span class="label-text text-xs">Доп. кровать</span>
-                    <input type="number" id="trfExtraBed" min="0" step="50" class="input input-bordered input-sm" required></label>
-            </div>
-            <table class="table table-xs mb-2">
-                <thead><tr><th>С даты</th><th class="text-right">Завтрак</th><th class="text-right">Обед</th><th class="text-right">Доп. кр.</th></tr></thead>
-                <tbody id="trfHistory"></tbody>
-            </table>
-            <div class="modal-action">
-                <button type="button" class="btn" onclick="document.getElementById('tariffsModal').close()" data-i18n="cancel">Отмена</button>
-                <button type="submit" class="btn btn-primary" data-i18n="save">Сохранить</button>
-            </div>
-        </form>
-    </div>
-    <form method="dialog" class="modal-backdrop"><button>close</button></form>
-</dialog>
-
 <script src="../js/config.js?v=5"></script>
 <script src="../js/auth-check.js?v=18"></script>
 <script src="../js/cache.js?v=2"></script>
 <script src="../js/utils.js?v=23"></script>
-<script src="../js/layout.js?v=162"></script>
+<script src="../js/layout.js?v=163"></script>
 <script src="../js/date-utils.js?v=5"></script>
 <script src="../js/retreat-select.js?v=2"></script>
 <script src="../js/fin-utils.js?v=29"></script>
 <script src="../js/cash-calc.js?v=4"></script>
 <script src="../js/pages/fin-pay.js?v=4"></script>
-<script src="../js/pages/fin-participants.js?v=106"></script>
+<script src="../js/pages/fin-participants.js?v=107"></script>
 <script src="../js/arrival-time.js?v=3"></script>
 <script src="../js/fin-agreement.js?v=2"></script>
 <script src="../js/fin-bail.js?v=1"></script>
 <script src="../js/meal-group-editor.js?v=4"></script>
-<script src="../js/pages/fin-retreat.js?v=1"></script>
-<script src="../js/pages/fin-guests.js?v=38"></script>
+<script src="../js/pages/fin-retreat.js?v=2"></script>
+<script src="../js/pages/fin-guests.js?v=39"></script>
 <script src="../js/pages/fin-group.js?v=41"></script>
 
 </body>

@@ -21,6 +21,7 @@ async function call(name, payload) {
     return res.result;
 }
 
+let tariffs = [];          // все тарифы, новые первыми
 let tariff = null;        // действующий тариф: питание, доп. кровать
 let rooms = [];           // цены номеров по услугам CRM (здание × вместимость)
 let visits = [];          // визиты периода из шахматки
@@ -45,6 +46,7 @@ async function loadTariff() {
     const { data, error } = await Layout.db.rpc('fin_get_stay_tariffs', { p_on: DateUtils.toISO(new Date()) });
     if (error) { Layout.handleError(error, tr('fin_stay_tariffs', 'Тарифы')); return null; }
     tariff = data?.current || null;
+    tariffs = data?.history || [];
     rooms = data?.rooms || [];
     return data;
 }
@@ -61,57 +63,14 @@ function типНомера(place, список = rooms) {
     return кандидаты[0] || null;
 }
 
-async function openTariffs() {
-    const data = await loadTariff();
-    if (!data) return;
-    const c = data.current || {};
-    document.getElementById('trfDate').value = DateUtils.toISO(new Date());
-    document.getElementById('trfBreakfast').value = c.breakfast_price ?? '';
-    document.getElementById('trfLunch').value = c.lunch_price ?? '';
-    document.getElementById('trfExtraBed').value = c.extra_bed_price ?? '';
-    let здание = null;
-    document.getElementById('trfRooms').innerHTML = rooms.map(r => {
-        const шапка = r.building !== здание ? `<tr class="bg-base-200"><td colspan="3" class="font-semibold">${e(r.building)}</td></tr>` : '';
-        здание = r.building;
-        return шапка + `<tr>
-            <td class="pl-4">${e(r.name)} <span class="opacity-50">· ${r.capacity}-мест.</span></td>
-            <td><input type="number" min="0" step="50" class="input input-bordered input-xs w-28 text-right" data-trf-room="${r.service_id}" value="${r.price ?? ''}" placeholder="не задана"></td>
-            <td class="text-right text-xs opacity-60">${r.from && r.price != null ? дата(r.from) : ''}</td>
-        </tr>`;
-    }).join('');
-    document.getElementById('trfHistory').innerHTML = (data.history || []).map(h => `<tr>
-        <td>${дата(h.effective_date)}</td>
-        <td class="text-right font-mono">${inr(h.breakfast_price)}</td>
-        <td class="text-right font-mono">${inr(h.lunch_price)}</td>
-        <td class="text-right font-mono">${h.extra_bed_price != null ? inr(h.extra_bed_price) : '—'}</td>
-    </tr>`).join('');
-    document.getElementById('tariffsModal').showModal();
-}
-
-async function submitTariffs(ev) {
-    ev.preventDefault();
-    const res = await call('fin_set_stay_tariffs', {
-        effective_date: document.getElementById('trfDate').value,
-        breakfast_price: Number(document.getElementById('trfBreakfast').value),
-        lunch_price: Number(document.getElementById('trfLunch').value),
-        extra_bed_price: Number(document.getElementById('trfExtraBed').value) || null,
-        room_prices: [...document.querySelectorAll('[data-trf-room]')].map(el => ({
-            service_id: el.dataset.trfRoom, price: el.value === '' ? null : Number(el.value) }))
-    });
-    if (!res) return;
-    Layout.showNotification(tr('fin_saved', 'Сохранено'), 'success');
-    document.getElementById('tariffsModal').close();
-    await showTariffLine();
-}
-
-// Действующие тарифы — строкой в шапке режима, менять — кнопкой «Тарифы» (ВГ, 28.09)
+// Действующие тарифы — строкой в шапке режима, менять — в «Управление → Тарифы» (ВГ, 29.12)
 async function showTariffLine() {
     const el = document.getElementById('noEventTariffLine');
     if (!el) return;
     await loadTariff();
     el.innerHTML = tariff
         ? `Тарифы: ${rooms.filter(r => r.price != null).map(r => `${e(r.name)} <b>${inr(r.price)}</b>`).join(' · ') || 'цены номеров не заданы'} · завтрак <b>${inr(tariff.breakfast_price)}</b> · обед <b>${inr(tariff.lunch_price)}</b> · доп. кровать <b>${tariff.extra_bed_price != null ? inr(tariff.extra_bed_price) : '—'}</b> <span class="opacity-60">за сутки</span>`
-        : '<span class="text-warning">Тарифы не заведены — нажмите «Тарифы»</span>';
+        : '<span class="text-warning">Тарифы не заведены: «Управление → Тарифы»</span>';
 }
 
 // ==================== СПИСОК ВИЗИТОВ ЗА ПЕРИОД ====================
@@ -475,7 +434,7 @@ async function добавитьСоседей(кого) {
 let послеЗаписи = null;   // из окна оплаты: записали — вернуться туда, а не в карточку
 async function open(opts = {}) {
     if (!await loadTariff()) return;
-    if (!tariff) { Layout.showNotification('Сначала заведите тарифы', 'warning'); openTariffs(); return; }
+    if (!tariff) { Layout.showNotification('Сначала заведите тарифы: «Управление → Тарифы»', 'warning'); return; }
     selected = new Set();
     forms = {};
     roomPayer = {};
@@ -646,9 +605,17 @@ async function initForm(v) {
     forms[v.resident_id] = f;
     // действующие начисления визита — для перерасчёта (даты/питание поменялись, ВГ 01.12)
     if (Number(v.charged) > 0) {
-        const { data } = await Layout.db.from('fin_v_charges').select('id, kind, net_amount, currency_code')
-            .eq('resident_id', v.resident_id).eq('is_cancelled', false);
-        f.old = data || [];
+        const { data } = await Layout.db.from('fin_v_charges').select('id, kind, net_amount, currency_code, created_at, is_cancelled')
+            .eq('resident_id', v.resident_id);
+        f.old = (data || []).filter(x => !x.is_cancelled);
+        // Правка начисленного — по цене питания, которая действовала тогда: новая общая цена
+        // записанное не меняет (ВГ 29.12.2026). Отменённые тоже смотрим: каждая правка — отмена и новая запись
+        const еда = (data || []).filter(x => x.kind === 'meals').map(x => x.created_at).sort()[0];
+        const т = еда && tariffs.find(x => new Date(x.created_at) <= new Date(еда));   // список — от новых к старым
+        if (т) {
+            f.bPriceCalc = Number(т.breakfast_price);
+            f.lPriceCalc = Number(т.lunch_price);
+        }
     }
     // Договорённости места (731) и время выезда из шахматки — для доплаты за поздний выезд
     const [ag, { data: место }] = await Promise.all([FinAgreement.load([v.resident_id]),
@@ -1807,7 +1774,6 @@ OK — изменить даты всей брони, Отмена — толь�
 
 // ==================== СОБЫТИЯ ====================
 function init() {
-    document.getElementById('tariffsForm')?.addEventListener('submit', FinUtils.lockedSubmit(submitTariffs));
     // кнопка вне формы — блокировка от двойного нажатия вручную
     for (const [id, принять] of [['gcSave', true], ['gcOnly', false]]) {
         document.getElementById(id)?.addEventListener('click', async () => {
@@ -1996,7 +1962,7 @@ function init() {
     });
 }
 
-window.FinGuests = { open, openTariffs, showTariffLine, collapsePicker: готово, expandPicker, типНомера, loadVisitList, openVisit,
+window.FinGuests = { open, showTariffLine, collapsePicker: готово, expandPicker, типНомера, loadVisitList, openVisit,
     базаПитания, сохранитьПропуски, пропускиДляЗаписи, описаниеПриёмов };
 init();
 })();
