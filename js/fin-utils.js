@@ -19,11 +19,19 @@ function retreatDatesLabel(s, f) {
     return ` (${from}–${dm(f)}.${f.slice(0, 4)})`;
 }
 
+// Год — первым: в узком поле конец строки с датами обрезан, и 2026 не отличить от 2027
+function objectLabel(o) {
+    const y = o.retreat?.start_date?.slice(0, 4);
+    return `${y && y !== '2000' && !o.display_name.includes(y) ? `${y} · ` : ''}${o.display_name}${objectDatesLabel(o)}`;
+}
+
 const OBJECT_RECENT_DAYS = 60;
+const OBJECT_NEAR_DAYS = 60;   // дальше — «Будущие», с подтверждением при записи денег
 const OBJECT_SHOW_PAST = '__show_past__';
 const OBJECT_GROUP_RU = {
     fin_object_group_current: 'Идут и предстоящие',
     fin_object_group_recent: 'Недавно прошли',
+    fin_object_group_far: 'Будущие, не скоро',
     fin_object_group_past: 'Прошедшие',
     fin_object_show_past: 'Показать прошедшие…'
 };
@@ -320,13 +328,53 @@ const FinUtils = {
         return ['participant_refund', 'participant_change'].includes(refs.categories.find(c => c.id === categoryId)?.code);
     },
 
-    // Приход и трата по ретриту, до которого больше месяца: одноимённые ретриты разных лет
-    // путали (ВГ 29.12.2026) — переспрашиваем
-    confirmFutureObject(objectIds, dateStr) {
-        const limit = DateUtils.parseDate(dateStr);
-        limit.setDate(limit.getDate() + 30);
-        const o = refs.objects.find(x => objectIds.includes(x.id) && x.retreat?.start_date > DateUtils.toISO(limit));
-        return !o || confirm(`«${o.display_name}» начнётся только ${DateUtils.parseDate(o.retreat.start_date).toLocaleDateString('ru-RU')}.\n\nЗаписать деньги на этот ретрит?`);
+    // Ретрит начнётся позже чем через два месяца после операции: скорее всего, выбрали не тот год
+    // (ВГ 29.12.2026 — одноимённые ретриты 2026 и 2027 путали). Окно называет ретриты, которые шли
+    // или идут около этой даты, и переключает на выбранный. false — человек вернулся в форму.
+    async checkFutureObject(selects, dateStr) {
+        const shift = n => { const d = DateUtils.parseDate(dateStr); d.setDate(d.getDate() + n); return DateUtils.toISO(d); };
+        const near = shift(OBJECT_NEAR_DAYS), from = shift(-OBJECT_RECENT_DAYS);
+        for (const sel of selects) {
+            const far = refs.objects.find(o => o.id === sel?.value);
+            if (!(far?.retreat?.start_date > near)) continue;
+            // первыми — похожие по названию, затем ближайшие к дате операции
+            const words = o => new Set(o.display_name.toLowerCase().split(/[^\p{L}]+/u).filter(w => w.length > 3));
+            const farWords = words(far);
+            const like = o => [...words(o)].filter(w => farWords.has(w)).length;
+            const dist = o => o.retreat.start_date > dateStr ? DateUtils.parseDate(o.retreat.start_date) - DateUtils.parseDate(dateStr)
+                : o.fact_end < dateStr ? DateUtils.parseDate(dateStr) - DateUtils.parseDate(o.fact_end) : 0;
+            const variants = refs.objects.filter(o => o.retreat && o.fact_end && !o.is_closed && !o.retreat.start_date.startsWith('2000-')
+                && o.retreat.start_date <= near && o.fact_end >= from)
+                .sort((a, b) => like(b) - like(a) || dist(a) - dist(b)).slice(0, 5);
+            const picked = await this.askRetreat(far, variants);
+            if (!picked) return false;
+            if (picked !== far.id) for (const x of selects) if (x?.value === far.id) this.setObjectValue(x, picked);
+        }
+        return true;
+    },
+
+    askRetreat(far, variants) {
+        const e = str => Layout.escapeHtml(str);
+        const dlg = document.createElement('dialog');
+        dlg.className = 'modal';
+        dlg.innerHTML = `<div class="modal-box max-w-md">
+            <h3 class="font-bold text-lg">Проверьте ретрит</h3>
+            <p class="mt-2">«${e(far.display_name)}» начнётся только ${DateUtils.parseDate(far.retreat.start_date).toLocaleDateString('ru-RU')}.${variants.length ? ' Возможно, деньги относятся к другому ретриту:' : ''}</p>
+            <div class="flex flex-col gap-2 mt-3">${variants.map(o => `<button type="button" class="btn h-auto py-2 justify-start text-left normal-case" data-pick="${o.id}">${e(objectLabel(o))}</button>`).join('')}</div>
+            <div class="flex flex-wrap justify-end gap-2 mt-5">
+                <button type="button" class="btn btn-ghost" data-pick="">Вернуться</button>
+                <button type="button" class="btn btn-outline" data-pick="${far.id}">Верно, ретрит ${far.retreat.start_date.slice(0, 4)} года</button>
+            </div></div>`;
+        document.body.append(dlg);
+        return new Promise(resolve => {
+            let picked = null;
+            dlg.addEventListener('click', ev => {
+                const b = ev.target.closest('[data-pick]');
+                if (b) { picked = b.dataset.pick || null; dlg.close(); }
+            });
+            dlg.addEventListener('close', () => { dlg.remove(); resolve(picked); });
+            dlg.showModal();
+        });
     },
 
     categoryOptions(direction, selectedId, withPlaceholder, withRefunds) {
@@ -349,9 +397,9 @@ const FinUtils = {
     },
 
     // Ретриты группами (ВГ, 01.10.2026): «Гости без события» наверху, затем
-    // идущие и предстоящие, затем недавно прошедшие (до 60 дней после фактического
+    // идущие и ближайшие (начнутся за два месяца), затем недавно прошедшие (до 60 дней после фактического
     // окончания — последнего выезда гостей ретрита, а не даты в карточке). Закрытые и
-    // давно прошедшие — в архиве, раскрывается пунктом «Показать прошедшие…».
+    // давно прошедшие — в архиве; будущие ретриты дальше двух месяцев — отдельной группой (29.12), раскрывается пунктом «Показать прошедшие…».
     // Выбранный ретрит виден всегда, даже архивный — иначе привязка слетит.
     // « (02.08–30.09.2026)» — для любых списков ретритов (одинаковые названия)
     retreatDatesLabel,
@@ -361,19 +409,23 @@ const FinUtils = {
         const today = this.todayISO();
         const d = new Date(); d.setDate(d.getDate() - OBJECT_RECENT_DAYS);
         const recentFrom = DateUtils.toISO(d);
-        const opt = o => `<option value="${o.id}" ${o.id === selectedId ? 'selected' : ''}>${e(o.display_name)}${objectDatesLabel(o)}${o.is_closed ? ` (${Layout.t('fin_object_closed')})` : ''}</option>`;
+        d.setDate(d.getDate() + OBJECT_RECENT_DAYS + OBJECT_NEAR_DAYS);
+        const nearTo = DateUtils.toISO(d);
+        const opt = o => `<option value="${o.id}" ${o.id === selectedId ? 'selected' : ''}>${e(objectLabel(o))}${o.is_closed ? ` (${Layout.t('fin_object_closed')})` : ''}</option>`;
         const group = (key, list) => list.length ? `<optgroup label="${e(trOr(key))}">${list.map(opt).join('')}</optgroup>` : '';
 
-        const top = [], current = [], recent = [], past = [];
+        const top = [], current = [], recent = [], far = [], past = [];
         for (const o of refs.objects) {
             const start = o.retreat?.start_date, end = o.fact_end;
             if (start?.startsWith('2000-')) top.push(o);               // «Гости без события»
             else if (!end) current.push(o);
             else if (o.is_closed || end < recentFrom) past.push(o);
             else if (end < today) recent.push(o);
+            else if (start > nearTo) far.push(o);
             else current.push(o);
         }
         current.sort((a, b) => (a.retreat?.start_date || '').localeCompare(b.retreat?.start_date || ''));
+        far.sort((a, b) => a.retreat.start_date.localeCompare(b.retreat.start_date));
         recent.sort((a, b) => b.fact_end.localeCompare(a.fact_end));
         past.sort((a, b) => b.fact_end.localeCompare(a.fact_end));
 
@@ -383,6 +435,7 @@ const FinUtils = {
             + top.map(opt).join('')
             + group('fin_object_group_current', current)
             + group('fin_object_group_recent', recent)
+            + group('fin_object_group_far', far)
             + group('fin_object_group_past', pastShown)
             + (hasHidden ? `<option value="${OBJECT_SHOW_PAST}">${e(trOr('fin_object_show_past'))}</option>` : '');
     },

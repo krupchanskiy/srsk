@@ -1168,6 +1168,7 @@ async function submitSplit(ev) {
     for (const name of new Set(debtSpent)) {
         if (!confirm(`Провести как расход «${name}»?\n\nДолг ${debtGen(name)} перед ШРСК на эту сумму НЕ появится.`)) return;
     }
+    if (!await FinUtils.checkFutureObject([...document.querySelectorAll('[data-split-object]')], draftDay(splitDraft))) return;
     const rows = [...document.querySelectorAll('[data-split-row]')].map(r => {
         const dept = r.querySelector('[data-split-dept]').value || null;
         return {
@@ -1518,6 +1519,8 @@ async function submitRefine(ev) {
     const debtName = spent && !refineIsSelf() && debtDeptName(document.getElementById('refineTarget').value);
     if (debtName && !confirm(`Провести ${FinUtils.fmtMoney(refineDraft.amount, refineDraft.currency)} как расход «${debtName}»?\n\n`
         + `Долг ${debtName === 'Завод' ? 'завода' : 'стройки'} перед ШРСК на эту сумму НЕ появится.`)) return;
+
+    if (spent && !await FinUtils.checkFutureObject(refineRows().map(r => r.querySelector('[data-refine-object]')), draftDay(refineDraft))) return;
 
     const self = refineIsSelf();
     const { data, error } = await Layout.db.rpc('tg_refine_draft', {

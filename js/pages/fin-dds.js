@@ -632,6 +632,8 @@ function openAnalytics(postingId) {
 async function submitAnalytics(ev) {
     ev.preventDefault();
     const p = postingsById[document.getElementById('anPostingId').value];
+    const объект = document.getElementById('anObject');
+    if (объект.value !== (p.object_id || '') && !await FinUtils.checkFutureObject([объект], p.occurred_on)) return;
     const res = await FinUtils.rpc('fin_update_posting_analytics', {
         posting_id: p.posting_id,
         expected_analytics_hash: document.getElementById('anHash').value,
@@ -975,6 +977,7 @@ async function submitExpense(ev) {
         Layout.showNotification('Возврат участнику проводится в его карточке', 'error');
         return;
     }
+    if (!await FinUtils.checkFutureObject([...document.querySelectorAll('#expRows .exp-object')], document.getElementById('expDate').value)) return;
     const rows = [...document.querySelectorAll('#expRows .exp-row')].map(row => ({
         id: FinUtils.newRequestId(),
         account_id: row.querySelector('.exp-account').value,
@@ -986,8 +989,6 @@ async function submitExpense(ev) {
         payment_channel: row.querySelector('.exp-channel').value || null,
         ...(expenseHolderValue(row) ? { holder_person_id: expenseHolderValue(row) } : {})
     }));
-
-    if (!FinUtils.confirmFutureObject(rows.map(r => r.object_id), document.getElementById('expDate').value)) return;
 
     const opId = requestIds.expense;
     // «Оплата труда» с человеком / разовая — своим путём (ВГ 29.11)
@@ -1724,6 +1725,8 @@ async function submitIncome(ev) {
         return;
     }
 
+    if (!await FinUtils.checkFutureObject([document.getElementById('incObject')], document.getElementById('incDate').value)) return;
+
     // «Касса кафе»: одна строка на точку, счёт и канал — из строки «Поступило»
     const cafe = isCafeIncome();
     const parts = cafe ? cafeParts() : incomeParts().map(p => ({ ...p, amount: p.amount.value }));
@@ -1795,7 +1798,6 @@ async function submitIncome(ev) {
         payload.float_account_id = floatAccount;
         payload.float_department_id = floatDept;
     }
-    if (!FinUtils.confirmFutureObject([payload.rows[0]?.object_id], payload.occurred_on)) return;
     const res = await FinUtils.rpc(isDonation ? 'fin_create_donation'
         : float > 0 || left > 0 || sFloat > 0 ? 'fin_create_cafe_collection' : 'fin_create_income', payload);
     if (FinUtils.handleResult(res)) {
@@ -2309,6 +2311,7 @@ async function submitTransfer(ev) {
     if (debtName && !confirm(`Провести ${FinUtils.fmtMoney(differ ? document.getElementById('trTargetAmount').value : document.getElementById('trAmount').value, accCurrency('trTarget'))} как расход «${debtName}»?\n\n`
         + `Долг ${debtName === 'Завод' ? 'завода' : 'стройки'} перед ШРСК на эту сумму НЕ появится.`)) return;
     const дата = document.getElementById('trDate').value;
+    if (spent && !await FinUtils.checkFutureObject([document.getElementById('trSpentObject')], дата)) return;
     const комментарий = document.getElementById('trComment').value || null;
     const держатель = transferHolderValue(TR_SIDES[1]);
     const сКого = transferHolderValue(TR_SIDES[0]);
