@@ -35,6 +35,7 @@ const строка = (a, b, c = '') => `<div class="flex justify-between gap-3 p
 let чей = null;               // ретрит, по которому загружены расчёты
 let обзор = new Map();        // participant_id → строка fin_retreat_overview
 let группы = new Map();       // participant_id → { id, name, payer, люди: [id], места: [resident_id] }
+const обычные = new Map();    // participant_id → имя и фамилия, если есть духовное имя (ВГ, 29.12)
 let загрузка = 0;             // сколько человек ещё считается
 let ошибкаЗагрузки = '';
 let внутренний = false;       // ретрит команды ШРСК: без сделки в CRM платить не за что, это не пропуск
@@ -74,6 +75,19 @@ async function загрузить(ids) {
     await Promise.all([поток(), поток(), поток()]);
 }
 
+async function загрузитьИмена() {
+    const ids = люди().map(p => p.participant_id).filter(id => !обычные.has(id)), порции = [];
+    for (let i = 0; i < ids.length; i += 100) порции.push(ids.slice(i, i + 100));
+    await Promise.all(порции.map(async п => {
+        const { data, error } = await Layout.db.from('vaishnavas').select('id, first_name, last_name').in('id', п);
+        if (error) { Layout.handleError(error, 'Имена участников'); return; }
+        data.forEach(v => обычные.set(v.id, [v.first_name, v.last_name].map(x => (x || '').trim()).filter(Boolean).join(' ')));
+    }));
+}
+// обычное имя рядом с духовным; у кого духовного нет или они совпадают — ничего
+const обычное = p => { const x = обычные.get(p.participant_id) || ''; return x.toLowerCase() === (p.name || '').trim().toLowerCase() ? '' : x; };
+const обычноеHtml = p => обычное(p) ? ` <span class="text-base font-normal text-base-content/70">(${e(обычное(p))})</span>` : '';
+
 async function загрузитьГруппы() {
     const r = чей, ids = люди().map(p => p.participant_id);
     if (!ids.length) return;
@@ -111,13 +125,14 @@ async function показать() {
     if (чей !== r) {
         чей = r; обзор = new Map(); группы = new Map(); загрузка = 0; внутренний = false; фильтр = 'all'; поиск = '';
         список();
-        await Promise.all([загрузитьГруппы().then(список),
+        await Promise.all([загрузитьГруппы().then(список), загрузитьИмена().then(список),
             Layout.db.rpc('retreat_is_internal', { p_retreat: r }).then(({ data }) => { if (r === чей) { внутренний = !!data; список(); } }),
             админ() ? загрузить(люди().map(p => p.participant_id)) : null]);
         return;
     }
     const новые = люди().map(p => p.participant_id).filter(id => !обзор.has(id));
     список();
+    if (люди().some(p => !обычные.has(p.participant_id))) загрузитьИмена().then(список);
     if (новые.length && админ() && !загрузка) await загрузить(новые);
 }
 
@@ -164,7 +179,7 @@ function список() {
     const нетЦен = все.filter(p => !отказ(p) && !есть(p, обзор.get(p.participant_id)) && безЦены(обзор.get(p.participant_id)).length);
     // у единиц оргвзнос задан условием CRM, поэтому «прайс пуст» — когда цены нет у большинства
     const безПрайса = нетЦен.filter(p => безЦены(обзор.get(p.participant_id)).includes('org_fee')).length > все.length / 2;
-    const вид = все.filter(p => (ФИЛЬТРЫ[фильтр] || ФИЛЬТРЫ.all)[1](p) && (!q || `${p.name} ${где(обзор.get(p.participant_id), 1)}`.toLowerCase().includes(q)))
+    const вид = все.filter(p => (ФИЛЬТРЫ[фильтр] || ФИЛЬТРЫ.all)[1](p) && (!q || `${p.name} ${обычное(p)} ${где(обзор.get(p.participant_id), 1)}`.toLowerCase().includes(q)))
         .sort((a, b) => (net(b) > 0.005) - (net(a) > 0.005) || (a.name || '').localeCompare(b.name || '', 'ru'));
     const фокус = document.activeElement?.id === 'retSearch' ? document.activeElement.selectionStart : null;
     el.innerHTML = `
@@ -186,7 +201,7 @@ function строкаЧеловека(p) {
         : s[0] === 'debt' ? ['pay', 'Принять оплату', 'btn-primary'] : ['open', 'Открыть', 'btn-ghost'];
     const где_ = где(o);
     return `<div class="flex flex-wrap items-center gap-x-3 gap-y-2 p-3"><div class="flex-1 min-w-[200px]"><button type="button" class="text-left w-full" data-a="open" data-v="${id}">
-            <span class="flex flex-wrap items-center gap-2"><b>${e(p.name || 'без имени')}</b>${г?.name ? `<span class="inline-flex items-center gap-1 text-sm text-base-content/70" title="Платят вместе">${I.two}${г.name}</span>` : ''}</span>
+            <span class="flex flex-wrap items-center gap-2"><span><b>${e(p.name || 'без имени')}</b>${обычноеHtml(p)}</span>${г?.name ? `<span class="inline-flex items-center gap-1 text-sm text-base-content/70" title="Платят вместе">${I.two}${г.name}</span>` : ''}</span>
             ${где_ || гл !== id ? `<span class="block text-sm text-base-content/70">${e(где_)}${гл !== id ? `${где_ ? '. ' : ''}Платит ${e(человек(гл).name)}` : ''}</span>` : ''}</button>
             ${s[0] !== 'adv' && net(p) < -0.005 ? `<span class="block text-sm text-green-800">Предоплата ${м(-net(p), вал(p))}</span>` : ''}
             ${s[0] === 'chg' && net(p) > 0.005 ? `<span class="block text-sm text-red-800">Долг ${м(net(p), вал(p))}</span>` : ''}
@@ -244,7 +259,7 @@ function всемHtml() {
     return шапка('Проверьте и начислите', 'Снимите галочку, если кому-то рано') + `<div class="fin-mid">
         ${W.ошибки?.length ? `<div class="rounded-xl bg-red-50 text-red-800 p-3 mb-3"><b>⚠ Не начислено: ${чел(W.ошибки.length)}</b>${W.ошибки.map(x => `<div class="text-sm">${e(x)}</div>`).join('')}</div>` : ''}
         <div class="divide-y divide-base-300 border-y border-base-300">${R.map(p => { const o = обзор.get(p.participant_id), усл = Object.values(o.blocks || {}).some(b => b.term);
-            return `<label class="flex items-center gap-3 py-2 min-h-12 cursor-pointer"><input type="checkbox" class="checkbox" data-k="skip" data-v="${p.participant_id}" ${W.снято.has(p.participant_id) ? '' : 'checked'}><span class="flex-1 min-w-0"><b>${e(p.name)}</b><span class="block text-sm text-base-content/70">${e(где(o))}${усл ? ', есть особые условия' : ''}</span>${неЗаселён(o) ? '<span class="block text-sm text-amber-800">⚠ Проживание не войдёт: номер ещё не назначен</span>' : ''}</span><b>${м(будет(o), o.currency)}</b></label>`; }).join('') || '<div class="py-4">Всем уже начислено</div>'}</div>
+            return `<label class="flex items-center gap-3 py-2 min-h-12 cursor-pointer"><input type="checkbox" class="checkbox" data-k="skip" data-v="${p.participant_id}" ${W.снято.has(p.participant_id) ? '' : 'checked'}><span class="flex-1 min-w-0"><b>${e(p.name)}</b>${обычноеHtml(p)}<span class="block text-sm text-base-content/70">${e(где(o))}${усл ? ', есть особые условия' : ''}</span>${неЗаселён(o) ? '<span class="block text-sm text-amber-800">⚠ Проживание не войдёт: номер ещё не назначен</span>' : ''}</span><b>${м(будет(o), o.currency)}</b></label>`; }).join('') || '<div class="py-4">Всем уже начислено</div>'}</div>
         ${нет.length ? `<div class="rounded-xl bg-amber-50 text-amber-900 p-3 mt-3"><b>⚠ Не начислим: ${нет.map(p => e(p.name)).join(', ')}</b><div class="text-sm">Нет цены в прайсе ретрита. Впишите её в прайс или в расчёт человека.</div></div>` : ''}
         ${общаяЕда ? `<div class="rounded-xl bg-amber-50 text-amber-900 p-3 mt-3"><b>⚠ Питание по общей цене: ${чел(общаяЕда)}</b><div class="text-sm">В прайсе ретрита нет цены питания. Когда впишете её, появится «Расчёт изменился».</div></div>` : ''}</div>
         <div class="fin-foot flex flex-wrap items-center gap-3"><div class="flex-1 min-w-[200px]"><div class="text-sm">Начислим: ${чел(в.length)}${в.length < R.length ? ` из ${R.length}` : ''}</div><div class="text-xl font-bold">${суммы(T) || м(0)}</div></div>${кн('close', 'Отмена', 'btn-ghost')}<button type="button" class="btn btn-primary" data-a="doAll" ${в.length ? '' : 'disabled'}>Начислить</button></div>`;
@@ -385,9 +400,9 @@ function ктоHtml() {
     const сумма = x => { const p = человек(x), o = обзор.get(x); return x === id ? м(всегоПо(балансОкна()), валОкна()) : есть(p, o) ? м(всегоПо(p.balance), вал(p)) : `${м(будет(o), o?.currency || вал(p))} <span class="text-sm font-normal">не начислено</span>`; };
     // переплату одного зачесть в долг другого
     const зачёт = M.filter(x => x !== id && net(человек(x)) * net(человек(id)) < -0.00001);
-    return блок(I.man, 'Кто платит', адм ? ссылка('add', W.добавить ? 'Свернуть' : 'Добавить, за кого ещё платят') : '', `<div class="mt-1 text-xl font-semibold">${e(человек(гл).name)}</div>
+    return блок(I.man, 'Кто платит', адм ? ссылка('add', W.добавить ? 'Свернуть' : 'Добавить, за кого ещё платят') : '', `<div class="mt-1 text-xl font-semibold">${e(человек(гл).name)}${обычноеHtml(человек(гл))}</div>
         <div class="text-sm text-base-content/70">${M.length > 1 ? `Платит за ${M.length} ${слово(M.length, 'человека', 'человек', 'человек')}. Номер и расчёт у каждого свои.` : 'Платит за себя'}</div>
-        ${M.length > 1 ? `<div class="divide-y divide-base-300 mt-2">${M.map(x => `<div class="flex flex-wrap items-center gap-2 py-1"><button type="button" class="flex-1 min-w-[150px] text-left font-medium min-h-10 ${x === id ? '' : 'text-primary'}" data-a="open" data-v="${x}">${e(человек(x).name)}</button><b>${сумма(x)}</b>${x === гл ? '<span class="text-sm px-3">главный</span>' : `${ссылка('lead', 'Сделать главным', x)}${ссылка('leave', 'Убрать', x)}`}</div>`).join('')}</div>` : ''}
+        ${M.length > 1 ? `<div class="divide-y divide-base-300 mt-2">${M.map(x => `<div class="flex flex-wrap items-center gap-2 py-1"><button type="button" class="flex-1 min-w-[150px] text-left font-medium min-h-10 ${x === id ? '' : 'text-primary'}" data-a="open" data-v="${x}">${e(человек(x).name)}${обычноеHtml(человек(x))}</button><b>${сумма(x)}</b>${x === гл ? '<span class="text-sm px-3">главный</span>' : `${ссылка('lead', 'Сделать главным', x)}${ссылка('leave', 'Убрать', x)}`}</div>`).join('')}</div>` : ''}
         ${зачёт.map(x => { const я = net(человек(id)) < 0; return `<div class="rounded-xl bg-green-50 text-green-900 px-3 py-2 mt-2 flex flex-wrap items-center gap-2"><span class="flex-1">У ${я ? 'этого человека' : e(человек(x).name)} предоплата ${м(Math.abs(net(человек(я ? id : x))), вал(человек(я ? id : x)))}, а ${я ? e(человек(x).name) : 'этот человек'} в долгу</span>${кн('offset', 'Зачесть', 'btn-sm h-10', x)}</div>`; }).join('')}
         ${W.добавить ? добавитьHtml(M) : ''}`);
 }
@@ -395,7 +410,7 @@ function добавитьHtml(M) {
     const номера = x => (обзор.get(x)?.dates?.rooms || []).map(r => `${r.building}|${r.room}`), мои = M.flatMap(номера);
     const свои = люди().filter(p => !M.includes(p.participant_id) && !отказ(p)).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ru'));
     const рядом = свои.filter(p => номера(p.participant_id).some(n => мои.includes(n))), прочие = свои.filter(p => !рядом.includes(p));
-    const r = p => { const id = p.participant_id, г = группы.get(id); return `<div class="flex items-center gap-3 py-1" data-имя="${e((p.name || '').toLowerCase())}"><span class="flex-1 min-w-0">${e(p.name)}<span class="block text-sm text-base-content/70">${e(где(обзор.get(id)))}${г?.name ? `. Уже платит вместе с другими (${г.name})` : ''}</span></span>${кн('join', 'Добавить', 'btn-sm h-10', id)}</div>`; };
+    const r = p => { const id = p.participant_id, г = группы.get(id); return `<div class="flex items-center gap-3 py-1" data-имя="${e(`${p.name || ''} ${обычное(p)}`.toLowerCase())}"><span class="flex-1 min-w-0">${e(p.name)}${обычноеHtml(p)}<span class="block text-sm text-base-content/70">${e(где(обзор.get(id)))}${г?.name ? `. Уже платит вместе с другими (${г.name})` : ''}</span></span>${кн('join', 'Добавить', 'btn-sm h-10', id)}</div>`; };
     return `<div class="rounded-xl bg-base-200 p-3 mt-3">${рядом.length ? `<div class="font-medium">Соседи по номеру</div>${рядом.map(r).join('')}` : ''}<div class="font-medium ${рядом.length ? 'mt-3' : ''}">Другие участники</div>
         <input type="search" class="input input-bordered w-full h-11 my-2" id="retJoinFind" placeholder="Имя" aria-label="Имя"><div class="max-h-64 overflow-y-auto" id="retJoinList">${прочие.map(r).join('')}</div></div>`;
 }
@@ -475,7 +490,7 @@ function измененоHtml() {
 
 function формаHtml() {
     const p = человек(W.id), o = обзор.get(W.id), адм = админ();
-    const верх = шапка(e(p.name), `${e(названиеРетрита())}, ${e(где(o) || датыРетрита())}`, `<div class="flex flex-wrap gap-2"><button type="button" class="btn btn-sm h-10" data-a="sum">${I.doc}Сводка</button></div>`);
+    const верх = шапка(e(p.name) + обычноеHtml(p), `${e(названиеРетрита())}, ${e(где(o) || датыРетрита())}`, `<div class="flex flex-wrap gap-2"><button type="button" class="btn btn-sm h-10" data-a="sum">${I.doc}Сводка</button></div>`);
     const слоты = '<div id="retProblems"></div><div id="retDeposit" class="mb-3 empty:hidden"></div>';
     const низСлоты = '<div id="retPerson" class="text-sm flex flex-wrap items-center gap-3 mt-1"></div>';
     if (отказ(p)) {
