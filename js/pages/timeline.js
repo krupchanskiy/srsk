@@ -43,6 +43,9 @@ async function loadPayGroups() {
     payGroups = new Map();
     const { data, error } = await Layout.db.rpc('fin_pay_group_marks');
     if (!error) for (const g of (data || [])) for (const id of (g.stays || [])) payGroups.set(id, g);
+    // питание группы по заявке (1007) — подпись «Питание по заявке» вместо «сам»
+    const { data: заявки } = await Layout.db.from('meal_groups').select('pay_group_id, start_date, end_date').not('pay_group_id', 'is', null);
+    for (const g of new Set(payGroups.values())) g.requests = (заявки || []).filter(z => z.pay_group_id === g.group_id);
 }
 // Гость без события: только у них пометка группы, у ретритных — буквы ретрита
 const noEventGuest = res => !res.retreat_id && res.category_id === GUEST_CATEGORY_ID;
@@ -298,7 +301,7 @@ async function loadTimelineData() {
     // его люди; обычный — не дольше конца + 3 дня.
     const [{ data: selectableRetreats }, { data: factEnds }] = await Promise.all([
         Layout.db.from('retreats')
-            .select('id, name_ru, name_en, name_hi, short_name, start_date, end_date, color, is_external, contact_vaishnava_id, meals_self, no_names, extra_beds')
+            .select('id, name_ru, name_en, name_hi, short_name, start_date, end_date, color, is_external, contact_vaishnava_id, meals_self, meals_mode, no_names, extra_beds')
             .order('start_date'),
         Layout.db.from('retreat_fact_end').select('retreat_id, fact_end, is_internal')
     ]);
@@ -2697,8 +2700,14 @@ async function findByDayMealGroup(retreatId, from, to) {
     if (!from) return null;
     const { data } = await Layout.db.from('meal_groups').select('id, name')
         .eq('retreat_id', retreatId).eq('by_day', true).lte('start_date', to || from).gte('end_date', from).limit(1);
-    return data?.[0] || null;
+    // Выбрано «По заявке» (мигр. 1007), а самой заявки на эти дни ещё нет — прасад у места всё равно не ставим
+    return data?.[0] || (allRetreats.find(r => r.id === retreatId)?.meals_mode === 'request' ? { missing: true } : null);
 }
+
+// Место группы, которая ест по заявке (мигр. 1007): «по заявке», а не «сам»
+const byMealRequest = res => (res.has_meals === false || (res.breakfast === false && res.lunch === false))
+    && (allRetreats.find(r => r.id === res.retreat_id)?.meals_mode === 'request'
+        || !!(!res.retreat_id && payGroups.get(res.id)?.requests?.some(z => z.start_date <= (res.check_out || res.check_in) && z.end_date >= res.check_in)));
 
 async function applyBookingMealGroup() {
     const form = document.getElementById('bookingForm');
@@ -2734,6 +2743,8 @@ function setPrasadByGroup(mealGroup, form, checks, note, mealTypeSel) {
     note.classList.toggle('hidden', !mealGroup);
     note.innerHTML = mealGroup?.self
         ? 'Группа питается самостоятельно (отмечено в карточке ретрита) — кухня не считает, прасад не начисляется.'
+        : mealGroup?.missing
+        ? 'Питание группы по заявке (отмечено в карточке ретрита), но на эти дни заявки ещё нет. Заведите её в <a class="link link-primary" href="../vaishnavas/groups.html" target="_blank">«Питании по заявке»</a>, иначе кухня этих людей не посчитает.'
         : mealGroup
         ? `Питание отдельно от проживания: кухня считает по заявке «${e(mealGroup.name)}» в <a class="link link-primary" href="../vaishnavas/groups.html" target="_blank">«Питании по заявке»</a>. Лишний едок — добавьте его в числа заявки.`
         : '';
@@ -3516,7 +3527,7 @@ function openResidentModal(guestData, buildingName, roomName) {
 
     // Питание
     if (!isBooking) {
-        const mealsLabel = res.has_meals === true ? t('timeline_meals_yes') : res.has_meals === false ? t('timeline_meals_no') : t('timeline_meals_unknown');
+        const mealsLabel = byMealRequest(res) ? tf('timeline_meals_by_request', 'Питание по заявке') : res.has_meals === true ? t('timeline_meals_yes') : res.has_meals === false ? t('timeline_meals_no') : t('timeline_meals_unknown');
         infoHtml += `<div class="flex justify-between py-1 border-b">
             <span class="text-gray-500">${t('timeline_meals')}:</span>
             <span class="font-medium">${mealsLabel}</span>
@@ -6763,7 +6774,7 @@ function renderSelfGroupHtml(kind) {
         const catColor = Utils.isValidColor(cat?.color) ? cat.color : '#3b82f6';
         const retreat = res.retreat_id ? allRetreats.find(r => r.id === res.retreat_id) : null;
         const tag = res.retreat_id ? retreatTags.get(res.retreat_id) : null;
-        const meals = mealsText(res.has_meals);
+        const meals = byMealRequest(res) ? tf('timeline_meals_by_request', 'Питание по заявке') : mealsText(res.has_meals);
         // Бронь без номера: заезд ещё не отмечен — пунктиром, как бронь в номерах
         const booked = !res.fromCrm && !res.arrived_at;
         const dates = `${DateUtils.formatShort(res.check_in)} — ${res.check_out ? DateUtils.formatShort(res.check_out) : '…'}`;

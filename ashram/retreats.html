@@ -293,14 +293,16 @@
                     <p class="text-xs opacity-50 mt-1">Ретрит платит ставку обслуживания за свои номеро-ночи. Выключить — его номера не считаются, эта часть — простой из накоплений</p>
                 </div>
 
-                <!-- Группа питается сама (ВГ 22.11.2026, мигр. 826): у всех людей ретрита питание «сам»,
-                     кухня не считает, прасад не начисляется — ни поимённо, ни по заявке -->
+                <!-- Питание группы: один выбор из трёх (ВГ 28.12.2026, мигр. 1007), общий с окном «Начислить группе».
+                     «Питаются сами» — прежняя галочка meals_self (826) -->
                 <div class="form-control">
-                    <label class="label cursor-pointer justify-start gap-3">
-                        <input type="checkbox" name="meals_self" class="toggle toggle-primary" />
-                        <span class="label-text font-medium">Группа питается самостоятельно</span>
-                    </label>
-                    <p class="text-xs opacity-50 mt-1">Своё питание полностью (например, свадьба со своим поваром). Всем местам и людям ретрита — «питание сам»: кухня их не считает, прасад не начисляется, заявка на питание не нужна</p>
+                    <span class="label-text font-medium mb-1">Питание группы</span>
+                    <label class="flex items-start gap-3 py-1 cursor-pointer"><input type="radio" name="meals_mode" value="people" class="radio radio-sm radio-primary mt-0.5" checked />
+                        <span class="label-text">По людям в шахматке<span class="block text-xs opacity-60">Кухня считает каждого, у кого отмечен прасад</span></span></label>
+                    <label class="flex items-start gap-3 py-1 cursor-pointer"><input type="radio" name="meals_mode" value="request" class="radio radio-sm radio-primary mt-0.5" />
+                        <span class="label-text">По заявке<span class="block text-xs opacity-60">Сколько завтраков и обедов в какой день — в «Питании по заявке». У людей в шахматке прасад снят</span></span></label>
+                    <label class="flex items-start gap-3 py-1 cursor-pointer"><input type="radio" name="meals_mode" value="self" class="radio radio-sm radio-primary mt-0.5" />
+                        <span class="label-text">Питаются сами<span class="block text-xs opacity-60">Например, свадьба со своим поваром: кухня не считает, прасад не начисляется</span></span></label>
                 </div>
 
                 <!-- Весь Гостевой дом (ВГ 09.10, миграция 668): чужие брони на ночи ретрита —
@@ -756,7 +758,7 @@
                                 ${r.is_internal ? `<span class="badge badge-sm badge-outline">${t('retreats_is_internal') === 'retreats_is_internal' ? 'Внутренний проект ШРСК' : t('retreats_is_internal')}</span>` : ''}
                                 ${r.occupies_guesthouse ? '<span class="badge badge-sm badge-outline">Весь Гостевой дом</span>' : ''}
                                 ${r.occupies_guesthouse === false && !r.rooms_2_needed && !r.rooms_4_needed ? '<span class="badge badge-sm badge-outline">Часть Гостевого дома</span>' : ''}
-                                ${r.meals_self ? '<span class="badge badge-sm badge-warning">Питание своё</span>' : ''}
+                                ${r.meals_self ? '<span class="badge badge-sm badge-warning">Питание своё</span>' : r.meals_mode === 'request' ? '<span class="badge badge-sm badge-outline">Питание по заявке</span>' : ''}
                                 ${r.cafe_eligible !== false ? '<span class="badge badge-sm badge-outline">Касса кафе</span>' : ''}
                                 ${!r.occupies_guesthouse && (r.rooms_2_needed || r.rooms_4_needed) ? `<span class="badge badge-sm badge-outline">Номера ГД: ${[r.rooms_2_needed ? `2-м × ${r.rooms_2_needed}` : '', r.rooms_4_needed ? `4-м × ${r.rooms_4_needed}` : ''].filter(Boolean).join(', ')}</span>` : ''}
                                 ${r.registration_open ? `<span class="badge badge-sm badge-success">Регистрация</span>` : ''}
@@ -976,7 +978,7 @@
                     form.extra_beds.checked = retreat.extra_beds || false;
                     PRICE_FIELDS.forEach(f => { form[f].value = retreat[f] ?? ''; });
                     form.cafe_eligible.checked = retreat.cafe_eligible !== false;
-                    form.meals_self.checked = retreat.meals_self || false;
+                    form.meals_mode.value = retreat.meals_mode || (retreat.meals_self ? 'self' : 'people');
                     form.count_electricity.checked = retreat.count_electricity !== false;
                     form.count_service.checked = retreat.count_service !== false;
                     if (retreat.occupies_guesthouse != null)
@@ -1190,6 +1192,7 @@
             submitBtn.disabled = true;
             submitBtn.innerHTML = '<span class="loading loading-spinner loading-sm"></span>';
 
+            const прежнее = retreats.find(r => r.id === editingId);
             const data = {
                 name_ru: form.name_ru.value.trim(),
                 name_en: form.name_en.value.trim() || null,
@@ -1206,7 +1209,8 @@
                 // цены за сутки (855): пусто — общий тариф
                 ...Object.fromEntries(PRICE_FIELDS.map(f => [f, form[f].value === '' ? null : Math.max(0, Number(form[f].value))])),
                 cafe_eligible: form.cafe_eligible.checked,
-                meals_self: form.meals_self.checked,
+                // «по людям», если ещё не выбирали, — оставляем пустым: окна определят сами
+                meals_mode: form.meals_mode.value === 'people' && !прежнее?.meals_mode ? null : form.meals_mode.value,
                 count_electricity: form.count_electricity.checked,
                 count_service: form.count_service.checked,
                 occupies_guesthouse: guesthouse === 'true',
@@ -1260,6 +1264,7 @@
                 closeModal();
                 retreats = await loadRetreats();
                 render();
+                if (data.meals_mode === 'request' && прежнее && прежнее.meals_mode !== 'request') await снятьПрасад(retreatId);
                 if (byHand) await offerGroups(retreatId, data.name_ru, data.start_date, data.end_date);
             } catch (err) {
                 console.error('Error saving retreat:', err);
@@ -1268,6 +1273,16 @@
                 submitBtn.disabled = false;
                 submitBtn.innerHTML = t('save');
             }
+        }
+
+        // Перешли на «По заявке»: прасад у мест снимаем, иначе кухня посчитает людей дважды
+        async function снятьПрасад(retreatId) {
+            const { data } = await Layout.db.from('residents').select('id').eq('retreat_id', retreatId).in('status', ['confirmed', 'checked_out'])
+                .not('has_meals', 'is', false).or('breakfast.is.null,breakfast.eq.true,lunch.is.null,lunch.eq.true');
+            if (!data?.length || !confirm(`Питание группы теперь по заявке. В шахматке прасад ещё отмечен у ${data.length} чел. — кухня посчитает их дважды.\n\nСнять у них прасад?`)) return;
+            const { error } = await Layout.db.from('residents').update({ breakfast: false, lunch: false }).in('id', data.map(r => r.id));
+            if (error) Layout.handleError(error, 'Прасад');
+            else Layout.showNotification('Прасад снят. Числа по дням — в «Питании по заявке»', 'success');
         }
 
         // ==================== ИЗ «РАСПИСАНИЯ» (мигр. 817) ====================

@@ -398,6 +398,7 @@ async function сохранитьГруппу(доп = {}) {
 // «Готово — к расчёту»: отметили нескольких — запоминаем, что платят вместе
 async function готово() {
     if (!послеЗаписи && вместе) await сохранитьГруппу();
+    await загрузитьПитание();
     collapsePicker();
     renderForms();
 }
@@ -405,6 +406,7 @@ async function платятВместе(да) {
     if (!да && !confirm('Разбить группу? Каждый будет платить отдельно. Начисления и уже внесённые деньги не изменятся')) return;
     if (!await сохранитьГруппу(да ? {} : { split: true })) return;
     вместе = да;
+    await загрузитьПитание();
     renderForms();
 }
 
@@ -413,6 +415,7 @@ const ктоГлавный = () => { const m = группа.find(x => x.is_payer
 async function назначитьГлавного(id) {
     if (!await сохранитьГруппу({ payer_id: id })) { renderForms(); return; }
     группа.forEach(m => { m.is_payer = (m.participant_id || m.resident_id) === id; });
+    await загрузитьПитание();
     renderForms();
 }
 // × у гостя: из этого расчёта уходит и дальше платит отдельно
@@ -433,6 +436,7 @@ async function вывестиИзГруппы(id) {
     if (!await сохранитьГруппу({ remove: [id] })) { группа = было; места.forEach(rid => selected.add(rid)); return; }
     if (группа.length < 2) группа = [];
     места.forEach(rid => { delete forms[rid]; });
+    await загрузитьПитание();
     Layout.showNotification(`${имя} платит отдельно. Начисленное и внесённое раньше не изменилось`, 'info');
     renderVisits();
     renderForms();
@@ -464,6 +468,7 @@ function соседиHtml() {
 async function добавитьСоседей(кого) {
     for (const rid of кого === 'all' ? соседиБезНачисления().map(x => x.resident_id) : [кого]) await toggleVisit(rid);
     if (вместе) await сохранитьГруппу();
+    await загрузитьПитание();
     renderForms();
 }
 
@@ -479,6 +484,7 @@ async function open(opts = {}) {
     pickerOpen = true;
     послеЗаписи = opts.onDone || null;
     группа = [];
+    питГр = null;
     вместе = true;
     const сегодня = new Date();
     const с = new Date(сегодня); с.setDate(с.getDate() - 21);
@@ -503,13 +509,14 @@ async function open(opts = {}) {
         await отметить(opts.rid, true);
         if (!opts.edit) await отметитьГруппу(visits.find(v => v.resident_id === opts.rid), true);
     }
+    if (opts.rids) for (const rid of opts.rids) if (visits.some(v => v.resident_id === rid)) await отметить(rid, true);
+    if (selected.size) await загрузитьПитание();
     // гость известен — сразу расчёт (ВГ 28.12); других добавляют подсказкой о соседях или списком
     if (selected.size) { collapsePicker(); renderForms(); }
     // карандаш у начисления — сразу правка визита, а не «уже начислено → к оплате»
     if (opts.edit && forms[opts.rid]) { forms[opts.rid].payOnly = false; collapsePicker(); renderForms(); }
     // «Исправить начисление» из оплаты: один гость или все сразу, каждый — «было → стало»
     if (opts.rids) {
-        for (const rid of opts.rids) if (visits.some(v => v.resident_id === rid)) await отметить(rid, true);
         [...selected].forEach(rid => { forms[rid].payOnly = false; });
         if (selected.size) { collapsePicker(); renderForms(); }
     }
@@ -669,7 +676,18 @@ async function initForm(v) {
     f.arrTime = место?.arrival_time ? место.arrival_time.slice(0, 5) : '';
     f.arrTimeSaved = f.arrTime;
     f.keepSaved = !!место?.keep_arrival_meal;
-    // Питание — ровно то, что считает кухня: день заезда, выезда, ранний/поздний
+    await питаниеИзШахматки(f);
+    if (!v.vaishnava_id) {
+        const { data } = await Layout.db.rpc('fin_guest_person_candidates',
+            { p_name: v.guest_name || '', p_phone: v.guest_phone || null, p_email: v.guest_email || null });
+        f.person.candidates = data || [];
+    }
+}
+
+// Питание — ровно то, что считает кухня: день заезда, выезда, ранний/поздний
+async function питаниеИзШахматки(f) {
+    const v = f.v;
+    f.meals = []; f.base = []; f.mealsAll = []; f.baseAll = []; f.period = null; f.mealsOn = false;
     if (v.has_meals !== false && v.check_out) {
         // фильтр на сервере: за месяц у всех гостей больше 1000 строк — без него строки гостя обрезались
         const { data } = await Layout.db.rpc('eating_detail', { p_from: v.check_in, p_to: v.check_out })
@@ -688,11 +706,133 @@ async function initForm(v) {
             периодПитания(f, с > v.check_out ? v.check_in : с, по);
         }
     }
-    if (!v.vaishnava_id) {
-        const { data } = await Layout.db.rpc('fin_guest_person_candidates',
-            { p_name: v.guest_name || '', p_phone: v.guest_phone || null, p_email: v.guest_email || null });
-        f.person.candidates = data || [];
+}
+
+// ==================== ПИТАНИЕ ГРУППЫ: ПО ЛЮДЯМ / ПО ЗАЯВКЕ / САМИ (1007) ====================
+// Режим отдельно не хранится: у группы есть заявка на эти даты — «по заявке», питание у всех
+// выключено — «сами». Заявка целиком идёт в счёт главного плательщика
+let питГр = null;   // { group_id, payer, заявки: [{ id, name, start_date, end_date, days }], выбор, свободные }
+const датыОкна = () => {
+    const vv = [...selected].map(rid => forms[rid]?.v).filter(Boolean);
+    return { from: vv.map(v => v.check_in).sort()[0], to: vv.map(v => v.check_out || v.check_in).sort().pop() };
+};
+async function загрузитьПитание(выбор) {
+    питГр = null;
+    const vv = [...selected].map(rid => forms[rid]?.v).filter(Boolean);
+    if (vv.length && вместе) {
+        const { data: люди } = await Layout.db.rpc('fin_pay_group_get',
+            { p_ids: vv.map(v => v.vaishnava_id).filter(Boolean), p_residents: vv.filter(v => !v.vaishnava_id).map(v => v.resident_id) });
+        const свой = (люди || []).find(m => (m.participant_id || m.resident_id) === ключЧеловека(vv[0]));
+        if (свой) {
+            const п = датыОкна(), главный = люди.find(m => m.group_id === свой.group_id && m.is_payer) || свой;
+            const { data, error } = await Layout.db.from('meal_groups').select('id, name, start_date, end_date, people_count, pay_group_id')
+                .is('retreat_id', null).lte('start_date', п.to).gte('end_date', п.from).order('start_date');
+            if (error) { Layout.handleError(error, 'Заявки на питание'); return; }
+            const заявки = (data || []).filter(z => z.pay_group_id === свой.group_id);
+            for (const z of заявки) {
+                const { data: дни, error: ош } = await Layout.db.rpc('eating_detail', { p_from: z.start_date, p_to: z.end_date }).eq('ref_id', z.id);
+                if (ош) { Layout.handleError(ош, 'Заявка на питание'); return; }
+                const по = new Map();
+                for (const x of дни || []) {
+                    const m = по.get(x.d) || { d: x.d, b: 0, l: 0 };
+                    if (x.breakfast) m.b += Number(x.people);
+                    if (x.lunch) m.l += Number(x.people);
+                    по.set(x.d, m);
+                }
+                z.days = [...по.values()].sort((a, b) => a.d.localeCompare(b.d));
+            }
+            питГр = { group_id: свой.group_id, payer: главный.participant_id || главный.resident_id, name: главный.name, заявки,
+                выбор: выбор === 'request' && !заявки.length ? 'request' : null, свободные: (data || []).filter(z => !z.pay_group_id) };
+        }
     }
+    применитьЗаявки();
+}
+// Счёт заявки — у первого визита главного; начислено раньше, а числа поменялись — предложим начислить изменения
+function применитьЗаявки() {
+    Object.values(forms).forEach(f => { f.заявки = null; });
+    if (!питГр?.заявки.length) return;
+    const f = формаГлавного();
+    if (!f) return;
+    f.заявки = питГр.заявки;
+    if (f.payOnly && f.old?.length && изменения(f).some(x => x.меняется)) f.payOnly = false;
+}
+const формаГлавного = () => [...selected].map(rid => forms[rid]).find(f => f && питГр && ключЧеловека(f.v) === питГр.payer);
+const режимПитания = () => {
+    if (питГр?.выбор || питГр?.заявки.length) return 'request';
+    const ff = [...selected].map(rid => forms[rid]).filter(Boolean);
+    return ff.length && ff.every(f => f.v.has_meals === false && !f.mealsOn) ? 'self' : 'people';
+};
+const едятВШахматке = () => [...selected].map(rid => forms[rid]).filter(f => f && f.v.has_meals !== false);
+// Включить или выключить питание у всех отмеченных в шахматке: кухня считает по нему же
+async function питаниеВШахматке(on) {
+    const ff = [...selected].map(rid => forms[rid]).filter(f => f && (f.v.has_meals !== false) !== on);
+    if (!ff.length) return true;
+    const { error } = await Layout.db.from('residents').update({ has_meals: on }).in('id', ff.map(f => f.v.resident_id)).select('id');
+    if (error) { Layout.handleError(error, 'Питание в шахматке'); return false; }
+    for (const f of ff) {
+        f.v.has_meals = on;
+        const v = visits.find(x => x.resident_id === f.v.resident_id);
+        if (v) v.has_meals = on;
+        await питаниеИзШахматки(f);
+        if (f.payOnly && f.old?.length && изменения(f).some(x => x.меняется)) f.payOnly = false;
+    }
+    return true;
+}
+async function привязатьЗаявку(id, group_id) {
+    const { error } = await Layout.db.from('meal_groups').update({ pay_group_id: group_id }).eq('id', id).select('id');
+    if (error) Layout.handleError(error, 'Заявка на питание');
+    return !error;
+}
+async function сменитьПитание(новый) {
+    const был = режимПитания(), едят = едятВШахматке().length;
+    if (новый === был || !питГр) return;
+    if (новый === 'request') { питГр.выбор = 'request'; renderForms(); return; }
+    const заявки = питГр.заявки;
+    const хвост = заявки.length ? `\n\nЗаявка ${заявки.map(z => `«${z.name}»`).join(', ')} из счёта группы уйдёт, но у кухни останется. Не нужна — удалите её в «Питании по заявке».` : '';
+    if (новый === 'self' && !confirm(`Группа будет питаться сама: питание не начислится${едят ? `, и кухня перестанет считать этих людей (${едят} чел.)` : ''}.${хвост}\n\nПродолжить?`)) return;
+    if (новый === 'people' && (заявки.length || был === 'self') && !confirm(`Питание включится в шахматке у всех отмеченных: кухня будет считать каждого.${хвост}\n\nПродолжить?`)) return;
+    for (const z of заявки) if (!await привязатьЗаявку(z.id, null)) return;
+    if ((новый === 'self' || заявки.length || был === 'self') && !await питаниеВШахматке(новый === 'people')) return;
+    await загрузитьПитание();
+    renderForms();
+}
+async function взятьЗаявку(id) {
+    const едят = едятВШахматке().length;
+    if (!await привязатьЗаявку(id, питГр.group_id)) return;
+    if (едят && confirm(`В шахматке питание стоит ещё у ${едят} чел. Кухня посчитает их дважды: поимённо и по заявке.\n\nСнять у них питание в шахматке?`)) await питаниеВШахматке(false);
+    await загрузитьПитание();
+    renderForms();
+}
+// Числа новой заявки — сколько едят сейчас по шахматке, дальше их правят в самой заявке
+function новаяЗаявка() {
+    const п = датыОкна(), дни = [], ff = [...selected].map(rid => forms[rid]).filter(Boolean);
+    for (let d = п.from; d <= п.to; d = сдвиг(d, 1)) {
+        const есть = ff.filter(f => f.v.check_in <= d && (f.v.check_out || f.v.check_in) >= d);
+        const едят = есть.some(f => f.meals.length);
+        дни.push({ d, b: есть.filter(f => едят ? f.meals.find(m => m.d === d)?.b : d !== f.v.check_in).length,
+            l: есть.filter(f => едят ? f.meals.find(m => m.d === d)?.l : d !== f.v.check_out).length });
+    }
+    MealGroupEditor.open(null, { byDay: true, noEvent: true, days: дни, onSaved: взятьЗаявку,
+        defaults: { name: `Группа: ${питГр.name || ''}`, start_date: п.from, end_date: п.to, people_count: ff.length } });
+}
+async function правитьЗаявку(id) {
+    const { data, error } = await Layout.db.from('meal_groups').select('*').eq('id', id).maybeSingle();
+    if (error || !data) { Layout.handleError(error || new Error('Заявка не найдена'), 'Заявка на питание'); return; }
+    MealGroupEditor.open(data, { onSaved: async () => { await загрузитьПитание(); renderForms(); } });
+}
+function питаниеГруппыHtml() {
+    if (!питГр || послеЗаписи || pickerOpen || !вместе || (selected.size < 2 && !питГр.заявки.length)) return '';
+    const режим = режимПитания(), едят = едятВШахматке().length;
+    const кн = (k, т) => `<button type="button" class="btn btn-sm h-10 ${режим === k ? 'btn-neutral' : 'bg-base-100'}" data-gc-food="${k}" aria-pressed="${режим === k}">${т}</button>`;
+    const жёлтый = (заг, т, кнопки) => `<div class="rounded-xl bg-amber-50 text-amber-900 p-3 mt-2" ><div class="font-medium">⚠ ${заг}</div><div class="text-sm">${т}</div><div class="flex flex-wrap gap-2 mt-2">${кнопки}</div></div>`;
+    return `<div class="rounded-xl bg-base-200 px-3 py-3 mb-2" id="gcFood"><div class="font-medium mb-2">Питание группы</div>
+        <div class="flex flex-wrap gap-2" role="group" aria-label="Питание группы">${кн('people', 'По людям')}${кн('request', 'По заявке')}${кн('self', 'Питаются сами')}</div>
+        ${режим === 'self' ? `<div class="${СЕРЫЙ} mt-2">Питание не начисляем, кухня этих людей не считает.</div>` : ''}
+        ${режим !== 'request' ? '' : питГр.заявки.length ? `<div class="${СЕРЫЙ} mt-2">Завтраки и обеды по заявке идут в счёт главного${питГр.name ? `: ${e(питГр.name)}` : ''}.</div>
+            ${едят ? жёлтый('Кухня считает людей дважды', `В шахматке питание стоит ещё у ${едят} чел.: кухня готовит и на них, и по заявке.`, '<button type="button" class="btn btn-sm bg-base-100" data-gc-food-off="1">Снять питание в шахматке</button>') : ''}`
+            : жёлтый('Заявка не выбрана', питГр.свободные.length ? 'Выберите заявку на эти даты или создайте новую.' : 'Заявок на эти даты нет. Создайте новую, числа по дням увидит и кухня.',
+                `${питГр.свободные.map(z => `<button type="button" class="btn btn-sm bg-base-100 h-auto min-h-10 py-2 max-w-full whitespace-normal shrink" data-gc-food-take="${z.id}">${e(z.name)}, ${дата(z.start_date)} — ${дата(z.end_date)}, до ${z.people_count} чел.</button>`).join('')}
+                <button type="button" class="btn btn-sm btn-primary h-10" data-gc-food-new="1">Создать заявку</button>`)}</div>`;
 }
 
 // ==================== ЛЕНТА ПИТАНИЯ ====================
@@ -752,8 +892,9 @@ function расчёт(f) {
     const заНочь = f.extraBed ? round2(f.extraBedPrice)
         : платит ? (платит === f.v.resident_id ? round2(f.roomPrice) : 0)
         : f.people > 0 ? round2(f.roomPrice / f.people) : 0;
-    const завтраков = f.meals.filter(m => m.b).length;
-    const обедов = f.meals.filter(m => m.l).length;
+    const поЗаявке = k => (f.заявки || []).reduce((a, z) => a + z.days.reduce((s, m) => s + m[k], 0), 0);
+    const завтраков = f.meals.filter(m => m.b).length + поЗаявке('b');
+    const обедов = f.meals.filter(m => m.l).length + поЗаявке('l');
     const проживание = round2(f.nights * заНочь);
     const питание = round2(завтраков * f.bPrice + обедов * f.lPrice);
     const доп = round2(Number(f.extraAmt) || 0);
@@ -1106,6 +1247,14 @@ function кратко(f) {
 
 function питаниеHtml(rid, f) {
     const v = f.v, r = расчёт(f), цвет = 'bg-orange-50 border-orange-500 text-orange-900';
+    // питание группы по заявке: у главного — числа по дням, у остальных — в чьём оно счёте
+    if (f.заявки) return блок(цвет, ЗНАК.еда, 'Питание по заявке', суммаИли(r.питание),
+        строка(`Завтраки ${r.завтраков}${f.bPrice > 0 ? ` × ${inr(f.bPrice)}` : ''}<br>Обеды ${r.обедов}${f.lPrice > 0 ? ` × ${inr(f.lPrice)}` : ''}`, карандаш(rid, f, 'food', 'Питание'))
+        + правкаHtml(rid, f, 'food')
+        + f.заявки.map(z => `<div class="flex flex-wrap items-center gap-2 mt-2"><span class="font-medium">${e(z.name)}</span><button type="button" class="btn btn-outline btn-sm bg-base-100" data-gc-food-edit="${z.id}">Изменить числа, их увидит и кухня</button></div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-2">${z.days.map(m => `<div class="rounded-lg bg-base-100 border border-base-300 px-2 py-1 text-sm"><div class="font-medium">${дата(m.d).replace(/\s*\d{4}$/, '')}</div><div>Завтрак ${m.b || 'нет'}</div><div>Обед ${m.l || 'нет'}</div></div>`).join('')}</div>`).join('')
+        + (f.meals.some(m => m.b || m.l) ? `<div class="text-amber-800 mt-2">⚠ Кроме заявки посчитано и питание из шахматки: снимите его выше, в «Питании группы»</div>` : ''));
+    if (v.has_meals === false && !f.mealsOn && питГр?.заявки.length) return блок(цвет, ЗНАК.еда, 'Питание', '—', `<div class="${СЕРЫЙ} mt-1">По заявке группы, в счёте у главного${питГр.name ? `: ${e(питГр.name)}` : ''}</div>`);
     if (v.has_meals === false && !f.mealsOn) return блок(цвет, ЗНАК.еда, 'Питание', '—', строка('В шахматке питание выключено',
         `<button type="button" class="btn btn-outline btn-sm bg-base-100" data-gc-meals-on="${rid}" title="Включится и в шахматке, кухня посчитает его">Включить питание</button>`));
     const раскрыт = ui.cal === rid;
@@ -1271,13 +1420,14 @@ function renderForms() {
     }
     // один номер — заезд и выезд общие, сверху; разные — внутри каждого
     const общий = группы.size === 1;
+    const еда = питаниеГруппыHtml();
     wrap.innerHTML = соседиHtml() + [...группы.values()].map((ff, i) => {
         const f = ff[0];
-        if (f.payOnly) return (i ? '' : группаHtml()) + толькоОплатаHtml(f.v.resident_id, f);
+        if (f.payOnly) return (i ? '' : группаHtml() + еда) + толькоОплатаHtml(f.v.resident_id, f);
         const живые = ff.filter(x => !x.freeOn), плитки = живые.length ? плиткиHtml(живые) : '';
         // раньше других раскрытый в номере показывает заезд и выезд — они у соседей те же
         const первый = живые.find(x => раскрытЛи(x.v.resident_id, x));
-        return (общий ? плитки : '') + (i ? '' : группаHtml()) + ff.map(x => человекHtml(x.v.resident_id, x, !общий && x === первый ? плитки : '')).join('') + плательщикHtml(живые);
+        return (общий ? плитки : '') + (i ? '' : группаHtml() + еда) + ff.map(x => человекHtml(x.v.resident_id, x, !общий && x === первый ? плитки : '')).join('') + плательщикHtml(живые);
     }).join('') + (послеЗаписи ? '' : `<button type="button" class="btn btn-outline bg-base-100 mt-3" onclick="FinGuests.expandPicker()">+ Добавить гостей из других номеров</button>`);
     renderTotal();
 }
@@ -1439,6 +1589,12 @@ function стоп(f, текст) {
 async function save(принять = true) {
     if (ui.время) { ui.время(); Layout.showNotification('Время изменилось — проверьте сумму и нажмите ещё раз', 'info'); return; }
     if (изменено(ui.pen)) { Layout.showNotification('Вы меняли цену — нажмите «Готово» под карандашом', 'warning'); return; }
+    // питание по заявке — в счёт главного: заявки нет или главного нет в расчёте — еда потерялась бы молча
+    if (питГр && режимПитания() === 'request') {
+        const f = формаГлавного(), мимо = !питГр.заявки.length ? 'Питание по заявке, а заявка не выбрана. Выберите её или создайте новую'
+            : !послеЗаписи && (!f || f.freeOn) ? 'Питание по заявке идёт в счёт главного, а его сейчас не считаем. Добавьте его или выберите другого главного' : '';
+        if (мимо) { Layout.showNotification(мимо, 'warning'); document.getElementById('gcFood')?.scrollIntoView({ block: 'center' }); return; }
+    }
     const retreatId = await FinParticipants.noEventRetreatId();
     // исправляли не всех: у кого ничего не поменялось — начисление остаётся как есть
     if (послеЗаписи) for (const rid of selected) {
@@ -1567,14 +1723,16 @@ OK — изменить даты всей брони, Отмена — толь�
         const хвост = f.comment.trim() ? ` · ${f.comment.trim()}` : '';
         const base = { retreat_id: retreatId, participant_id: pid, resident_id: rid, occurred_on: f.period?.from || v.check_in };
         const rows = [];
+        const приёмыСтрокой = (назв, k) => [f.meals.some(m => m[k]) && описаниеПриёмов(назв, f.meals, k),
+            ...(f.заявки || []).filter(z => z.days.some(m => m[k])).map(z => `${описаниеПриёмов(назв, z.days.filter(m => m[k]), k)}, по заявке «${z.name}»`)].filter(Boolean).join('; ');
         if (f.nights > 0 && r.заНочь > 0) rows.push({ ...base, id: crypto.randomUUID(), kind: 'accommodation',
             description: `${f.extraBed ? 'Доп. кровать' : 'Проживание'} ${дата(v.check_in)}–${v.check_out ? дата(v.check_out) : '…'}${где}${плательщикНомера(v) === rid ? ` (номер целиком за ${соседиВОкне(v).filter(x => !x.extraBed).map(x => x.v.name).join(', ')})`
                 : !f.extraBed && f.people > 1 ? ` (номер ${inr(f.roomPrice)} ÷ ${f.people})` : ''}${хвост}`,
             quantity: f.nights, unit_price: вВалюту(r.заНочь) });
         if (r.завтраков && f.bPrice > 0) rows.push({ ...base, id: crypto.randomUUID(), kind: 'meals',
-            description: описаниеПриёмов('Завтраки', f.meals, 'b'), quantity: r.завтраков, unit_price: вВалюту(f.bPrice) });
+            description: приёмыСтрокой('Завтраки', 'b'), quantity: r.завтраков, unit_price: вВалюту(f.bPrice) });
         if (r.обедов && f.lPrice > 0) rows.push({ ...base, id: crypto.randomUUID(), kind: 'meals',
-            description: описаниеПриёмов('Обеды', f.meals, 'l'), quantity: r.обедов, unit_price: вВалюту(f.lPrice) });
+            description: приёмыСтрокой('Обеды', 'l'), quantity: r.обедов, unit_price: вВалюту(f.lPrice) });
         if (r.доплата > 0) rows.push({ ...base, id: crypto.randomUUID(), kind: 'accommodation',
             description: `Поздний выезд ${дата(v.check_out)} ~${f.depTime} (${FinAgreement.lateLabel(r.поздний)})${f.ag?.late_fee ? ' — договорённость' : ''}${где}`,
             quantity: 1, unit_price: вВалюту(r.доплата) });
@@ -1691,6 +1849,15 @@ function init() {
     forms_?.addEventListener('click', ev => {
         const гр = ev.target.closest('[data-gc-together]');
         if (гр) { платятВместе(гр.dataset.gcTogether === '1'); return; }
+        const еда = ev.target.closest('[data-gc-food], [data-gc-food-take], [data-gc-food-new], [data-gc-food-off], [data-gc-food-edit]');
+        if (еда) {
+            const z = еда.dataset;
+            if (z.gcFoodNew) { новаяЗаявка(); return; }
+            еда.disabled = true;   // от двойного нажатия
+            (z.gcFood ? сменитьПитание(z.gcFood) : z.gcFoodTake ? взятьЗаявку(z.gcFoodTake) : z.gcFoodEdit ? правитьЗаявку(z.gcFoodEdit)
+                : питаниеВШахматке(false).then(renderForms)).finally(() => { еда.disabled = false; });
+            return;
+        }
         const вон = ev.target.closest('[data-gc-out]');
         if (вон) { вывестиИзГруппы(вон.dataset.gcOut); return; }
         // питание было выключено в шахматке по ошибке — включаем по датам визита,

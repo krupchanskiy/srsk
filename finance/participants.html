@@ -15,7 +15,7 @@
     <script>tailwind.config = { theme: { extend: { screens: { 'desktop': '1200px' } } } }</script>
     <link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="../css/common.css?v=32">
-    <link rel="stylesheet" href="../css/fin.css?v=2">
+    <link rel="stylesheet" href="../css/fin.css?v=3">
     <style>
         /* «Гости без события»: без оргвзноса и CRM, свои кнопки */
         body.no-event-mode .col-org-fee, body.no-event-mode .hide-no-event { display: none !important; }
@@ -47,8 +47,6 @@
                        data-i18n-placeholder="fin_pay_any_person" placeholder="+ Принять оплату: любой человек…">
                 <input type="hidden" id="anyPersonPayId">
             </div>
-            <!-- группа (стороннее мероприятие): платит организатор за все места брони (ВГ, 28.09) -->
-            <button type="button" id="groupChargeBtn" class="btn btn-sm btn-primary hidden" data-permission="fin_admin" onclick="FinGroup.open()">+ <span data-i18n="fin_group_charge">Начислить группе</span></button>
             <div class="only-no-event flex gap-2">
                 <button type="button" class="btn btn-sm btn-primary" data-permission="fin_admin" onclick="FinGuests.open()">+ <span data-i18n="fin_new_guest_charge">Начислить гостю</span></button>
                 <button type="button" class="btn btn-sm" data-permission="fin_admin" onclick="FinGuests.openTariffs()" data-i18n="fin_stay_tariffs">Тарифы</button>
@@ -85,8 +83,8 @@
         <button type="button" class="btn btn-ghost btn-sm mt-3" onclick="this.setAttribute('aria-expanded', document.body.classList.toggle('gv-debts'))" aria-expanded="false">Долги и авансы по видам, все периоды</button>
     </div>
 
-    <!-- Организатор стороннего мероприятия: первым в списке, назначается отсюда (ВГ 16.12) -->
-    <div id="orgLine" class="hidden text-sm mb-3"></div>
+    <!-- Стороннее мероприятие: платит организатор за всю группу — расчёт, сводка и оплата (ВГ 28.12) -->
+    <div id="orgLine" class="hidden mb-4"></div>
     <!-- Панель: поиск по имени + фильтр-чипы + итог долгов/авансов -->
     <div class="flex flex-wrap items-center gap-3 mb-3 gv-debts-part" id="participantsToolbar" style="display:none">
         <input type="search" id="pSearch" class="input input-bordered input-sm w-56"
@@ -445,82 +443,13 @@
     <form method="dialog" class="modal-backdrop"><button>close</button></form>
 </dialog>
 
-<style>
-    /* промежуток между суммой проживания и завтраками (ВГ, 02.10) */
-    #groupChargeModal .gr-stay-end { padding-right: 1.25rem !important; }
-    #groupChargeModal .gr-meal-start { padding-left: 1.25rem !important; }
-</style>
-<!-- Модалка: начисление группе — таблица всех мест брони, платит организатор (js/pages/fin-group.js) -->
-<dialog id="groupChargeModal" class="modal">
-    <div class="modal-box max-w-7xl">
-        <div class="flex items-start gap-2 mb-1">
-            <h3 class="font-bold text-lg">Начислить группе · <span id="grTitle"></span></h3>
-            <!-- язык окна и сводки: показать группе по месту (ВГ, 03.10) -->
-            <div id="grLang" class="join ml-auto"></div>
-        </div>
-        <div class="text-xs opacity-60 mb-2">Места из шахматки по комнатам, у каждой — свои даты. Ночи, цена номера ÷ жильцов и питание (как считает кухня) — по тарифам; правьте строку, комнату или сразу всем. Снимите зелёную галочку — место или комната не начисляются (укажите почему). Пересчитать можно в любой момент, даже при оплате</div>
-        <div id="grPayer" class="text-sm mb-2"></div>
-        <div id="grRates" class="text-sm mb-2 flex flex-wrap items-center gap-2"></div>
-        <div id="grUnplaced" class="mb-2"></div>
-        <div id="grBail" class="mb-2 empty:hidden"></div>
-        <div class="border border-base-300 rounded-lg p-2 mb-2 text-sm">
-            <div class="font-semibold text-xs uppercase opacity-60 mb-1">Сразу <span id="grBulkWho"></span></div>
-            <div class="text-xs opacity-60 mb-1">Договорные цены группы — остаются здесь и попадают в сводку организатору:</div>
-            <div class="flex flex-wrap items-center gap-1 mb-2">
-                номер 2-мест. <input type="number" id="grB2" min="0" step="50" class="input input-bordered input-xs w-20" placeholder="₹">
-                4-мест. <input type="number" id="grB4" min="0" step="50" class="input input-bordered input-xs w-20" placeholder="₹">
-                завтрак <input type="number" id="grBB" min="0" step="10" class="input input-bordered input-xs w-16" placeholder="₹">
-                обед <input type="number" id="grBL" min="0" step="10" class="input input-bordered input-xs w-16" placeholder="₹">
-                <button type="button" id="grBulkApply" class="btn btn-xs">Применить цены</button>
-                <button type="button" id="grBulkFresh" class="btn btn-ghost btn-xs ml-auto" title="Ночи, жильцы и питание — заново из шахматки; цены остаются">Вернуть по шахматке</button>
-            </div>
-            <div class="flex flex-wrap items-center gap-1 mb-2">
-                Общее время: приезд ~<input type="time" id="grArr" step="900" class="input input-bordered input-xs w-[5.5rem]">
-                выезд ~<input type="time" id="grDep" step="900" class="input input-bordered input-xs w-[5.5rem]">
-                <button type="button" id="grBulkTimes" class="btn btn-xs">Применить время</button>
-            </div>
-            <div id="grTimeHint" class="text-xs opacity-70 mb-2 -mt-1"></div>
-            <label class="flex flex-wrap items-center gap-1 mb-2 cursor-pointer">
-                <input type="checkbox" id="grNoLate" class="checkbox checkbox-xs">
-                <span class="font-medium">Поздний выезд по договорённости</span>
-                <span class="text-xs opacity-60">(с группой договорились — выезд до 19:00 не тарифицируем; после 19:00 — сутки, как обычно)</span>
-            </label>
-            <div class="text-xs opacity-60 mb-1">Питание по дням — снимите день, если группа не ела:</div>
-            <div id="grBulkDays" class="flex flex-wrap gap-1"></div>
-        </div>
-        <div class="overflow-x-auto max-h-[50vh] overflow-y-auto border border-base-300 rounded-lg">
-            <table class="table table-xs">
-                <thead class="sticky top-0 bg-base-100 z-10">
-                    <!-- Блоки «Проживание» / «Питание» — цветом модулей размещения и кухни (ВГ, 02.10) -->
-                    <tr class="gr-blocks">
-                        <th colspan="4"></th>
-                        <th colspan="3" class="pb-0"><div class="text-center text-[11px] tracking-wider pb-1 mr-5" style="color:#8b5cf6;border-bottom:2px solid #8b5cf6">Проживание</div></th>
-                        <th colspan="3" class="pb-0"><div class="text-center text-[11px] tracking-wider pb-1 ml-5" style="color:#f49800;border-bottom:2px solid #f49800">Питание</div></th>
-                        <th colspan="3"></th>
-                    </tr>
-                    <tr>
-                    <th><input type="checkbox" id="grMarkAll" class="checkbox checkbox-xs" title="Отметить все"></th>
-                    <th title="Начисляем">Начисл.</th><th>Место / имя</th><th>Даты</th><th>Ночей</th><th>Номер ₹ ÷ чел.</th>
-                    <th class="text-right gr-stay-end">Сумма</th><th class="gr-meal-start" title="Нажмите на число — питание по дням">Завтраки × ₹</th><th title="Нажмите на число — питание по дням">Обеды × ₹</th>
-                    <th class="text-right">Сумма</th><th>Доп. ₹</th><th class="text-right">Итого</th><th>Платит</th>
-                </tr></thead>
-                <tbody id="grBody"></tbody>
-            </table>
-        </div>
-        <div class="modal-action items-center">
-            <div id="grTotal" class="mr-auto text-sm"></div>
-            <button type="button" class="btn btn-sm" onclick="FinGroup.openSummary()">Сводка организатору</button>
-            <button type="button" class="btn btn-sm" onclick="FinGroup.close()">Закрыть</button>
-            <button type="button" id="grDraft" class="btn btn-sm btn-outline btn-primary" title="Сохранить правки, не начисляя организатору">Сохранить</button>
-            <button type="button" id="grSave" class="btn btn-sm btn-primary">Начислить организатору</button>
-        </div>
-    </div>
-</dialog>
+<!-- Окно «Начислить группе»: содержимое рисует js/pages/fin-group.js -->
+<dialog id="groupChargeModal" class="modal" aria-labelledby="grTitle"><div class="modal-box fin-win fin-flow" style="max-width:62rem"><div id="grBox"></div></div></dialog>
 
 <!-- Модалка: сводка для организатора группы — копия текстом или PDF -->
 <dialog id="groupSummaryModal" class="modal">
     <div class="modal-box max-w-6xl">
-        <div id="grSummaryBody" class="text-sm"></div>
+        <div id="grSummaryBody" class="text-sm overflow-x-auto"></div>
         <textarea id="grSummaryText" class="hidden"></textarea>
         <div class="modal-action">
             <button type="button" class="btn btn-sm" onclick="FinGroup.copySummary()">Копировать текстом</button>
@@ -576,13 +505,14 @@
 <script src="../js/retreat-select.js?v=2"></script>
 <script src="../js/fin-utils.js?v=27"></script>
 <script src="../js/cash-calc.js?v=4"></script>
-<script src="../js/pages/fin-pay.js?v=2"></script>
-<script src="../js/pages/fin-participants.js?v=104"></script>
+<script src="../js/pages/fin-pay.js?v=3"></script>
+<script src="../js/pages/fin-participants.js?v=105"></script>
 <script src="../js/arrival-time.js?v=3"></script>
 <script src="../js/fin-agreement.js?v=2"></script>
 <script src="../js/fin-bail.js?v=1"></script>
-<script src="../js/pages/fin-guests.js?v=36"></script>
-<script src="../js/pages/fin-group.js?v=39"></script>
+<script src="../js/meal-group-editor.js?v=4"></script>
+<script src="../js/pages/fin-guests.js?v=37"></script>
+<script src="../js/pages/fin-group.js?v=40"></script>
 
 </body>
 </html>

@@ -24,6 +24,7 @@ let participants = [];           // [{participant_id, name, balance}]
 // Кому начислено «Начислить группе» (payer листа), иначе — контактное лицо мероприятия
 // (retreats.contact_vaishnava_id; его же окно группы подставляет плательщиком, 853)
 let организатор = null;          // { id, name, начислено }
+let группа = null;                         // расчёт группы стороннего мероприятия (fin_group_get)
 let card = { id: null, name: '', payments: [] };
 // request_id живёт от открытия формы до успешного сохранения
 const requestIds = { payment: null, refund: null };
@@ -99,9 +100,6 @@ async function enterNoEvent() {
 async function selectRetreat(retreatId) {
     currentRetreat = retreatId;
     currentObjectId = null;
-    // группа — стороннее мероприятие: платит организатор за все места (js/pages/fin-group.js)
-    document.getElementById('groupChargeBtn')?.classList.toggle('hidden',
-        noEventMode || !retreats.find(r => r.id === retreatId)?.is_external);
     document.getElementById('anyPersonPayWrap')?.classList.toggle('hidden', noEventMode || !retreatId);
     if (!retreatId) {
         // пустое состояние ведёт к действию, а не просто констатирует
@@ -144,10 +142,11 @@ async function loadParticipants() {
 }
 
 async function loadOrganizer() {
-    организатор = null;
+    организатор = null; группа = null;
     const r = retreats.find(x => x.id === currentRetreat);
     if (noEventMode || !r?.is_external) { renderOrganizer(); return; }
     const { data: g } = await Layout.db.rpc('fin_group_get', { p_retreat: currentRetreat });
+    группа = g || null;
     if (g?.payer?.id) организатор = { id: g.payer.id, name: g.payer.name, начислено: true };
     else if (r.contact_vaishnava_id) {
         const { data: v } = await Layout.db.from('vaishnavas')
@@ -157,27 +156,42 @@ async function loadOrganizer() {
     renderOrganizer();
 }
 
-// Строка над списком: кто организатор + выбор из участников
+// Карточка группы над списком (ВГ, 28.12): сколько начислено, внесено и осталось, расчёт, сводка,
+// оплата. Организатора до начисления выбирают здесь же или в самом расчёте
 function renderOrganizer() {
     const el = document.getElementById('orgLine');
     if (!el) return;
     const r = retreats.find(x => x.id === currentRetreat);
     if (noEventMode || !r?.is_external) { el.classList.add('hidden'); el.innerHTML = ''; return; }
     el.classList.remove('hidden');
+    const m = (v, c = 'INR') => `<span class="whitespace-nowrap">${FinUtils.fmtMoney(v, c)}</span>`;
+    const t = группа?.sheet?.totals, черновик = !!группа?.sheet?.draft, начислено = !!t;
+    const b = participants.find(p => p.participant_id === организатор?.id)?.balance, c = b?.currency || 'INR';
+    const аванс = (группа?.advances || []).reduce((a, x) => a + (Number(x.amount_inr) || 0), 0);
+    const наСобытии = (группа?.advances || []).filter(x => !x.moved).reduce((a, x) => a + (Number(x.amount_inr) || 0), 0);
+    const блоки = Object.values(b?.blocks || {}), сумма = f => блоки.reduce((a, x) => a + (Number(x[f]) || 0), 0);
+    const долг = Number(b?.net) || 0, внесено = сумма('charged') + (Number(b?.general_charged) || 0) - сумма('written_off') - долг;
+    const показатели = начислено ? [['Начислено', m(сумма('charged') + (Number(b?.general_charged) || 0), c)],
+        ...(аванс ? [['Аванс', m(аванс)]] : []), [c === 'INR' || !аванс ? 'Оплачено' : 'Оплачено вместе с авансом', m(Math.max(0, внесено - (c === 'INR' ? аванс - наСобытии : 0)), c)],
+        наСобытии > 0.009 && c === 'INR' && долг > наСобытии ? ['Осталось', `<span class="text-error">${m(долг - наСобытии)}</span>`] : долг > 0.009 ? ['Осталось', `<span class="text-error">${m(долг, c)}</span>`] : долг < -0.009 ? ['Лишнее', m(-долг, c)] : ['Долга нет', '<span class="text-green-800">Оплачено</span>']]
+        : [['Начислено', '<span class="text-amber-800">⚠ Ещё нет</span>'], ['Аванс', m(аванс)]];
+    const сами = начислено ? (группа.sheet.lines || []).filter(l => l.self_pay && l.included !== false && l.self_payer_id) : [];
+    const самиHtml = сами.map(l => { const d = Number(participants.find(p => p.participant_id === l.self_payer_id)?.balance?.net) || 0, v = participants.find(p => p.participant_id === l.self_payer_id)?.balance?.currency || 'INR';
+        return `<button type="button" class="link" data-org-open="${l.self_payer_id}">${e(l.label || 'без имени')}</button> ${d > 0.009 ? m(d, v) : 'оплачено'}`; }).join(', ');
     const варианты = [...participants].sort((a, b) => (a.name || '').localeCompare(b.name || ''))
         .map(p => `<option value="${p.participant_id}" ${p.participant_id === организатор?.id ? 'selected' : ''}>${e(p.name || '')}</option>`).join('');
-    const выбор = `<select id="orgSelect" class="select select-bordered select-xs max-w-xs">
-        <option value="">${организатор ? '— снять —' : 'Выбрать из участников…'}</option>${варианты}</select>`;
-    if (организатор?.начислено) {
-        el.innerHTML = `<span class="opacity-60">Организатор:</span> <button type="button" class="link font-semibold" data-org-open="${организатор.id}">${e(организатор.name)}</button>
-            <span class="text-xs opacity-60">— на него начислено за группу; сменить — в «Начислить группе»</span>`;
-    } else if (организатор) {
-        el.innerHTML = `<span class="opacity-60">Организатор:</span> <button type="button" class="link font-semibold" data-org-open="${организатор.id}">${e(организатор.name)}</button>
-            <span class="text-xs opacity-60 ml-2">сменить:</span> ${выбор}`;
-    } else {
-        el.innerHTML = `<span class="text-warning font-medium">Организатор не назначен</span>
-            <span class="text-xs opacity-60 ml-1">— кто собирает с группы и платит одной суммой:</span> ${выбор}`;
-    }
+    const вЧерновике = !организатор?.начислено && черновик && ((группа.sheet.lines || []).find(l => l.org)?.label || группа.sheet.prices?.draft_payer?.name);
+    const имя = вЧерновике ? `Платит <b>${e(вЧерновике)}</b>` : организатор ? `Платит <button type="button" class="link font-semibold" data-org-open="${организатор.id}">${e(организатор.name)}</button>` : '<span class="text-amber-800 font-medium">Организатор не назначен</span>';
+    const выбор = организатор?.начислено || вЧерновике ? '' : `<select id="orgSelect" class="select select-bordered select-sm max-w-xs ml-1" aria-label="Организатор">
+        <option value="">${организатор ? 'Снять' : 'Выбрать из участников'}</option>${варианты}</select>`;
+    const админ = window.hasPermission?.('fin_admin');
+    const кнопки = !админ ? '' : `<div class="flex flex-wrap gap-2 w-full sm:w-auto">${начислено ? '<button type="button" class="btn flex-1 sm:flex-none" data-group="sum">Сводка</button>' : ''}
+        <button type="button" class="btn flex-1 sm:flex-none ${начислено && !черновик ? '' : 'btn-primary'}" data-group="open">${черновик ? 'Продолжить расчёт' : начислено ? 'Открыть расчёт' : 'Начислить группе'}</button>
+        ${начислено && !черновик && (долг > 0.009 || наСобытии > 0.009) ? '<button type="button" class="btn btn-primary w-full sm:w-auto" data-group="pay">Принять оплату</button>' : ''}</div>`;
+    el.innerHTML = `<div class="card bg-base-100 p-4 sm:p-5"><div class="flex flex-wrap items-start justify-between gap-4"><div class="min-w-0"><div class="text-xl font-bold">${e(r.name_ru || r.short_name || '')}</div>
+        <div class="text-sm mt-1">${имя}${выбор}${черновик ? '. Есть черновик, он не начислен' : ''}</div></div>${кнопки}</div>
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-4">${показатели.map(([a, v]) => `<div class="rounded-xl bg-base-200 p-3"><div class="text-sm">${a}</div><div class="text-xl font-bold tabular-nums">${v}</div></div>`).join('')}</div>
+        ${сами.length ? `<div class="mt-4 border-t border-base-300 pt-3 text-sm">Платят сами: ${самиHtml}</div>` : ''}</div>`;
 }
 
 // Назначить организатора из списка — пишется контактным лицом мероприятия
@@ -2410,6 +2424,9 @@ function openPayment() {
     if (!currentRetreat || !card.id) { Layout.showNotification(t('fin_select_retreat'), 'warning'); return; }
     // гости без события — отдельное окно (ВГ, 28.12): js/pages/fin-pay.js
     if (noEventMode) { closeCharge(); FinPay.open([card.id]); return; }
+    // организатор группы стороннего мероприятия — оплата из расчёта группы, то же окно
+    if (организатор?.начислено && организатор.id === card.id
+        && participants.find(x => x.participant_id === card.id)?.balance?.system === 'settlement_currency') { closeCharge(); FinGroup.оплата(); return; }
     requestIds.payment = requestIds.payment || FinUtils.newRequestId();
     document.getElementById('payDate').value = FinUtils.todayISO();
     document.getElementById('payComment').value = '';
@@ -3873,6 +3890,8 @@ async function init() {
     document.getElementById('orgLine')?.addEventListener('click', ev => {
         const b = ev.target.closest('[data-org-open]');
         if (b) openCardById(b.dataset.orgOpen);
+        const g = ev.target.closest('[data-group]')?.dataset.group;
+        if (g) (g === 'sum' ? FinGroup.сводка : g === 'pay' ? FinGroup.оплата : FinGroup.open)();
     });
     const pBody = document.getElementById('participantsBody');
     pBody.addEventListener('click', ev => {
@@ -4010,6 +4029,6 @@ async function payAnyPerson(pid, name) {
     openPayment();
 }
 
-window.FinParticipants = { currentRetreat: () => currentRetreat, list: () => participants, refresh: refreshAfterChange, receipt: () => receipt, finishReceipt, ensureObjectId, reloadRates: loadRetreatRates, rateIsOwn: c => !!retreatRateOwn[c], noEventRetreatId, reload: loadParticipants, openCardById, openPaymentFor, rates: () => retreatRates, openCharge, closeCharge, openPayment, closePayment, addChargeRow, addPayRow, addOtherParticipantRow, syncFromCrm, copySummary, openRecalc, onBaseCurrencyChange, removeChange, removeDonation, addChangeRow, keepAsDonation, openWithdraw, openOtherCurrencyPicker, acceptInOtherCurrency, openRefundAdvance };
+window.FinParticipants = { currentRetreat: () => currentRetreat, list: () => participants, refresh: refreshAfterChange, receipt: () => receipt, finishReceipt, ensureObjectId, reloadRates: loadRetreatRates, rateIsOwn: c => !!retreatRateOwn[c], noEventRetreatId, reload: loadParticipants, openCardById, openPaymentFor, rates: () => retreatRates, reloadGroup: loadOrganizer, openCharge, closeCharge, openPayment, closePayment, addChargeRow, addPayRow, addOtherParticipantRow, syncFromCrm, copySummary, openRecalc, onBaseCurrencyChange, removeChange, removeDonation, addChangeRow, keepAsDonation, openWithdraw, openOtherCurrencyPicker, acceptInOtherCurrency, openRefundAdvance };
 init();
 })();

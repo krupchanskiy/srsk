@@ -345,6 +345,7 @@ async function open(group, opts = {}) {
     form.reset();
     const sel = form.event_link;
     delete sel.dataset.touched;
+    if (opts.noEvent) sel.dataset.touched = '1';   // группа без события — событие по датам не подставляем
     sel.innerHTML = '';
     document.getElementById('mgeEventHint').textContent = '';
     document.getElementById('mgeTitle').textContent = group ? tr('edit_group', 'Изменить запись') : tr('add_group', 'Добавить');
@@ -363,6 +364,8 @@ async function open(group, opts = {}) {
     showEventWarn();
     // новая запись с датами из шахматки — ретрит подставляем по датам, как при их смене
     if (!group && !g.retreat_id && g.start_date) onDatesChange();
+    // числа по дням уже посчитаны по шахматке (начисление группе): [{ d, b, l }]
+    for (const x of (!group && opts.days) || []) days.set(x.d, { b: x.b, l: x.l, note: '' });
 
     if (group?.by_day) {
         const { data, error } = await Layout.db.from('meal_group_days')
