@@ -233,7 +233,7 @@ function закрыть(молча) {
 }
 const шапка = (т, под, справа = '') => `<div class="win-x"><button type="button" class="btn btn-square bg-base-100 border-base-300" data-a="close" aria-label="Закрыть">${I.x}</button></div>
     <div class="fin-top flex flex-wrap items-start justify-between gap-2" style="padding-right:3.75rem"><div><h2 class="text-xl font-bold" id="retWinTitle" tabindex="-1">${т}</h2><div class="text-sm text-base-content/70">${под}</div></div>${справа}</div>`;
-const названиеРетрита = () => { const r = ретрит(); return `${r.start_date.slice(0, 4)} · ${Layout.getName(r)}`; };
+const названиеРетрита = () => { const r = ретрит(); const г = r.start_date.slice(0, 4), и = Layout.getName(r); return и.includes(г) ? и : `${г} · ${и}`; };
 const датыРетрита = () => { const r = ретрит(); return r.end_date ? период(r.start_date, r.end_date) : день(r.start_date); };
 function рисовать(сверху) {
     if (!W) return;
@@ -502,6 +502,8 @@ function формаHtml() {
     const T = {}; if (M.length > 1) M.forEach(x => { const q = человек(x), y = обзор.get(x); x === W.id ? плюс(T, c, Math.max(0, к)) : плюс(T, вал(q), Math.max(0, net(q) + (есть(q, y) ? 0 : будет(y)))); });
     const новое = надоЗаписать(), первый = !есть(p, o) || (!изменения(o).length && !правлено()), долг = к > 0.005 || (я && Object.values(T).some(v => v > 0.005));
     const неХватает = безЦены(o).filter(k => !строки(k).length && !условие(k));
+    // оргвзноса ещё нет: «начислить» взяло бы одно питание, поэтому главное — предоплата (ВГ, 29.12)
+    const безВзноса = !есть(p, o) && !правлено() && неХватает.includes('org_fee');
     return верх + `<div class="fin-mid">${W.ошибка ? `<div class="rounded-xl bg-red-50 text-red-800 p-3 mb-3">⚠ ${e(W.ошибка)}</div>` : ''}${o?.no_deal && !внутренний ? '<div class="rounded-xl bg-amber-50 text-amber-900 p-3 mb-3"><b>⚠ Нет сделки в CRM</b><div class="text-sm">Расчёта по прайсу нет: впишите суммы вручную или попросите менеджера завести сделку. Предоплату принять можно.</div></div>' : ''}
         ${измененоHtml()}${слоты}<div id="retTail"></div><div id="retLate" class="mb-3 empty:hidden"></div>
         ${ктоHtml()}
@@ -511,8 +513,8 @@ function формаHtml() {
         <div class="fin-foot"><div class="flex flex-wrap items-end justify-between gap-3"><div class="flex-1 min-w-[220px]"><div class="text-sm">Всего ${м(всего, c)}${Math.abs(оплачено) > 0.005 ? `, оплачено ${м(оплачено, c)}` : ''}${списано(b) > 0.005 ? `, списано ${м(списано(b), c)}` : ''}</div>
             <div class="text-2xl font-bold">${к < -0.005 ? 'Предоплата' : 'К оплате'} ${м(Math.abs(к), c)}</div>${я ? `<div>Вся группа, ${чел(M.length)}: <b>${суммы(T) || м(0, c)}</b></div>` : гл !== W.id ? `<div class="text-sm">Оплата откроется сразу за всех, платит ${e(человек(гл).name)}</div>` : ''}
             ${неХватает.length ? `<div class="text-sm text-amber-800">⚠ Без цены: ${неХватает.map(k => ВИД[k].toLowerCase()).join(', ')}</div>` : ''}</div>
-        ${адм ? `<div class="flex flex-wrap gap-2 w-full lg:w-auto">${новое && !первый && !правлено() ? кн('payOnly', 'Принять без пересчёта', 'btn-ghost flex-1 lg:flex-none') : ''}${новое ? кн('charge', первый ? (я ? 'Только начислить всем' : 'Только начислить') : правлено() ? 'Сохранить' : 'Пересчитать', 'flex-1 lg:flex-none') : ''}
-            ${кн('pay', !новое ? (долг ? 'Принять оплату' : 'Принять предоплату') : первый ? 'Начислить и принять оплату' : правлено() ? 'Сохранить и принять оплату' : 'Пересчитать и принять оплату', `${новое || долг ? 'btn-primary' : ''} w-full lg:w-auto`)}</div>` : ''}</div></div>`;
+        ${адм ? `<div class="flex flex-wrap gap-2 w-full lg:w-auto">${безВзноса ? `${новое ? кн('charge', 'Начислить без оргвзноса', 'btn-ghost flex-1 lg:flex-none') : ''}${кн('payOnly', 'Принять предоплату', 'btn-primary w-full lg:w-auto')}` : `${новое && !первый && !правлено() ? кн('payOnly', 'Принять без пересчёта', 'btn-ghost flex-1 lg:flex-none') : ''}${новое ? кн('charge', первый ? (я ? 'Только начислить всем' : 'Только начислить') : правлено() ? 'Сохранить' : 'Пересчитать', 'flex-1 lg:flex-none') : ''}
+            ${кн('pay', !новое ? (долг ? 'Принять оплату' : 'Принять предоплату') : первый ? 'Начислить и принять оплату' : правлено() ? 'Сохранить и принять оплату' : 'Пересчитать и принять оплату', `${новое || долг ? 'btn-primary' : ''} w-full lg:w-auto`)}`}</div>` : ''}</div></div>`;
 }
 // Блоки, которые рисует карточка участника: расхождения, деньги без ретрита, поздний выезд, «Снять с мероприятия»
 function дополнить() {
