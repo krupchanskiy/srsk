@@ -874,7 +874,7 @@ function laborPeriod(monthSel) {
 
 function outCategoryOptions(selected) {
     return FinUtils.refs.categories
-        .filter(c => c.is_active && c.direction === 'out')
+        .filter(c => c.is_active && c.direction === 'out' && (c.id === selected || !FinUtils.isRefundCategory(c.id)))
         .map(c => `<option value="${c.id}" ${c.id === selected ? 'selected' : ''}>${e(c.name)}</option>`)
         .join('');
 }

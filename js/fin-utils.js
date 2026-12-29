@@ -314,10 +314,26 @@ const FinUtils = {
 
     // withPlaceholder: пустая опция «— выберите статью —» первой, чтобы дефолтом
     // не оказывалась первая статья по алфавиту (защита от ошибочной аналитики)
-    categoryOptions(direction, selectedId, withPlaceholder) {
+    // Возврат и сдача участнику проводятся от имени человека в «Участниках», расходом их
+    // записать нельзя (мигр. 1008) — в списках их нет, кроме окна «Расход», где они ведут туда
+    isRefundCategory(categoryId) {
+        return ['participant_refund', 'participant_change'].includes(refs.categories.find(c => c.id === categoryId)?.code);
+    },
+
+    // Приход и трата по ретриту, до которого больше месяца: одноимённые ретриты разных лет
+    // путали (ВГ 29.12.2026) — переспрашиваем
+    confirmFutureObject(objectIds, dateStr) {
+        const limit = DateUtils.parseDate(dateStr);
+        limit.setDate(limit.getDate() + 30);
+        const o = refs.objects.find(x => objectIds.includes(x.id) && x.retreat?.start_date > DateUtils.toISO(limit));
+        return !o || confirm(`«${o.display_name}» начнётся только ${DateUtils.parseDate(o.retreat.start_date).toLocaleDateString('ru-RU')}.\n\nЗаписать деньги на этот ретрит?`);
+    },
+
+    categoryOptions(direction, selectedId, withPlaceholder, withRefunds) {
         const e = s => Layout.escapeHtml(s);
         const opts = refs.categories
-            .filter(c => c.is_active && c.direction === direction)
+            .filter(c => c.is_active && c.direction === direction
+                && (withRefunds || c.id === selectedId || !this.isRefundCategory(c.id)))
             .map(c => `<option value="${c.id}" ${c.id === selectedId ? 'selected' : ''}>${e(c.name)}</option>`)
             .join('');
         return (withPlaceholder && !selectedId

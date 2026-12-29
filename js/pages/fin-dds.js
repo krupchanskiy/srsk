@@ -547,6 +547,7 @@ async function repeatOperation(opId) {
         });
         updateExpenseRecap();
         syncExpensePay();
+        syncExpenseRefund();
     } else {
         // приход / пожертвование — одна нога прихода
         let ins = (data || []).filter(x => Number(x.signed_amount) > 0);
@@ -868,7 +869,7 @@ function expenseRowHtml(idx) {
             </div>
             <div class="form-control">
                 <label class="label py-0"><span class="label-text text-xs">${t('fin_category')}</span></label>
-                <select class="select select-bordered select-sm exp-category" required>${FinUtils.categoryOptions('out', null, true)}</select>
+                <select class="select select-bordered select-sm exp-category" required>${FinUtils.categoryOptions('out', null, true, true)}</select>
             </div>
             <div class="form-control">
                 <label class="label py-0"><span class="label-text text-xs">${t('fin_cost_center')}</span></label>
@@ -890,6 +891,10 @@ function expenseRowHtml(idx) {
                 <label class="label py-0"><span class="label-text text-xs">Чьи деньги</span></label>
                 <select class="select select-bordered select-sm exp-holder"></select>
             </div>
+        </div>
+        <div class="exp-refund hidden text-sm bg-warning/20 rounded-lg p-3 mt-2">
+            <p>Возврат и сдачу проводят от имени человека, тогда деньги уйдут из его ретрита и с его карточки. Выберите ретрит, откройте карточку человека и нажмите «Возврат», а для группы «Вернуть лишнее» в окне «Начислить группе».</p>
+            <button type="button" class="btn btn-sm mt-2" data-exp-refund>Открыть участников ретрита</button>
         </div>
         ${idx > 0 ? `<button type="button" class="btn btn-ghost btn-sm text-error mt-1" aria-label="${t('fin_remove_row')}" onclick="this.closest('.exp-row').remove(); FinDds.updateRecap && FinDds.updateRecap()">${FinUtils.ICONS.x}</button>` : ''}
     </div>`;
@@ -953,8 +958,23 @@ function openExpense() {
     document.getElementById('expenseModal').showModal();
 }
 
+// Возврат участнику в окне «Расход» не проводим — ведём к карточке человека (мигр. 1008)
+function syncExpenseRefund() {
+    document.querySelectorAll('#expRows .exp-row').forEach(row => row.querySelector('.exp-refund').classList
+        .toggle('hidden', !FinUtils.isRefundCategory(row.querySelector('.exp-category').value)));
+}
+function openRefundRetreat(row) {
+    const retreat = FinUtils.refs.objects.find(o => o.id === row.querySelector('.exp-object').value)?.retreat;
+    if (!retreat) { Layout.showNotification('Выберите ретрит', 'warning'); return; }
+    location.href = retreat.start_date?.startsWith('2000-') ? 'participants.html?guests=1' : `participants.html?retreat=${retreat.id}`;
+}
+
 async function submitExpense(ev) {
     ev.preventDefault();
+    if (document.querySelector('#expRows .exp-refund:not(.hidden)')) {
+        Layout.showNotification('Возврат участнику проводится в его карточке', 'error');
+        return;
+    }
     const rows = [...document.querySelectorAll('#expRows .exp-row')].map(row => ({
         id: FinUtils.newRequestId(),
         account_id: row.querySelector('.exp-account').value,
@@ -966,6 +986,8 @@ async function submitExpense(ev) {
         payment_channel: row.querySelector('.exp-channel').value || null,
         ...(expenseHolderValue(row) ? { holder_person_id: expenseHolderValue(row) } : {})
     }));
+
+    if (!FinUtils.confirmFutureObject(rows.map(r => r.object_id), document.getElementById('expDate').value)) return;
 
     const opId = requestIds.expense;
     // «Оплата труда» с человеком / разовая — своим путём (ВГ 29.11)
@@ -1773,6 +1795,7 @@ async function submitIncome(ev) {
         payload.float_account_id = floatAccount;
         payload.float_department_id = floatDept;
     }
+    if (!FinUtils.confirmFutureObject([payload.rows[0]?.object_id], payload.occurred_on)) return;
     const res = await FinUtils.rpc(isDonation ? 'fin_create_donation'
         : float > 0 || left > 0 || sFloat > 0 ? 'fin_create_cafe_collection' : 'fin_create_income', payload);
     if (FinUtils.handleResult(res)) {
@@ -2438,6 +2461,11 @@ async function init() {
         } else if (ev.target.classList.contains('exp-account')) {
             maybeSuggestExpenseObject(ev.target.closest('.exp-row'));
         }
+    });
+    document.getElementById('expRows').addEventListener('change', syncExpenseRefund);
+    document.getElementById('expRows').addEventListener('click', ev => {
+        const btn = ev.target.closest('[data-exp-refund]');
+        if (btn) openRefundRetreat(btn.closest('.exp-row'));
     });
     document.getElementById('expDate').addEventListener('change', () => {
         document.querySelectorAll('#expRows .exp-row').forEach(maybeSuggestExpenseObject);

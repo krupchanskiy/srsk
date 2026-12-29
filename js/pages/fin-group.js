@@ -904,7 +904,8 @@ function низHtml() {
         <div class="flex flex-wrap gap-2 w-full lg:w-auto shrink-0">
             <button type="button" class="btn btn-ghost flex-1 md:flex-none" data-a="draft" title="Сохранить всё, что вписано, и вернуться позже. Организатору ничего не начислится">Черновик</button>
             ${новое ? `<button type="button" class="btn flex-1 md:flex-none" data-a="charge">${начислено !== null ? 'Пересчитать' : 'Только начислить'}</button>` : ''}
-            ${новое || ост > 0.009 ? `<button type="button" class="btn btn-primary w-full md:w-auto order-first md:order-none" data-a="payNow">${!новое && !авансНаСобытии() ? 'Принять оплату' : начислено !== null ? 'Пересчитать и принять оплату' : 'Начислить и принять оплату'}</button>` : ''}</div></div></div>`;
+            ${новое || ост > 0.009 ? `<button type="button" class="btn ${ост < -0.009 && начислено !== null ? 'flex-1 md:flex-none' : 'btn-primary w-full md:w-auto order-first md:order-none'}" data-a="payNow">${!новое && !авансНаСобытии() ? 'Принять оплату' : начислено !== null ? 'Пересчитать и принять оплату' : 'Начислить и принять оплату'}</button>` : ''}
+            ${ост < -0.009 && начислено !== null ? `<button type="button" class="btn btn-primary w-full md:w-auto order-first md:order-none" data-a="refund">${новое ? 'Пересчитать и вернуть лишнее' : 'Вернуть лишнее'}</button>` : ''}</div></div></div>`;
 }
 function окноHtml() {
     const людей = lines.filter(l => l.place).length, поЗаявке = режим === 'request' ? Math.max(0, ...lines.filter(l => l.eater).map(l => l.persons)) : 0;
@@ -990,6 +991,13 @@ function принятьОплату() {
     FinPay.open([payer.id], { событие: { имя: ret.name, даты: `${датаГод(ret.start_date)} – ${датаГод(ret.end_date)}`,
         сами: сами().map(l => ({ id: l.selfPayer || l.place?.vaishnava_id, name: l.label })).filter(x => x.id),
         расчёт: () => open(), сводка: async () => { await подготовить(); openSummary(); } } });
+}
+// Уехали раньше и т. п. (ВГ 29.12): лишнее отдаём плательщику группы возвратом по этому же событию
+async function вернутьЛишнее() {
+    if (неНачислено() || авансНаСобытии()) { if (!await save()) return; await загрузить(true); }
+    закрытьОкно();
+    await FinParticipants.openCardById(payer.id);
+    FinParticipants.openRefundAdvance();
 }
 const закрытьОкно = () => document.getElementById('groupChargeModal').close();
 
@@ -1259,6 +1267,7 @@ const ОКНО = {
     'Имя или номер': ['Name or room', 'नाम या कमरा'], 'Никого не нашли': ['Nobody found', 'कोई नहीं मिला'], 'В шахматке нет мест этого события': ['No places for this event in the room chart', 'चार्ट में इस कार्यक्रम के स्थान नहीं हैं'],
     'Здесь только проживание. Питание всей группы, и тех, кто живёт не у нас, посчитано по заявке.': ['Accommodation only. Meals of the whole group, including those staying elsewhere, are counted by the request.', 'यहाँ केवल आवास है। पूरे समूह का भोजन, कहीं और ठहरे लोगों सहित, अनुरोध के अनुसार गिना गया है।'], 'Здесь только проживание.': ['Accommodation only.', 'यहाँ केवल आवास है।'],
     'Кто живёт не у нас, но ест с группой, собран в строке «Только питание». Чужие гостиницы не считаем.': ['Those who stay elsewhere but eat with the group are under “Meals only”. Other hotels are not charged.', 'जो कहीं और ठहरे हैं पर समूह के साथ खाते हैं, वे «केवल भोजन» में हैं। दूसरे होटल नहीं गिनते।'], 'Добавить человека в шахматке': ['Add a person in the room chart', 'चार्ट में व्यक्ति जोड़ें'],
+    'Вернуть лишнее': ['Refund the excess', 'अतिरिक्त राशि लौटाएँ'], 'Пересчитать и вернуть лишнее': ['Recalculate and refund the excess', 'पुनर्गणना करें और अतिरिक्त राशि लौटाएँ'],
     'дополнительно': ['additional', 'अतिरिक्त'], 'Лишнее': ['Overpaid', 'अधिक भुगतान'], 'К оплате': ['Amount due', 'देय राशि'], 'Было начислено': ['Was charged', 'पहले शुल्क'], 'станет': ['will be', 'अब होगा'], 'Всего': ['Total', 'कुल'], 'оплачено': ['paid', 'भुगतान किया'],
     'другие начисления на его карточке': ['other charges on their card', 'उनके कार्ड पर अन्य शुल्क'], 'Сами платят': ['Paying themselves', 'स्वयं भुगतान'], 'Есть несохранённые правки': ['Unsaved changes', 'असहेजे बदलाव'], 'Черновик сохранён, эти суммы ещё не начислены': ['Draft saved, these amounts are not charged yet', 'मसौदा सहेजा गया, ये राशियाँ अभी नहीं लगीं'],
     'Черновик': ['Draft', 'मसौदा'], 'Сохранить всё, что вписано, и вернуться позже. Организатору ничего не начислится': ['Save everything and return later. Nothing is charged to the organizer', 'सब सहेजें और बाद में लौटें। आयोजक पर शुल्क नहीं लगेगा'],
@@ -1614,7 +1623,7 @@ const строкиНомера = k => lines.filter(l => l.place?.room_id && кл
 const неНачислять = (l, нет) => { l.included = !нет; if (нет && !l.excludeReason) l.excludeReason = ПРИЧИНА; };
 
 const ДЕЙСТВИЯ = {
-    close, draft: saveDraft, charge: начислить, payNow: начислитьИПринять, sum: () => openSummary(),
+    close, draft: saveDraft, charge: начислить, payNow: начислитьИПринять, refund: вернутьЛишнее, sum: () => openSummary(),
     pay: () => { ui.pay = !ui.pay; }, price: () => { ui.price = !ui.price; }, more: () => { ui.more = !ui.more; },
     np: () => {
         const id = document.getElementById('grPayerId').value, name = document.getElementById('grNpName').value.trim();
