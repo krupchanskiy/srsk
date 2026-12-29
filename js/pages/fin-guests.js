@@ -858,9 +858,9 @@ const пропускиЛенты = (meals, base) => meals.map(m => {
 // Пропуски → кухня, по каждому месту в пределах его дней ленты.
 // places: resident_id → {check_in, check_out} — ранний заезд / поздний выезд, если в
 // день заезда поставлен завтрак (в день выезда — обед), которого кухня не считала
-async function сохранитьПропуски(meals, base, places = {}) {
+function пропускиДляЗаписи(meals, base, places = {}) {
     const пр = пропускиЛенты(meals, base);
-    for (const ref of new Set(meals.map(m => m.ref).filter(Boolean))) {
+    return [...new Set(meals.map(m => m.ref).filter(Boolean))].map(ref => {
         const дни = meals.filter(m => m.ref === ref);
         const p = places[ref];
         const добавлен = (d, k) => { const m = дни.find(x => x.d === d); const x = base.find(y => y.d === d && y.ref === ref); return !!m?.[k] && !x?.[k]; };
@@ -868,8 +868,11 @@ async function сохранитьПропуски(meals, base, places = {}) {
             skips: пр.filter(s => s.ref === ref).map(({ d, b, l }) => ({ d, b, l })) };
         if (p && добавлен(p.check_in, 'b')) payload.early_checkin = true;
         if (p?.check_out && добавлен(p.check_out, 'l')) payload.late_checkout = true;
-        if (!await call('fin_set_meal_skips', payload)) return false;
-    }
+        return payload;
+    });
+}
+async function сохранитьПропуски(meals, base, places) {
+    for (const payload of пропускиДляЗаписи(meals, base, places)) if (!await call('fin_set_meal_skips', payload)) return false;
     return true;
 }
 
@@ -1994,6 +1997,6 @@ function init() {
 }
 
 window.FinGuests = { open, openTariffs, showTariffLine, collapsePicker: готово, expandPicker, типНомера, loadVisitList, openVisit,
-    базаПитания, сохранитьПропуски, описаниеПриёмов };
+    базаПитания, сохранитьПропуски, пропускиДляЗаписи, описаниеПриёмов };
 init();
 })();

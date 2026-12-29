@@ -100,8 +100,10 @@ async function enterNoEvent() {
 async function selectRetreat(retreatId) {
     currentRetreat = retreatId;
     currentObjectId = null;
+    document.body.classList.remove('retreat-mode');   // список наших ретритов вернётся с загрузкой
     document.getElementById('anyPersonPayWrap')?.classList.toggle('hidden', noEventMode || !retreatId);
     if (!retreatId) {
+        window.FinRetreat?.показать();
         // пустое состояние ведёт к действию, а не просто констатирует
         document.getElementById('participantsBody').innerHTML =
             `<tr><td colspan="7" class="text-center py-8">
@@ -210,6 +212,7 @@ async function setOrganizer(pid) {
 
 // Рендер с учётом поиска по имени, фильтр-чипов (все/должники/авансы) и сортировки
 function renderParticipants() {
+    window.FinRetreat?.показать();   // наши ретриты: свой список и окно (js/pages/fin-retreat.js)
     const body = document.getElementById('participantsBody');
     if (!participants.length) {
         body.innerHTML = `<tr><td colspan="7" class="text-center py-6 opacity-60">${noEventMode
@@ -320,9 +323,11 @@ async function loadDebtorNotes() {
     renderParticipants();
 }
 
-function строкаДоговорённости(p) {
+// толькоЕсть — список наших ретритов: личная договорённость там исключение, об отсутствии не пишем (ВГ 29.12)
+function строкаДоговорённости(p, толькоЕсть = false) {
     const d = debtorNotes[p.participant_id];
     if (!d || !(Number(p.balance.net) > 0.005)) return '';
+    if (толькоЕсть && d.note?.type !== 'payment_promise') return d.note ? `<div class="text-xs font-normal opacity-70">Заметка ${DateUtils.formatShort(new Date(d.note.created_at))}: ${e(d.note.summary)}</div>` : '';
     if (!d.note) return `<div class="text-xs font-normal text-warning">Нет договорённости об оплате — менеджер записывает её в сделке CRM</div>`;
     const n = d.note;
     // Старая заметка — не договорённость (674): показываем, но с предупреждением
@@ -404,8 +409,7 @@ function renderCardBail() {
 // Под именем: ссылка на карточку человека; «Снять с мероприятия» — только если по событию
 // у него нет денег, места в шахматке и живой сделки: тогда в списке его держит одна
 // регистрация, и её отмена убирает его из события (ВГ 16.12)
-async function renderCardPerson(p) {
-    const el = document.getElementById('cardPerson');
+async function renderCardPerson(p, el = document.getElementById('cardPerson')) {
     el.innerHTML = `<a class="link link-primary" href="../vaishnavas/person.html?id=${e(p.participant_id)}" target="_blank" rel="noopener">Карточка человека →</a>`;
     if (noEventMode || !window.hasPermission?.('fin_admin')) return;
     const b = p.balance || {};
@@ -418,10 +422,10 @@ async function renderCardPerson(p) {
         Layout.db.from('residents').select('id').eq('retreat_id', rid).eq('vaishnava_id', pid).neq('status', 'cancelled').limit(1),
         Layout.db.from('crm_deals').select('id').eq('retreat_id', rid).eq('vaishnava_id', pid).not('status', 'in', '(lead,cancelled)').limit(1)
     ]);
-    if (card.id !== pid || !regs?.length || места?.length || сделки?.length) return;
-    el.insertAdjacentHTML('beforeend', `<button type="button" class="btn btn-ghost btn-xs text-error" id="cardUnregister">Снять с мероприятия</button>
+    if (card.id !== pid || !el.isConnected || el.querySelector('[data-unregister]') || !regs?.length || места?.length || сделки?.length) return;
+    el.insertAdjacentHTML('beforeend', `<button type="button" class="btn btn-ghost btn-xs text-error" data-unregister="1">Снять с мероприятия</button>
         <span class="text-xs opacity-60">денег и места по событию нет</span>`);
-    document.getElementById('cardUnregister').addEventListener('click', async () => {
+    el.querySelector('[data-unregister]').addEventListener('click', async () => {
         if (!confirm(`Снять ${p.name} с «${card.retreatName}»? Регистрация станет «Отменён», из списка участников человек уйдёт.`)) return;
         const { error } = await Layout.db.from('retreat_registrations').update({ status: 'cancelled' }).in('id', regs.map(x => x.id));
         if (error) { Layout.handleError(error, 'Снять с мероприятия'); return; }
@@ -431,7 +435,19 @@ async function renderCardPerson(p) {
     });
 }
 
-async function openCard(pid) {
+// Карточка без показа — для окна наших ретритов: её данными работают возврат, списание, отказ и отмена.
+// o — расчёт человека из fin_retreat_overview
+async function prepareCard(pid, o) {
+    const p = participants.find(x => x.participant_id === pid);
+    if (!p) return;
+    const r = retreats.find(x => x.id === currentRetreat);
+    Object.assign(card, { id: pid, name: p.name, retreatName: r ? Layout.getName(r) : '', dealId: o?.deal_id || null });
+    cardCalc = o?.blocks ? { ok: true, blocks: o.blocks, dates: o.dates } : null;
+    await Promise.all([loadCardCharges(), loadCardPayments()]);
+}
+
+async function openCard(pid, полная = false) {
+    if (!полная && window.FinRetreat?.активен() && window.hasPermission?.('fin_admin')) { await FinRetreat.открыть(pid); return; }
     const p = participants.find(x => x.participant_id === pid);
     if (!p) return;
     card.id = pid;
@@ -479,8 +495,8 @@ async function openCard(pid) {
     document.getElementById('cardSyncChanges').innerHTML = '';
     if (window.hasPermission?.('fin_admin')) {
         const { data: res } = await Layout.db.rpc('fin_sync_charges_from_crm',
-            { p_participant: card.id, p_retreat: currentRetreat, p_mode: 'new_only' });
-        if (res?.ok && (res.result?.created || 0) > 0) {
+            { p_participant: card.id, p_retreat: currentRetreat, p_mode: window.FinRetreat?.активен() ? 'preview' : 'new_only' });
+        if (res?.ok && res.result?.mode !== 'preview' && (res.result?.created || 0) > 0) {
             await loadParticipants();
             const fresh = participants.find(x => x.participant_id === card.id);
             if (fresh) { renderCardBlocks(fresh.balance); renderCardCurrencyBtns(); }
@@ -583,8 +599,7 @@ async function addDealNote(dealId, summary, content = null, dueDate = null, type
 }
 
 // Деньги человека без ретрита (629): если лежат — предложить зачесть сюда (ВГ, 03.10)
-async function loadCardDeposit() {
-    const el = document.getElementById('cardDeposit');
+async function loadCardDeposit(el = document.getElementById('cardDeposit')) {
     if (!el) return;
     el.innerHTML = '';
     if (noEventMode) return;
@@ -594,9 +609,9 @@ async function loadCardDeposit() {
     if (!d || card.id !== pid || currentRetreat !== rid) return;
     el.innerHTML = `<div class="alert alert-info py-2 text-sm">
         <span>На балансе человека лежит <b>${FinUtils.fmtMoney(d.amount, d.currency)}</b> без ретрита${d.comment ? ` — ${e(d.comment)}` : ''}.</span>
-        ${window.hasPermission?.('fin_admin') ? `<button class="btn btn-sm" id="cardDepositApply">Зачесть сюда</button>` : ''}
+        ${window.hasPermission?.('fin_admin') ? `<button class="btn btn-sm" data-deposit-apply="1">Зачесть сюда</button>` : ''}
     </div>`;
-    document.getElementById('cardDepositApply')?.addEventListener('click', async ev => {
+    el.querySelector('[data-deposit-apply]')?.addEventListener('click', async ev => {
         const btn = ev.currentTarget;
         const ввод = prompt(`Сколько зачесть на «${card.retreatName}»? Не больше ${FinUtils.fmtMoney(d.amount, d.currency)}`, d.amount);
         if (ввод === null) return;
@@ -607,9 +622,28 @@ async function loadCardDeposit() {
             request_id: FinUtils.newRequestId(), participant_id: pid, retreat_id: rid, amount: сумма });
         if (!FinUtils.handleResult(res)) { btn.disabled = false; return; }
         await refreshAfterChange();
-        loadCardDeposit();
+        if (el.isConnected) loadCardDeposit(el);
     });
 }
+
+// Больше 3 дней до/после ретрита — не ретрит, а визит «Гость без события» (вариант 2, ВГ 01.10)
+async function хвостHtml(d) {
+    const днейМежду = (a, b) => Math.round((DateUtils.parseDate(b) - DateUtils.parseDate(a)) / 86400000);
+    const до = Math.max(0, днейМежду(d.check_in, d.retreat_start)), после = Math.max(0, днейМежду(d.retreat_end, d.check_out));
+    if (d.source !== 'timeline' || (до <= 3 && после <= 3)) return '';
+    const { data: внутренний } = await Layout.db.rpc('retreat_is_internal', { p_retreat: currentRetreat });
+    return внутренний ? '' : `<div class="alert alert-warning py-1.5 px-2.5 text-xs mb-1">⚠ Пребывание выходит за ретрит: ${[до > 3 ? `до — ${до} дн.` : '', после > 3 ? `после — ${после} дн.` : ''].filter(Boolean).join(', ')}.
+            Больше 3 дней — это визит «Гость без события»: <a class="link" href="../placement/timeline.html" target="_blank">шахматка</a> → окно проживания → «Разделить», начисление и оплата хвоста — в «Гостях без события»</div>`;
+}
+
+// Почему отменена сделка в CRM
+async function cancelReason(pid) {
+    const { data: x } = await Layout.db.from('crm_deals').select('cancellation_reason, cancellation_note').eq('vaishnava_id', pid).eq('retreat_id', currentRetreat)
+        .eq('status', 'cancelled').order('updated_at', { ascending: false }).limit(1).maybeSingle();
+    return x ? [x.cancellation_reason ? (t('crm_reason_' + x.cancellation_reason) || t('crm_cat_other')) : '', x.cancellation_note].filter(Boolean).join('. ') : '';
+}
+const ratesText = () => Object.entries(retreatRates).filter(([c]) => c !== 'INR')
+    .map(([c, r]) => `1 ${FinUtils.symbol(c)} = ${Number(r).toLocaleString('ru-RU', { maximumFractionDigits: 2 })} ₹${retreatRateOwn[c] ? '' : ' (общий курс)'}`).join(', ');
 
 async function loadCardCrmInfo() {
     const el = document.getElementById('cardCrmInfo');
@@ -642,7 +676,7 @@ async function loadCardCrmInfo() {
     }
     const { data: calc } = await Layout.db.rpc('crm_calc_participation', { p_deal: deal.id });
     if (!calc?.ok) return;
-    setTimeout(renderLateHint);
+    setTimeout(() => renderLateHint());
     cardCalc = calc;
     const условия = ['org_fee', 'accommodation', 'meals']
         .map(k => ({ k, term: calc.blocks?.[k]?.term })).filter(x => x.term);
@@ -684,15 +718,7 @@ async function loadCardCrmInfo() {
     const места = d.rooms || [];
     const списокМест = места.length > 1 ? `<div class="text-[11px] opacity-60 mb-0.5">${места.map(m =>
         `${e(m.building || '—')}${m.room ? ' №' + e(String(m.room)) : ''} ${DateUtils.formatShort(DateUtils.parseDate(m.check_in))} — ${DateUtils.formatShort(DateUtils.parseDate(m.check_out))}`).join(' · ')}</div>` : '';
-    // Больше 3 дней до/после ретрита — не ретрит, а визит «Гость без события» (вариант 2, ВГ 01.10)
-    let вынос = '';
-    const днейМежду = (a, b) => Math.round((DateUtils.parseDate(b) - DateUtils.parseDate(a)) / 86400000);
-    const до = Math.max(0, днейМежду(d.check_in, d.retreat_start)), после = Math.max(0, днейМежду(d.retreat_end, d.check_out));
-    if (d.source === 'timeline' && (до > 3 || после > 3)) {
-        const { data: внутренний } = await Layout.db.rpc('retreat_is_internal', { p_retreat: currentRetreat });
-        if (!внутренний) вынос = `<div class="alert alert-warning py-1.5 px-2.5 text-xs mb-1">⚠ Пребывание выходит за ретрит: ${[до > 3 ? `до — ${до} дн.` : '', после > 3 ? `после — ${после} дн.` : ''].filter(Boolean).join(', ')}.
-            Больше 3 дней — это визит «Гость без события»: <a class="link" href="../placement/timeline.html" target="_blank">шахматка</a> → окно проживания → «Разделить», начисление и оплата хвоста — в «Гостях без события»</div>`;
-    }
+    const вынос = await хвостHtml(d);
     if (el) el.innerHTML = `${вынос}
         <div class="bg-base-200/40 rounded-lg px-2.5 py-1.5">
             <div class="flex flex-wrap items-center gap-2 text-[11px] uppercase tracking-wide opacity-50 mb-0.5">
@@ -802,8 +828,7 @@ async function сменитьВалютуРасчёта(cur) {
 
 // О каждом расхождении — предупреждение сверху, со счётом и списком, и кнопка,
 // которая его исправляет (не засчитанные деньги, начисление в другой валюте)
-function renderCardProblems(b) {
-    const el = document.getElementById('cardProblems');
+function renderCardProblems(b, el = document.getElementById('cardProblems')) {
     if (!el) return;
     const все = новаяСистема(b) ? (b.problems || []) : [];
     // Предоплата до курса ретрита — не расхождение, а ожидание (582, ВГ 29.09)
@@ -1087,8 +1112,7 @@ async function loadCardCharges() {
 // после 19 — сутки. Здесь только подсказка по «Уезжает в ~» из шахматки: «Начислить» заполняет
 // обычную форму начисления, «Не брать» — договорённость (fin_stay_agreements), подсказка уходит.
 // Цена суток — проживание участника из CRM ÷ ночей
-async function renderLateHint() {
-    const el = document.getElementById('cardLateHint');
+async function renderLateHint(el = document.getElementById('cardLateHint'), opts = {}) {
     if (!el) return;
     el.innerHTML = '';
     const pid = card.id, ret = currentRetreat;
@@ -1106,16 +1130,18 @@ async function renderLateHint() {
     if (ag || card.id !== pid || currentRetreat !== ret) return;
     const d = cardCalc?.dates;
     const ночей = d?.check_in && d?.check_out ? Math.round((DateUtils.parseDate(d.check_out) - DateUtils.parseDate(d.check_in)) / 864e5) : 0;
-    const жильё = Number(cardCalc?.blocks?.accommodation?.final?.INR) || 0;
+    const вал = opts.cur || 'INR';
+    const жильё = Number(cardCalc?.blocks?.accommodation?.final?.[вал]) || 0;
     const сумма = ночей > 0 && жильё > 0 ? Math.round(k * жильё / ночей) : 0;
     const когда = DateUtils.formatShort(DateUtils.parseDate(m.check_out));
     const описание = `Поздний выезд ${когда} ~${время} (${FinAgreement.lateLabel(k)})`;
     el.innerHTML = `<div class="alert py-2 px-3 text-sm flex flex-wrap items-center gap-2">
-        <span>Уезжает ${e(когда)} в ~${e(время)} — по правилу <b>${e(FinAgreement.lateLabel(k))}</b>${сумма ? ` ≈ ${FinUtils.fmtMoney(сумма, 'INR')}` : ''}</span>
+        <span>Уезжает ${e(когда)} в ~${e(время)} — по правилу <b>${e(FinAgreement.lateLabel(k))}</b>${сумма ? ` ≈ ${FinUtils.fmtMoney(сумма, вал)}` : ''}</span>
         <span class="ml-auto flex gap-1">
             <button type="button" class="btn btn-primary btn-xs" data-late="charge">Начислить</button>
             <button type="button" class="btn btn-ghost btn-xs" data-late="skip">Не брать</button></span></div>`;
     el.querySelector('[data-late="charge"]').onclick = () => {
+        if (opts.charge) { opts.charge({ description: описание, amount: сумма, occurred_on: m.check_out }); return; }
         openCharge({ noRibbon: true });
         const row = document.querySelector('#chargeRows .chg-row');
         if (!row) return;
@@ -1130,7 +1156,7 @@ async function renderLateHint() {
     };
     el.querySelector('[data-late="skip"]').onclick = async () => {
         const c = await FinAgreement.ask({ who: `${card.name} · ${когда}`, what: 'Доплата за поздний выезд',
-            calcText: сумма ? FinUtils.fmtMoney(сумма, 'INR') : FinAgreement.lateLabel(k), valueText: 'не брать' });
+            calcText: сумма ? FinUtils.fmtMoney(сумма, вал) : FinAgreement.lateLabel(k), valueText: 'не брать' });
         if (c === null) return;
         if (await FinAgreement.save(m.id, 'late_fee', сумма || null, 0, c)) el.innerHTML = '';
     };
@@ -1337,6 +1363,7 @@ async function loadCardCompanions() {
 async function openPaymentFor(pid) {
     const pids = Array.isArray(pid) ? pid : [pid];
     if (noEventMode && card.id) { closeCharge(); await FinPay.open([card.id, ...pids.filter(x => x !== card.id)]); return; }
+    if (window.FinRetreat?.активен()) { closeCharge(); await FinRetreat.оплата([card.id, ...pids.filter(x => x !== card.id)]); return; }
     // если у владельца карточки переплата, деньги за спутника можно не брать —
     // сначала зачёт (ВГ, 28.08)
     const мойNet = Number(participants.find(x => x.participant_id === card.id)?.balance?.net) || 0;
@@ -1488,6 +1515,7 @@ async function refreshAfterChange() {
         if (p) { renderCardBlocks(p.balance); renderCardCurrencyBtns(); }
         await Promise.all([loadCardCharges(), loadCardPayments()]);
     }
+    await window.FinRetreat?.обновлено();
 }
 
 // ==================== ФОРМА: НАЧИСЛЕНИЯ ====================
@@ -2422,6 +2450,7 @@ async function updateRowHint(row) {
 
 function openPayment() {
     if (!currentRetreat || !card.id) { Layout.showNotification(t('fin_select_retreat'), 'warning'); return; }
+    if (window.FinRetreat?.активен()) { closeCharge(); FinRetreat.оплата(card.id); return; }
     // гости без события — отдельное окно (ВГ, 28.12): js/pages/fin-pay.js
     if (noEventMode) { closeCharge(); FinPay.open([card.id]); return; }
     // организатор группы стороннего мероприятия — оплата из расчёта группы, то же окно
@@ -3915,7 +3944,7 @@ async function init() {
         const donateBtn = ev.target.closest('[data-donate-advance]');
         if (donateBtn) { openWriteOff(donateBtn.dataset.donateAdvance, 'advance'); return; }
         const compBtn = ev.target.closest('[data-open-participant]');
-        if (compBtn) { openCard(compBtn.dataset.openParticipant); return; }
+        if (compBtn) { openCard(compBtn.dataset.openParticipant, true); return; }
         // внести за спутника, не выходя из карточки (ВГ, 28.08)
         const payForBtn = ev.target.closest('[data-pay-for]');
         if (payForBtn) { openPaymentFor(payForBtn.dataset.payFor); return; }
@@ -4025,10 +4054,17 @@ async function payAnyPerson(pid, name) {
         if (error || !balance) { Layout.handleError(error, 'Участник'); return; }
         participants.push({ participant_id: pid, name, balance, crm_cancelled: false });
     }
+    if (window.FinRetreat?.активен()) { await FinRetreat.оплата(pid); return; }
     await openCard(pid);
     openPayment();
 }
 
-window.FinParticipants = { currentRetreat: () => currentRetreat, list: () => participants, refresh: refreshAfterChange, receipt: () => receipt, finishReceipt, ensureObjectId, reloadRates: loadRetreatRates, rateIsOwn: c => !!retreatRateOwn[c], noEventRetreatId, reload: loadParticipants, openCardById, openPaymentFor, rates: () => retreatRates, reloadGroup: loadOrganizer, openCharge, closeCharge, openPayment, closePayment, addChargeRow, addPayRow, addOtherParticipantRow, syncFromCrm, copySummary, openRecalc, onBaseCurrencyChange, removeChange, removeDonation, addChangeRow, keepAsDonation, openWithdraw, openOtherCurrencyPicker, acceptInOtherCurrency, openRefundAdvance };
+window.FinParticipants = { retreat: () => retreats.find(r => r.id === currentRetreat), retreats: () => retreats, noEvent: () => noEventMode,
+    notes: p => { const x = (p.balance.problems || []).filter(y => !ждётКурса(y));
+        return (x.length ? `<span class="badge badge-warning badge-sm" title="${e(x.map(y => y.message).join('\n'))}">⚠ Долг посчитан не полностью: ${x.length}</span>` : '') + строкаДоговорённости(p, true) + строкаАванса(p); },
+    prepareCard, cardId: () => card.id, payments: () => card.payments || [], charges: () => cardChargesById, addDealNote, reloadNotes: loadDebtorNotes,
+    openCardFull: pid => openCard(pid, true), openWriteOff, openCancelCharge, offset: offsetFromCompanion, settle: сменитьВалютуРасчёта,
+    problems: renderCardProblems, deposit: loadCardDeposit, person: renderCardPerson, lateHint: renderLateHint, tailHtml: хвостHtml, cancelReason, ratesText,
+    currentRetreat: () => currentRetreat, list: () => participants, refresh: refreshAfterChange, receipt: () => receipt, finishReceipt, ensureObjectId, reloadRates: loadRetreatRates, rateIsOwn: c => !!retreatRateOwn[c], noEventRetreatId, reload: loadParticipants, openCardById, openPaymentFor, rates: () => retreatRates, reloadGroup: loadOrganizer, openCharge, closeCharge, openPayment, closePayment, addChargeRow, addPayRow, addOtherParticipantRow, syncFromCrm, copySummary, openRecalc, onBaseCurrencyChange, removeChange, removeDonation, addChangeRow, keepAsDonation, openWithdraw, openOtherCurrencyPicker, acceptInOtherCurrency, openRefundAdvance };
 init();
 })();

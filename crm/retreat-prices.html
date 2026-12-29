@@ -199,6 +199,9 @@ async function loadRefs() {
     services = s.data || [];
     buildings = b.data || [];
     RetreatSelect.fill(document.getElementById('retreatSelect'), retreats, { noneLabel: null });
+    // ?retreat=<id> — ссылка из финансов
+    const заданный = new URLSearchParams(location.search).get('retreat');
+    if (retreats.some(x => x.id === заданный)) { RetreatSelect.setValue(document.getElementById('retreatSelect'), заданный); return; }
     // Дефолт — ретрит с наибольшей активностью в канбане, не ближайший по датам (ТЗ 1.1)
     const { data: активность } = await Layout.db.from('crm_deals')
         .select('retreat_id').in('status', ['lead', 'working', 'invoiced', 'booked', 'checklist', 'ready']);

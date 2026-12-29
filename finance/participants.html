@@ -21,6 +21,9 @@
         body.no-event-mode .col-org-fee, body.no-event-mode .hide-no-event { display: none !important; }
         body:not(.no-event-mode) .only-no-event { display: none !important; }
         body.no-event-mode:not(.gv-debts) .gv-debts-part { display: none !important; }
+        /* наши ретриты: список и окно — js/pages/fin-retreat.js */
+        body.retreat-mode .gv-debts-part { display: none !important; }
+        body:not(.retreat-mode) #retreatList { display: none; }
         /* сводка организатору группы — та же вёрстка, что уходит в PDF */
         #grSummaryBody h2 { font-size: 1.15rem; font-weight: 700; }
         .gr-sum { border-collapse: collapse; width: 100%; }
@@ -85,6 +88,8 @@
 
     <!-- Стороннее мероприятие: платит организатор за всю группу — расчёт, сводка и оплата (ВГ 28.12) -->
     <div id="orgLine" class="hidden mb-4"></div>
+    <!-- Наш ретрит: кому начислить, кто должен, у кого предоплата (ВГ 29.12) -->
+    <div id="retreatList"></div>
     <!-- Панель: поиск по имени + фильтр-чипы + итог долгов/авансов -->
     <div class="flex flex-wrap items-center gap-3 mb-3 gv-debts-part" id="participantsToolbar" style="display:none">
         <input type="search" id="pSearch" class="input input-bordered input-sm w-56"
@@ -505,13 +510,14 @@
 <script src="../js/retreat-select.js?v=2"></script>
 <script src="../js/fin-utils.js?v=29"></script>
 <script src="../js/cash-calc.js?v=4"></script>
-<script src="../js/pages/fin-pay.js?v=3"></script>
-<script src="../js/pages/fin-participants.js?v=105"></script>
+<script src="../js/pages/fin-pay.js?v=4"></script>
+<script src="../js/pages/fin-participants.js?v=106"></script>
 <script src="../js/arrival-time.js?v=3"></script>
 <script src="../js/fin-agreement.js?v=2"></script>
 <script src="../js/fin-bail.js?v=1"></script>
 <script src="../js/meal-group-editor.js?v=4"></script>
-<script src="../js/pages/fin-guests.js?v=37"></script>
+<script src="../js/pages/fin-retreat.js?v=1"></script>
+<script src="../js/pages/fin-guests.js?v=38"></script>
 <script src="../js/pages/fin-group.js?v=41"></script>
 
 </body>
