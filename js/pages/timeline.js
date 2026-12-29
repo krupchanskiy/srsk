@@ -609,9 +609,10 @@ async function loadTimelineData() {
 
                     // Время у места (670) — как у кухни: до 9:00 — с утра, после 14:00 — весь день отъезда
                     // ночной приезд (раньше 6:00) — заезд накануне, номер занят с вечера: вторая половина дня
-                    if (!res.early_checkin && res.arrival_time && !ArrivalTime.isNight(res.arrival_time)
-                        && parseInt(res.arrival_time) < ArrivalTime.BH) startHalf = 0;
-                    if (!res.late_checkout && res.departure_time && parseInt(res.departure_time) >= ArrivalTime.LH) endHalf = 1;
+                    // Время указано — полоса и уборка по нему: галочки значат лишь завтрак/обед в крайний день (ВГ 29.12)
+                    if (res.arrival_time) startHalf = !ArrivalTime.isNight(res.arrival_time)
+                        && parseInt(res.arrival_time) < ArrivalTime.BH ? 0 : 1;
+                    if (res.departure_time) endHalf = parseInt(res.departure_time) >= ArrivalTime.LH ? 1 : 0;
 
                     // Уточняем по фактическому времени из регистрации на ретрит (время у места сильнее)
                     if (res.vaishnava_id && res.retreat_id && !res.arrival_time && !res.departure_time) {
@@ -3479,7 +3480,7 @@ function openResidentModal(guestData, buildingName, roomName) {
     // Даты
     infoHtml += `<div class="flex justify-between py-1 border-b">
         <span class="text-gray-500">${t('timeline_checkin')}:</span>
-        <span class="font-medium">${formatDisplayDate(res.check_in)}${res.early_checkin ? ` (${t('timeline_early')})` : ''}${res.arrival_time ? ` · ${e(ArrivalTime.label(res, 'in'))}` : ''}</span>
+        <span class="font-medium">${formatDisplayDate(res.check_in)}${res.early_checkin ? ` (${e(ArrivalTime.legacyLabel('in').toLowerCase())})` : ''}${res.arrival_time ? ` · ${e(ArrivalTime.label(res, 'in'))}` : ''}</span>
     </div>`;
     // Плейсхолдер для времени приезда (заполняется асинхронно)
     infoHtml += `<div id="residentArrivalTime" class="hidden flex justify-between py-1 border-b">
@@ -3490,7 +3491,7 @@ function openResidentModal(guestData, buildingName, roomName) {
     if (res.check_out) {
         infoHtml += `<div class="flex justify-between py-1 border-b">
             <span class="text-gray-500">${t('timeline_checkout')}:</span>
-            <span class="font-medium">${formatDisplayDate(res.check_out)}${res.late_checkout ? ` (${t('timeline_late')})` : ''}${res.departure_time ? ` · ${e(ArrivalTime.label(res, 'out'))}` : ''}</span>
+            <span class="font-medium">${formatDisplayDate(res.check_out)}${res.late_checkout ? ` (${e(ArrivalTime.legacyLabel('out').toLowerCase())})` : ''}${res.departure_time ? ` · ${e(ArrivalTime.label(res, 'out'))}` : ''}</span>
         </div>`;
     }
     // Номер целиком (724) — одноместное расселение: остальные места номера закрыты

@@ -1,7 +1,8 @@
 // Время у места вместо галочек «ранний заезд / поздний выезд» (миграция 670, ВГ 09.10.2026).
 // «Ожидается в ~» / «Уезжает в ~» — примерно; пусто — как раньше. Пороги прасада: завтрак до 9:00,
 // обед до 14:00. «Оставить» — только к приезду и только когда человек пропускает приём.
-// Старые галочки early_checkin / late_checkout видны, лишь если уже стоят: их можно снять, новых не ставим.
+// Галочки early_checkin / late_checkout видны, лишь если уже стоят (их ставят и окна оплаты): значат завтрак
+// в день заезда / обед в день выезда. Полоса и уборка в шахматке — по времени, без времени — по галочке (ВГ 29.12).
 //
 //   <div data-arrival-time="in"></div>   ArrivalTime.set(el, { time, keep, legacy })
 //   <div data-arrival-time="out"></div>  ArrivalTime.get(el) → { time, keep, legacy }
@@ -25,9 +26,16 @@ const ArrivalTime = (() => {
         return h >= LH ? 'lunch' : h >= BH ? 'breakfast' : null;
     }
 
-    function hintFor(side, t) {
+    const legacyLabel = side => side === 'in'
+        ? tr('arrival_legacy_breakfast', 'Завтрак в день заезда') : tr('departure_legacy_lunch', 'Обед в день выезда');
+
+    // legacy — галочка стоит: кухня считает в этот день и завтрак, и обед, какое бы ни было время
+    function hintFor(side, t, legacy) {
         const h = hour(t);
         if (h === null) return '';
+        if (legacy) return side === 'in'
+            ? tr('arrival_hint_legacy', 'в день заезда считаются завтрак и обед')
+            : tr('departure_hint_legacy', 'в день выезда считаются завтрак и обед');
         if (side === 'in') {
             if (h < NIGHT) return tr('arrival_hint_night', 'приезд ночью — заезд накануне: номер держится с вечера, ночь обычная, в день заезда не ест');
             if (h < BH) return tr('arrival_hint_all', 'успевает на завтрак и обед');
@@ -43,7 +51,6 @@ const ArrivalTime = (() => {
         if (!el) return;
         const side = el.dataset.arrivalTime === 'out' ? 'out' : 'in';
         const label = side === 'in' ? tr('arrival_expected_at', 'Ожидается в ~') : tr('departure_leaves_at', 'Уезжает в ~');
-        const legacyLabel = side === 'in' ? tr('timeline_early_checkin', 'Ранний заезд') : tr('timeline_late_checkout', 'Поздний выезд');
         el.innerHTML = `
             <label class="flex items-center gap-2 py-1 cursor-pointer">
                 <span class="label-text text-sm whitespace-nowrap">${esc(label)}</span>
@@ -55,15 +62,16 @@ const ArrivalTime = (() => {
                 <span class="label-text text-sm" data-at="keepText"></span>
             </label></div>` : ''}
             <div class="${legacy ? '' : 'hidden'}" data-at="legacyRow"><label class="label cursor-pointer justify-start gap-2 py-0.5"
-                   title="${esc(tr('arrival_legacy_hint', 'Старая отметка — считается как раньше. Снимите и укажите время.'))}">
+                   title="${esc(tr('arrival_legacy_note', 'Кухня считает этот приём. Снимите, если питание не нужно. Если время не указано, номер в шахматке занят весь этот день.'))}">
                 <input type="checkbox" class="checkbox checkbox-xs" data-at="legacy"${legacy ? ' checked' : ''}>
-                <span class="label-text text-sm">${esc(legacyLabel)}</span>
+                <span class="label-text text-sm">${esc(legacyLabel(side))}</span>
             </label></div>`;
         el.dataset.legacyShown = legacy ? '1' : '';
         // ночное время уже сохранено — дата заезда уже накануне, при открытии не сдвигаем
         el.dataset.night = side === 'in' && isNight(time) ? '1' : '';
         const input = el.querySelector('[data-at="time"]');
         input.addEventListener('input', () => { if (side === 'in') shiftDate(el); refresh(el); });
+        el.querySelector('[data-at="legacy"]').addEventListener('change', () => refresh(el));
         refresh(el);
     }
 
@@ -87,7 +95,7 @@ const ArrivalTime = (() => {
         const side = el.dataset.arrivalTime === 'out' ? 'out' : 'in';
         const t = el.querySelector('[data-at="time"]')?.value || '';
         const hint = el.querySelector('[data-at="hint"]');
-        hint.textContent = hintFor(side, t);
+        hint.textContent = hintFor(side, t, el.querySelector('[data-at="legacy"]').checked);
         hint.classList.toggle('hidden', !t);
         if (side !== 'in') return;
         const missed = missedOnArrival(t);
@@ -151,5 +159,5 @@ const ArrivalTime = (() => {
         };
     }
 
-    return { BH, LH, NIGHT, isNight, missedOnArrival, meals, set, get, toPlace, fromPlace, label };
+    return { BH, LH, NIGHT, isNight, missedOnArrival, meals, set, get, toPlace, fromPlace, label, legacyLabel };
 })();
