@@ -3261,6 +3261,63 @@ function openResidentFromMap(guestId, event) {
     openResidentModal(guestData, guestData.buildingName, guestData.roomName);
 }
 
+// Всё пребывание в номере: части подряд по continues_from. Части за краем видимого периода — из базы
+async function wholeStay(res) {
+    const COLS = 'id, continues_from, check_in, check_out, status, arrived_at, retreat_id, retreats(name_ru, name_en, name_hi), bookings(name)';
+    const find = async (loaded, column, value) => {
+        const here = periodResidents.find(loaded);
+        if (here) return here;
+        const { data, error } = await Layout.db.from('residents').select(COLS).eq(column, value).neq('status', 'cancelled');
+        if (error) console.error('whole stay:', error);
+        return data?.[0] || null;
+    };
+    const parts = [res];
+    for (let r = res; r.continues_from;) {
+        const id = r.continues_from;
+        const pred = await find(x => x.id === id, 'id', id);
+        if (!pred || pred.check_out !== r.check_in || parts.includes(pred)) break;
+        parts.unshift(pred);
+        r = pred;
+    }
+    for (let r = res; r.check_out;) {
+        const id = r.id;
+        const next = await find(x => x.continues_from === id && x.status !== 'cancelled', 'continues_from', id);
+        if (!next || next.check_in !== r.check_out || parts.includes(next)) break;
+        parts.push(next);
+        r = next;
+    }
+    return parts;
+}
+
+async function renderWholeStay(res) {
+    const parts = await wholeStay(res);
+    const box = document.getElementById('residentWholeStay');
+    // Окно уже закрыли или открыли другого человека
+    if (!box || parts.length < 2 || currentResident?.rawData?.id !== res.id) return;
+    const first = parts[0], last = parts[parts.length - 1];
+    const status = last.status === 'checked_out' ? t('timeline_checked_out')
+        : first.arrived_at ? tf('stay_status_staying', 'Проживает') : t('timeline_booking');
+    const range = (a, b) => `${DateUtils.formatShort(a)} – ${b ? DateUtils.formatShort(b) : '—'}`;
+    const partName = p => p.retreat_id
+        ? (Layout.getName(allRetreats.find(r => r.id === p.retreat_id) || p.retreats || {}) || p.bookings?.name || '')
+        : tf('timeline_guest_no_event', 'гость без события');
+    box.innerHTML = `<div class="rounded-lg border border-gray-300 p-3 my-2">
+        <div class="flex justify-between gap-2 font-semibold">
+            <span>${e(tf('timeline_whole_stay', 'Всё пребывание'))}: ${range(first.check_in, last.check_out)}</span>
+            <span>${e(status)}</span>
+        </div>
+        <div class="flex flex-col gap-1 mt-2">${parts.map(p => {
+            const text = `<span class="whitespace-nowrap">${range(p.check_in, p.check_out)}</span><span class="text-left">${e(partName(p))}</span>`;
+            const cls = 'flex gap-3 rounded px-2 py-1 text-sm';
+            return p.id === res.id ? `<div class="${cls} bg-gray-200 font-medium" aria-current="true">${text}</div>`
+                : guestsMap.has(p.id) ? `<button type="button" class="${cls} link" data-action="open-stay-part" data-id="${p.id}">${text}</button>`
+                : `<div class="${cls}">${text}</div>`;
+        }).join('')}</div>
+        <div class="text-xs text-gray-600 mt-2">${e(tf('timeline_whole_stay_hint', 'Ниже — данные выделенного периода. Нажмите на другой, чтобы открыть его. «Выселить» и «Отменить выселение» действуют на всё пребывание.'))}</div>
+    </div>`;
+    box.querySelectorAll('[data-action="open-stay-part"]').forEach(b => b.addEventListener('click', () => openResidentFromMap(b.dataset.id)));
+}
+
 // Открыть модалку резидента
 function openResidentModal(guestData, buildingName, roomName) {
     currentResident = guestData;
@@ -3289,6 +3346,8 @@ function openResidentModal(guestData, buildingName, roomName) {
         <span class="text-gray-500">${t('timeline_guest')}:</span>
         <span class="font-medium">${nameLink}</span>
     </div>`;
+    // Одно пребывание из частей «сам» / мероприятие (844, 883) — общие даты и периоды (ВГ 30.12)
+    infoHtml += '<div id="residentWholeStay"></div>';
     // Дети без кровати — «+1» к этому месту (мигр. 650)
     infoHtml += '<div id="residentKids"></div>';
 
@@ -3384,25 +3443,6 @@ function openResidentModal(guestData, buildingName, roomName) {
         infoHtml += `<div class="flex flex-wrap gap-x-4 gap-y-1 text-sm my-2">
             ${box('form3_skip_arrival', 'timeline_form3_skip_arrival', 'Не подавать прибытие в Form III')}
             ${box('form3_skip_checkout', 'timeline_form3_skip_checkout', 'Не выписывать в Form III')}</div>`;
-    }
-
-    // Две части одной полосы (844): у первой — когда и до какого числа гостем, у продолжения — до какой даты группа
-    {
-        const { cont, pred } = stayPartners(res);
-        // Ранний приезд (883): первая часть — гость без события, продолжение — группа
-        const partName = p => p.retreat_id
-            ? (Layout.getName(allRetreats.find(r => r.id === p.retreat_id) || {}) || p.bookings?.name || '')
-            : tf('timeline_guest_no_event', 'гость без события');
-        const line = cont
-            ? (cont.retreat_id
-                ? tf('timeline_early_info', 'С {date} — {name}, выезд {out}').replace('{name}', partName(cont))
-                : tf('timeline_extended_info', 'С {date} — гость без события, выезд {out}'))
-                .replace('{date}', DateUtils.formatShort(cont.check_in)).replace('{out}', cont.check_out ? DateUtils.formatShort(cont.check_out) : '—')
-            : pred
-                ? tf('timeline_extended_from', 'До {date} — {name}').replace('{date}', DateUtils.formatShort(pred.check_out))
-                    .replace('{name}', partName(pred))
-                : '';
-        if (line) infoHtml += `<div class="alert alert-info py-2 px-3 my-2 text-sm">${Layout.escapeHtml(line)}</div>`;
     }
 
     // Проживание по внутреннему ретриту заходит на начало следующего внутреннего (летние
@@ -3596,6 +3636,7 @@ function openResidentModal(guestData, buildingName, roomName) {
     }
 
     document.getElementById('residentInfo').innerHTML = infoHtml;
+    renderWholeStay(res);
     renderKidsRow();
     renderPayGroup();
     loadResidentHistory(res);
@@ -3991,7 +4032,7 @@ async function checkoutResident() {
     if (!currentResident) return;
     if (!canEditTimeline()) return;
 
-    // Полоса из двух частей (844): выселяем продолжение, первую часть закрываем следом
+    // Полоса из двух частей (844): выселяем продолжение, первую часть закрывает база (1017)
     const { cont, pred } = stayPartners(currentResident.rawData);
     const res = cont || currentResident.rawData;
     const firstPart = cont ? currentResident.rawData : pred;
@@ -4073,10 +4114,6 @@ async function checkoutResident() {
         alert(Layout.t('error') + ': ' + error.message);
         return;
     }
-    if (firstPart && firstPart.status !== 'checked_out') {
-        const { error: pErr } = await Layout.db.from('residents').update({ status: 'checked_out' }).eq('id', firstPart.id);
-        if (pErr) Layout.handleError(pErr, t('timeline_checkout_action'));
-    }
 
     // Выселить вместе: та же дата, время и «куда едет» (ВГ 03.12); своё время, «куда едет»
     // и обед в день выезда у каждого остаются (ВГ 29.12)
@@ -4085,12 +4122,7 @@ async function checkoutResident() {
         if (!mateOwnTime(m, res)) mUpd.departure_time = dep.time;
         if (nextDest !== undefined && askDestination(m) && !mateOwnDest(m, res)) mUpd.next_destination = nextDest;
         const { error: mErr } = await Layout.db.from('residents').update(mUpd).eq('id', m.id);
-        if (mErr) { Layout.handleError(mErr, selfSeatName(m)); continue; }
-        const mPred = stayPartners(m).pred;
-        if (mPred && mPred.status !== 'checked_out') {
-            const { error: pErr } = await Layout.db.from('residents').update({ status: 'checked_out' }).eq('id', mPred.id);
-            if (pErr) Layout.handleError(pErr, selfSeatName(m));
-        }
+        if (mErr) Layout.handleError(mErr, selfSeatName(m));
     }
 
     document.getElementById('residentModal').close();
@@ -4118,6 +4150,9 @@ async function undoArrival() {
 
 async function undoCheckout() {
     if (!currentResident || !canEditTimeline()) return;
+    // Пребывание из двух частей: возвращаем продолжение, первую часть вернёт база (1017)
+    const cont = stayPartners(currentResident.rawData).cont;
+    if (cont && guestsMap.has(cont.id)) currentResident = guestsMap.get(cont.id);
     const res = currentResident.rawData;
     const today = DateUtils.todayAshramISO();
     const past = res.check_out && res.check_out < today;
