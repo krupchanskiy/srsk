@@ -396,14 +396,16 @@
 <dialog id="withdrawModal" class="modal">
     <div class="modal-box max-w-sm">
         <h3 class="font-bold text-lg mb-2" data-i18n="fin_withdraw">Отказ от участия</h3>
-        <div class="text-sm opacity-70 mb-3" data-i18n="fin_withdraw_info">Отменит все активные начисления (Оргвзнос/Проживание/Питание) и переведёт сделку в CRM в статус «Отменён», если она есть.</div>
+        <div id="withdrawWho" class="font-medium mb-3"></div>
+        <div id="withdrawInfo" class="text-sm mb-3"></div>
+        <div id="withdrawPlace" class="mb-3"></div>
         <form id="withdrawForm">
             <div class="form-control mb-2">
                 <label class="label py-0"><span class="label-text" data-i18n="fin_withdraw_comment">Комментарий (необязательно)</span></label>
                 <textarea id="withdrawComment" class="textarea textarea-bordered textarea-sm" rows="2"></textarea>
             </div>
             <div class="modal-action">
-                <button type="button" class="btn" onclick="document.getElementById('withdrawModal').close()" data-i18n="cancel">Отмена</button>
+                <button type="button" id="withdrawBack" class="btn" onclick="document.getElementById('withdrawModal').close()">Назад</button>
                 <button type="submit" class="btn btn-error" data-i18n="fin_withdraw_confirm">Подтвердить отказ</button>
             </div>
         </form>
@@ -475,14 +477,15 @@
 <script src="../js/fin-utils.js?v=29"></script>
 <script src="../js/cash-calc.js?v=4"></script>
 <script src="../js/pages/fin-pay.js?v=4"></script>
-<script src="../js/pages/fin-participants.js?v=107"></script>
+<script src="../js/pages/fin-participants.js?v=108"></script>
+<script src="../js/house-guard.js?v=5"></script>
 <script src="../js/arrival-time.js?v=4"></script>
 <script src="../js/fin-agreement.js?v=2"></script>
-<script src="../js/fin-bail.js?v=1"></script>
+<script src="../js/fin-bail.js?v=2"></script>
 <script src="../js/meal-group-editor.js?v=4"></script>
-<script src="../js/pages/fin-retreat.js?v=4"></script>
-<script src="../js/pages/fin-guests.js?v=39"></script>
-<script src="../js/pages/fin-group.js?v=41"></script>
+<script src="../js/pages/fin-retreat.js?v=5"></script>
+<script src="../js/pages/fin-guests.js?v=40"></script>
+<script src="../js/pages/fin-group.js?v=42"></script>
 
 </body>
 </html>

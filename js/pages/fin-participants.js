@@ -3544,6 +3544,14 @@ function chек_set(el, детали, итог, опорная) {
 }
 
 // ==================== ФОРМА: ВОЗВРАТ ====================
+// Окна возврата показывают гостю — остатков касс в списке счетов нет (ВГ 29.12.2026).
+// Сначала счета в нужной валюте; другие валюты — отдельной группой, только если их можно
+function счетаВозврата(cur, другие = false, выбран = null) {
+    const l = FinUtils.refs.accounts.filter(a => a.is_active).sort((a, b) => (b.kind === 'real') - (a.kind === 'real'));
+    const opt = a => `<option value="${a.account_id}" data-currency="${e(a.currency_code)}" ${a.account_id === выбран ? 'selected' : ''}>${e(a.name)}</option>`;
+    const свои = l.filter(a => a.currency_code === cur).map(opt).join(''), чужие = l.filter(a => a.currency_code !== cur).map(opt).join('');
+    return !другие || !чужие ? свои : `<optgroup label="${e(FinUtils.symbol(cur))}">${свои}</optgroup><optgroup label="${e(наЯзыке('Другая валюта, по курсу', 'Other currency, at the rate', 'अन्य मुद्रा, दर के अनुसार'))}">${чужие}</optgroup>`;
+}
 function openRefund(postingId) {
     const p = card.payments.find(x => x.posting_id === postingId);
     if (!p) return;
@@ -3558,7 +3566,7 @@ function openRefund(postingId) {
     amountEl.max = p.available_to_refund;
     document.getElementById('refundDate').value = FinUtils.todayISO();
     document.getElementById('refundAccount').innerHTML =
-        FinUtils.accountOptions(undefined, a => a.currency_code === p.currency_code);
+        счетаВозврата(p.currency_code);
     document.getElementById('refundReason').value = '';
     document.getElementById('refundModal').showModal();
 }
@@ -3579,7 +3587,7 @@ function openRefundAdvance() {
         `${card.name} · ${t('fin_advance')}: ${FinUtils.fmtMoney(аванс, cur)}`;
     const счета = document.getElementById('refundAccount');
     // первыми — счета в валюте аванса: возврат без пересчёта
-    счета.innerHTML = FinUtils.accountOptions(null, null, a => a.currency_code === cur ? 1 : 0);
+    счета.innerHTML = счетаВозврата(cur, true);
     document.getElementById('refundDate').value = FinUtils.todayISO();
     document.getElementById('refundReason').value = '';
     подставитьСуммуВозврата(аванс, cur);
@@ -3849,10 +3857,47 @@ async function submitCancelCharge(ev) {
 // Факт узнали не из CRM (там сделка ещё активна), а напрямую в финансах —
 // отменяем все активные начисления и толкаем статус в CRM, чтобы менеджеры
 // увидели без ручной синхронизации (ВГ, 07.09)
-function openWithdraw() {
+const наЯзыке = (ru, en, hi) => ({ en, hi })[Layout.currentLang] || ru;
+// Места, которые отказ освобождает: ещё не заехал. Заехавшего выселяют в шахматке
+let местаОтказа = [];
+async function openWithdraw() {
     if (!card.id) return;
+    const чей = card.id;
+    const { data, error } = await Layout.db.from('residents')
+        .select('id, check_in, check_out, arrived_at, status, notes, rooms(number, buildings(name_ru, name_en, name_hi))')
+        .eq('vaishnava_id', чей).eq('retreat_id', currentRetreat).eq('status', 'confirmed').order('check_in');
+    if (error) { Layout.handleError(error, 'Отказ от участия'); return; }
+    if (card.id !== чей) return;
+    const можно = window.hasPermission?.('edit_timeline');
+    местаОтказа = можно ? data.filter(x => !x.arrived_at) : [];
+    const где = x => `${x.rooms ? `${Layout.getName(x.rooms.buildings || {})} №${x.rooms.number}` : наЯзыке('Живёт самостоятельно', 'Stays elsewhere', 'अन्यत्र ठहरे हैं')}, ${DateUtils.formatRange(x.check_in, x.check_out)}`;
+    const остаются = data.filter(x => !местаОтказа.includes(x));
+    document.getElementById('withdrawWho').textContent = `${card.name}, ${card.retreatName}`;
+    document.getElementById('withdrawInfo').textContent = наЯзыке(
+        'Начисления за оргвзнос, проживание, питание и дополнительное отменятся. Сделка в CRM станет «Отменён». Уже внесённые деньги останутся предоплатой: их можно вернуть или перенести на другой ретрит.',
+        'Charges for the org fee, accommodation, meals and extras will be cancelled. The CRM deal becomes "Cancelled". Money already paid stays as prepayment: it can be refunded or moved to another retreat.',
+        'पंजीकरण, आवास, भोजन और अतिरिक्त शुल्क रद्द हो जाएँगे। CRM में सौदा "रद्द" हो जाएगा। जमा राशि अग्रिम के रूप में रहेगी: उसे लौटाया या दूसरे रिट्रीट में डाला जा सकता है।');
+    document.getElementById('withdrawBack').textContent = наЯзыке('Назад', 'Back', 'वापस');
+    document.getElementById('withdrawPlace').innerHTML = (местаОтказа.length ? `<label class="flex items-start gap-3 rounded-xl bg-base-200 p-3 cursor-pointer">
+            <input type="checkbox" id="withdrawFree" class="checkbox mt-0.5" checked>
+            <span><b>${e(наЯзыке('Освободить место в шахматке', 'Free the place in the timeline', 'टाइमलाइन में जगह खाली करें'))}</b>${местаОтказа.map(x => `<span class="block text-sm">${e(где(x))}</span>`).join('')}</span></label>` : '')
+        + (остаются.length ? `<div class="rounded-xl bg-amber-50 text-amber-900 p-3 mt-2 text-sm">⚠ ${e(можно
+            ? наЯзыке('Уже заехал, место останется занятым. Выезд отметьте в шахматке:', 'Already checked in, the place stays taken. Check out in the timeline:', 'पहले से आ चुके हैं, जगह भरी रहेगी। प्रस्थान टाइमलाइन में दर्ज करें:')
+            : наЯзыке('Место останется занятым, освободить его может тот, кто ведёт шахматку:', 'The place stays taken; someone with timeline access can free it:', 'जगह भरी रहेगी; इसे टाइमलाइन संभालने वाला खाली कर सकता है:'))}${остаются.map(x => `<span class="block">${e(где(x))}</span>`).join('')}</div>` : '');
     document.getElementById('withdrawComment').value = '';
     document.getElementById('withdrawModal').showModal();
+}
+
+// Место → «отменено», как у «Не приехал»: строка остаётся в истории, номер свободен
+async function освободитьМеста(причина) {
+    const занято = [];
+    for (const x of местаОтказа) {
+        const { data, error } = await Layout.db.from('residents')
+            .update({ status: 'cancelled', notes: [x.notes, `${причина} ${DateUtils.toISO(new Date()).split('-').reverse().join('.')}`].filter(Boolean).join('\n') })
+            .eq('id', x.id).eq('status', 'confirmed').is('arrived_at', null).select('id');
+        if (error || !data?.length) занято.push(x);
+    }
+    return занято.length === 0;
 }
 
 async function submitWithdraw(ev) {
@@ -3880,8 +3925,12 @@ async function submitWithdraw(ev) {
         if (error) Layout.showNotification(`${t('fin_withdraw_crm_failed')}: ${error.message}`, 'warning');
     }
 
+    const освободить = !!document.getElementById('withdrawFree')?.checked;
+    const свободно = !освободить || await освободитьМеста(причина);
+
     document.getElementById('withdrawModal').close();
-    Layout.showNotification(t('fin_withdrawn_success'), 'success');
+    Layout.showNotification(t('fin_withdrawn_success') + (освободить && свободно ? `. ${наЯзыке('Место свободно', 'The place is free', 'जगह खाली है')}` : ''), 'success');
+    if (!свободно) Layout.showNotification(наЯзыке('Место освободить не удалось: снимите его в шахматке', 'Could not free the place: remove it in the timeline', 'जगह खाली नहीं हो सकी: टाइमलाइन में हटाएँ'), 'warning');
     await refreshAfterChange();
     loadCardCrmInfo();
 }
@@ -4064,7 +4113,7 @@ window.FinParticipants = { retreat: () => retreats.find(r => r.id === currentRet
         return (x.length ? `<span class="badge badge-warning badge-sm" title="${e(x.map(y => y.message).join('\n'))}">⚠ Долг посчитан не полностью: ${x.length}</span>` : '') + строкаДоговорённости(p, true) + строкаАванса(p); },
     prepareCard, cardId: () => card.id, payments: () => card.payments || [], charges: () => cardChargesById, addDealNote, reloadNotes: loadDebtorNotes,
     openCardFull: pid => openCard(pid, true), openWriteOff, openCancelCharge, offset: offsetFromCompanion, settle: сменитьВалютуРасчёта,
-    problems: renderCardProblems, deposit: loadCardDeposit, person: renderCardPerson, lateHint: renderLateHint, tailHtml: хвостHtml, cancelReason, ratesText,
+    problems: renderCardProblems, deposit: loadCardDeposit, person: renderCardPerson, lateHint: renderLateHint, tailHtml: хвостHtml, cancelReason, ratesText, refundAccounts: счетаВозврата,
     currentRetreat: () => currentRetreat, list: () => participants, refresh: refreshAfterChange, receipt: () => receipt, finishReceipt, ensureObjectId, reloadRates: loadRetreatRates, rateIsOwn: c => !!retreatRateOwn[c], noEventRetreatId, reload: loadParticipants, openCardById, openPaymentFor, rates: () => retreatRates, reloadGroup: loadOrganizer, openCharge, closeCharge, openPayment, closePayment, addChargeRow, addPayRow, addOtherParticipantRow, syncFromCrm, copySummary, openRecalc, onBaseCurrencyChange, removeChange, removeDonation, addChangeRow, keepAsDonation, openWithdraw, openOtherCurrencyPicker, acceptInOtherCurrency, openRefundAdvance };
 init();
 })();

@@ -92,7 +92,7 @@ const FinBail = (() => {
         document.getElementById('fbBody').innerHTML =
             поле('fbAmount', `Сумма (держим ${money(held, cur)})`, `<input type="number" id="fbAmount" class="input input-bordered input-sm" min="0" max="${max}" step="1" value="${max}">`) +
             (mode === 'retain' ? поле('fbWhy', 'За что удерживаем', '<input type="text" id="fbWhy" class="input input-bordered input-sm" placeholder="например: разбитая посуда на кухне">') : '') +
-            (mode === 'return' ? поле('fbAcc', 'С какого счёта выдали', `<select id="fbAcc" class="select select-bordered select-sm">${FinUtils.accountOptions(bail?.account_id, a => a.currency_code === cur)}</select>`)
+            (mode === 'return' ? поле('fbAcc', 'С какого счёта выдали', `<select id="fbAcc" class="select select-bordered select-sm">${FinParticipants.refundAccounts(cur, false, bail?.account_id)}</select>`)
                 + поле('fbDate', 'Дата', `<input type="date" id="fbDate" class="input input-bordered input-sm" value="${FinUtils.todayISO()}">`)
                 + поле('fbCmt', 'Комментарий', '<input type="text" id="fbCmt" class="input input-bordered input-sm" placeholder="кому, как">') : '');
         const ok = document.getElementById('fbOk');

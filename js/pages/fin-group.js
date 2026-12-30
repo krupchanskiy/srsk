@@ -755,18 +755,20 @@ function питаниеHtml() {
 }
 function ценыHtml() {
     const в = общееВремя(), естьНомера = lines.some(l => l.place?.room_id);
+    const номера = new Set([...отдельные('r2'), ...отдельные('r4')].map(ключКомнаты)).size;
+    const еда = режим === 'self' ? 0 : new Set([...отдельные('b'), ...отдельные('l')].filter(считаемЕду)).size, кровати = отдельные('bed').length;
+    // видно и в свёрнутом блоке: у кого-то цена не общая (ВГ 29.12.2026)
+    const отдельно = номера || еда || кровати ? `<div class="text-sm mt-2 flex flex-wrap items-center gap-x-2"><span><span>Цена поставлена отдельно:</span> ${[номера ? `<span>номеров</span> ${номера}` : '', кровати ? `<span>доп. кроватей</span> ${кровати}` : '', еда ? `<span>питание</span> ${еда}` : ''].filter(Boolean).join(', ')}. <span>Общая их не меняет.</span></span>${ссылка('allPrice', 'Поставить общую всем')}</div>` : '';
     if (!ui.price) return блок(I.home, 'Цены и питание', ссылка('price', 'Изменить'), `<div class="text-base-content/80 mt-1">${[
         общие.r2 && ЦЕНЫ.r2.чьи().length ? `<span>2-местный</span> ${м(общие.r2)}` : '', общие.r4 && ЦЕНЫ.r4.чьи().length ? `<span>4-местный</span> ${м(общие.r4)}` : '',
         ...(режим === 'self' ? ['<span>питаются сами</span>'] : [`<span>завтрак</span> ${м(общие.b)}`, `<span>обед</span> ${м(общие.l)}`]), режим === 'request' ? '<span>питание по заявке</span>' : '',
-        в.arr ? `<span>приезд</span> ${в.arr}` : '', в.dep ? `<span>выезд</span> ${в.dep}` : ''].filter(Boolean).join(', ')}</div>`);
+        в.arr ? `<span>приезд</span> ${в.arr}` : '', в.dep ? `<span>выезд</span> ${в.dep}` : ''].filter(Boolean).join(', ')}</div>${отдельно}`);
     const ц = (k, т) => поле(т, число(`data-k="pr" data-p="${k}"`, общие[k], 'w-full text-lg font-semibold'));
-    const номера = new Set([...отдельные('r2'), ...отдельные('r4')].map(ключКомнаты)).size;
-    const еда = режим === 'self' ? 0 : new Set([...отдельные('b'), ...отдельные('l')].filter(считаемЕду)).size, кровати = отдельные('bed').length;
     const r2 = ЦЕНЫ.r2.чьи().length, r4 = ЦЕНЫ.r4.чьи().length;
     const курсы = FinParticipants.rates(), валюты = FinUtils.refs.currencies.filter(c => c.is_active !== false && c.code !== 'INR');
     return блок(I.home, 'Цены и питание', ссылка('price', 'Свернуть'), `
         <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 mt-3 items-end">${естьНомера ? (r2 || !r4 ? ц('r2', '2-местный, ₹ в сутки') : '') + (r4 ? ц('r4', '4-местный, ₹ в сутки') : '') + ц('bed', 'Доп. кровать, ₹ в сутки') : ''}${режим === 'self' ? '' : ц('b', 'Завтрак, ₹') + ц('l', 'Обед, ₹')}</div>
-        ${номера || еда || кровати ? `<div class="text-sm mt-2 flex flex-wrap items-center gap-x-2"><span><span>Цена поставлена отдельно:</span> ${[номера ? `<span>номеров</span> ${номера}` : '', кровати ? `<span>доп. кроватей</span> ${кровати}` : '', еда ? `<span>питание</span> ${еда}` : ''].filter(Boolean).join(', ')}. <span>Общая их не меняет.</span></span>${ссылка('allPrice', 'Поставить общую всем')}</div>` : ''}
+        ${отдельно}
         ${в.заезд ? `<div class="flex flex-wrap items-end gap-3 mt-4">${поле(`<span>Приезд</span> ${дата(в.заезд)}`, время('data-k="arrAll"', в.arr))}${в.выезд ? поле(`<span>Выезд</span> ${дата(в.выезд)}`, время('data-k="depAll"', в.dep)) : ''}
         <label class="flex items-center gap-2 min-h-11 cursor-pointer"><input type="checkbox" class="checkbox" data-k="noLate" ${безПозднего ? 'checked' : ''}><span>Не брать за выезд до 19:00</span></label></div>
         <div class="text-sm text-base-content/70 mt-1"><span>Время общее для тех, кто приезжает и уезжает в эти дни.</span>${в.свои ? ` <span>Своё время:</span> ${чел(в.свои)}, <span>общее его не меняет.</span>` : ''}</div>` : ''}
@@ -1151,7 +1153,6 @@ async function summaryData() {
         типы.set(k, t);
     }
     const s = итоги();
-    const цена = k => { const v = new Set(группа.filter(l => расчёт(l)[k === 'b' ? 'завтраков' : 'обедов']).map(l => k === 'b' ? l.bPrice : l.lPrice)); return v.size === 1 ? [...v][0] : null; };
     // гости по номерам — все места события, с пометками «платит сам» и «не начисляем»
     const комнаты = [];
     for (const l of lines) {
@@ -1171,7 +1172,7 @@ async function summaryData() {
     const перенесено = round2(авансИтого() - авансНаСобытии());
     const перенесеноВал = cur === 'INR' ? перенесено : rate ? round2(перенесено / rate) : 0;
     return { типы: [...типы.values()].sort((a, b) => (a.cap ?? 99) - (b.cap ?? 99)), s, всего: round2(s.проживание + s.питание + s.доп),
-             ценаЗ: цена('b'), ценаО: цена('l'), пропуски: пропуски(группа), поДням: приёмыПоДням(группа), комнаты,
+             пропуски: пропуски(группа), поДням: приёмыПоДням(группа), комнаты,
              исключены: lines.filter(l => !l.included), сам: сами(),
              bal, cur, rate, начислено: сум('charged'), оплачено: Math.max(round2(сум('charged') - (Number(bal?.net) || 0) - перенесеноВал), 0),
              остаток: Number(bal?.net) || 0, аванс: авансИтого(), авансНаСобытии: авансНаСобытии(), цены: prices(), залог };
@@ -1361,8 +1362,8 @@ function summaryHtml(d) {
             <tr class="sub"><td>${T.total}</td><td></td><td></td><td></td><td ${R}>${деньги(d.s.проживание)}</td></tr></table>` : ''}
         ${d.s.завтраков || d.s.обедов ? `<h3>${T.meals}</h3><table class="t">
             <tr><th></th><th ${R}>${T.count}</th><th ${R}>${T.price}</th><th ${R}>${T.amount}</th></tr>
-            ${d.s.завтраков ? `<tr><td>${T.breakfasts}</td><td ${R}>${d.s.завтраков}</td><td ${R}>${d.ценаЗ != null ? деньги(d.ценаЗ) : ''}</td><td ${R}>${деньги(round2(сумПриёма('b')))}</td></tr>` : ''}
-            ${d.s.обедов ? `<tr><td>${T.lunches}</td><td ${R}>${d.s.обедов}</td><td ${R}>${d.ценаО != null ? деньги(d.ценаО) : ''}</td><td ${R}>${деньги(round2(сумПриёма('l')))}</td></tr>` : ''}
+            ${поЦенам('b').map(x => `<tr><td>${T.breakfasts}</td><td ${R}>${x.n}</td><td ${R}>${деньги(x.p)}</td><td ${R}>${деньги(round2(x.n * x.p))}</td></tr>`).join('')}
+            ${поЦенам('l').map(x => `<tr><td>${T.lunches}</td><td ${R}>${x.n}</td><td ${R}>${деньги(x.p)}</td><td ${R}>${деньги(round2(x.n * x.p))}</td></tr>`).join('')}
             <tr class="sub"><td>${T.total}</td><td></td><td></td><td ${R}>${деньги(d.s.питание)}</td></tr></table>
             ${d.пропуски.length ? `<div class="small mute">${d.пропуски.map(x => `${дата(x.d)} — ${пр(x)}`).join('; ')}</div>` : ''}
             ${d.поДням.length && !однаЗаписьПитания() ? `<h3>${T.mealsDaily}</h3><table class="t narrow">
@@ -1485,8 +1486,15 @@ function подробно(d) {
     return html + (дни.length ? `<div class="small mute">${T.legend}</div>` : '');
 }
 
-// сумма завтраков или обедов по группе
-const сумПриёма = k => lines.filter(вСчётГруппы).reduce((a, l) => { const r = расчёт(l); return a + (k === 'b' ? r.завтраков * l.bPrice : r.обедов * l.lPrice); }, 0);
+// Завтраки или обеды группы, разложенные по ценам: своя цена у части людей видна отдельной строкой (ВГ 29.12.2026)
+function поЦенам(k) {
+    const по = new Map();
+    for (const l of lines.filter(вСчётГруппы)) {
+        const n = расчёт(l)[k === 'b' ? 'завтраков' : 'обедов'], p = k === 'b' ? l.bPrice : l.lPrice;
+        if (n) по.set(p, (по.get(p) || 0) + n);
+    }
+    return [...по].map(([p, n]) => ({ p, n })).sort((a, b) => b.n - a.n);
+}
 
 // Те же стили — в окне и при печати: на А4 помещается лист, гости по номерам — следом
 const СТИЛЬ = `.sheet{font:12px/1.4 system-ui,'Noto Sans','Noto Sans Devanagari',sans-serif;color:#111}
@@ -1533,8 +1541,8 @@ function summaryText(d) {
     }
     if (d.s.завтраков || d.s.обедов) {
         out.push('', `${T.meals}:`);
-        if (d.s.завтраков) out.push(`• ${T.breakfasts}: ${d.s.завтраков}${d.ценаЗ != null ? ` × ${деньги(d.ценаЗ)}` : ''} = ${деньги(round2(сумПриёма('b')))}`);
-        if (d.s.обедов) out.push(`• ${T.lunches}: ${d.s.обедов}${d.ценаО != null ? ` × ${деньги(d.ценаО)}` : ''} = ${деньги(round2(сумПриёма('l')))}`);
+        поЦенам('b').forEach(x => out.push(`• ${T.breakfasts}: ${x.n} × ${деньги(x.p)} = ${деньги(round2(x.n * x.p))}`));
+        поЦенам('l').forEach(x => out.push(`• ${T.lunches}: ${x.n} × ${деньги(x.p)} = ${деньги(round2(x.n * x.p))}`));
         d.пропуски.forEach(x => out.push(`  ${дата(x.d)}: ${x.b ? `${T.noB} ${T.people(x.b)}` : ''}${x.b && x.l ? ', ' : ''}${x.l ? `${T.noL} ${T.people(x.l)}` : ''}`));
         if (!однаЗаписьПитания()) {
             out.push('', `${T.mealsDaily}:`);
