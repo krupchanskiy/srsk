@@ -24,6 +24,13 @@
         /* наши ретриты: список и окно — js/pages/fin-retreat.js */
         body.retreat-mode .gv-debts-part { display: none !important; }
         body:not(.retreat-mode) #retreatList { display: none; }
+        /* менять нечего — кнопка бледная: общий стиль отключённую не отличает */
+        #guestChargeModal .fin-foot .btn[disabled] { opacity: .4; }
+        /* «Начислить» на телефоне: кнопки под палец */
+        @media (max-width: 640px) {
+            #guestChargeModal :is(.btn-sm, .btn-xs, .input-sm, .select-sm) { min-height: 2.5rem; }
+            #guestChargeModal .btn-square { min-width: 2.5rem; }
+        }
         /* сводка организатору группы — та же вёрстка, что уходит в PDF */
         #grSummaryBody h2 { font-size: 1.15rem; font-weight: 700; }
         .gr-sum { border-collapse: collapse; width: 100%; }
@@ -443,8 +450,8 @@
         <div class="fin-foot flex flex-wrap items-center gap-3">
             <div id="gcTotal" class="order-first mr-auto w-full md:w-auto"></div>
             <button type="button" id="gcPickerDone" class="btn btn-primary hidden w-full md:w-auto" onclick="FinGuests.collapsePicker()">Готово — к расчёту</button>
-            <button type="button" id="gcOnly" class="btn btn-ghost w-full sm:w-auto sm:flex-1 md:flex-none">Только начислить</button>
-            <button type="button" id="gcSave" class="btn btn-primary order-first sm:order-none w-full sm:w-auto sm:flex-1 md:flex-none">Начислить</button>
+            <button type="button" id="gcOnly" class="btn btn-ghost px-2 sm:px-4 flex-1 md:flex-none">Только начислить</button>
+            <button type="button" id="gcSave" class="btn btn-primary px-2 sm:px-4 flex-1 md:flex-none">Начислить</button>
         </div>
     </div>
     <form method="dialog" class="modal-backdrop"><button>close</button></form>
@@ -484,7 +491,7 @@
 <script src="../js/fin-bail.js?v=2"></script>
 <script src="../js/meal-group-editor.js?v=4"></script>
 <script src="../js/pages/fin-retreat.js?v=5"></script>
-<script src="../js/pages/fin-guests.js?v=40"></script>
+<script src="../js/pages/fin-guests.js?v=41"></script>
 <script src="../js/pages/fin-group.js?v=42"></script>
 
 </body>
