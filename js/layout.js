@@ -123,51 +123,27 @@ const modules = {
         icon: '💰',
         hasLocations: false,
         defaultPage: 'finance/index.html',
-        // меню колонками по смыслу; строкой не разворачиваем и на широком экране — структура видна сразу (ВГ 24.12)
-        menuGroups: {
-            daily:    { ru: 'Каждый день', en: 'Every day', hi: 'रोज़ाना' },
-            payouts:  { ru: 'Выплаты', en: 'Payouts', hi: 'भुगतान' },
-            accounts: { ru: 'Счета', en: 'Accounts', hi: 'खाते' },
-            reports:  { ru: 'Отчёты', en: 'Reports', hi: 'रिपोर्ट' }
-        },
+        // две полосы, как в других разделах (ВГ 31.12.2026)
         menuConfig: [
-            { id: 'fin_main', group: 'daily', items: [
-                { id: 'fin_main', href: 'finance/index.html' }
-            ]},
-            { id: 'fin_dds', group: 'daily', items: [
-                { id: 'fin_dds', href: 'finance/dds.html' }
-            ]},
-            { id: 'fin_inbox', group: 'daily', items: [
-                { id: 'fin_inbox', href: 'finance/inbox.html' }
-            ]},
-            { id: 'fin_participants', group: 'daily', items: [
+            { id: 'fin_daily', items: [
+                { id: 'fin_main', href: 'finance/index.html' },
+                { id: 'fin_dds', href: 'finance/dds.html' },
+                { id: 'fin_inbox', href: 'finance/inbox.html' },
                 { id: 'fin_participants', href: 'finance/participants.html' }
             ]},
-            { id: 'fin_payroll', group: 'payouts', items: [
-                { id: 'fin_payroll', href: 'finance/payroll.html' }
-            ]},
-            { id: 'fin_gate', group: 'payouts', items: [
-                { id: 'fin_gate', href: 'finance/gate.html' }
-            ]},
-            { id: 'fin_sales_fee', group: 'payouts', items: [
+            { id: 'fin_payouts', items: [
+                { id: 'fin_payroll', href: 'finance/payroll.html' },
+                { id: 'fin_gate', href: 'finance/gate.html' },
                 { id: 'fin_sales_fee', href: 'finance/sales-fee.html' }
             ]},
-            { id: 'fin_accounts', group: 'accounts', items: [
-                { id: 'fin_accounts', href: 'finance/accounts.html' }
-            ]},
-            { id: 'fin_reconciliation', group: 'accounts', items: [
-                { id: 'fin_reconciliation', href: 'finance/reconciliation.html' }
-            ]},
-            { id: 'fin_dictionaries', group: 'accounts', items: [
+            { id: 'fin_accounts_group', items: [
+                { id: 'fin_accounts', href: 'finance/accounts.html' },
+                { id: 'fin_reconciliation', href: 'finance/reconciliation.html' },
                 { id: 'fin_dictionaries', href: 'finance/dictionaries.html' }
             ]},
-            { id: 'fin_itogi', group: 'reports', items: [
-                { id: 'fin_itogi', href: 'finance/itogi.html' }
-            ]},
-            { id: 'fin_analytics', group: 'reports', items: [
-                { id: 'fin_analytics', href: 'finance/analytics.html' }
-            ]},
-            { id: 'fin_maintenance', group: 'reports', items: [
+            { id: 'fin_reports', items: [
+                { id: 'fin_itogi', href: 'finance/itogi.html' },
+                { id: 'fin_analytics', href: 'finance/analytics.html' },
                 { id: 'fin_maintenance', href: 'finance/maintenance.html' }
             ]}
         ]
@@ -675,7 +651,7 @@ async function loadTranslations(retried = false) {
     // бампается номер в имени ключа ниже — и кэш сбрасывается сам
     const СУТКИ = 24 * 60 * 60 * 1000;
 
-    const data = await Cache.getOrLoad('translations_v94', async () => {
+    const data = await Cache.getOrLoad('translations_v95', async () => {
         // Одним запросом, а не страницами по тысяче: PostgREST больше тысячи
         // строк за раз не отдаёт, и клиент ходил пять раз подряд, каждый раз
         // ожидая предыдущий ответ — это секунды до первой отрисовки
@@ -706,12 +682,12 @@ async function loadTranslations(retried = false) {
 
     // Проверка на наличие новых переводов (для автоинвалидации устаревшего кэша)
     // Добавляйте сюда ключи новых обязательных переводов
-    const requiredKeys = ['self_accommodation', 'nav_user_management', 'nav_retreat_prasad', 'purchased', 'nav_residents_list', 'nav_prasad', 'timeline_uncovered_title', 'expected_guests', 'timeline_no_retreat', 'fin_split_dept', 'fin_refine', 'fin_refine_spent', 'person_meal_period', 'retreat_report_title', 'retreats_cafe_eligible', 'retreat_report_finance_cafe', 'nav_prices', 'prices_title', 'nav_cost', 'cost_title', 'rental_add_retreat', 'timeline_whole_room', 'nav_data_check', 'nav_form3', 'prasad_mode_whole', 'nav_fin_itogi', 'nav_fin_visas'];
+    const requiredKeys = ['nav_fin_daily', 'self_accommodation', 'nav_user_management', 'nav_retreat_prasad', 'purchased', 'nav_residents_list', 'nav_prasad', 'timeline_uncovered_title', 'expected_guests', 'timeline_no_retreat', 'fin_split_dept', 'fin_refine', 'fin_refine_spent', 'person_meal_period', 'retreat_report_title', 'retreats_cafe_eligible', 'retreat_report_finance_cafe', 'nav_prices', 'prices_title', 'nav_cost', 'cost_title', 'rental_add_retreat', 'timeline_whole_room', 'nav_data_check', 'nav_form3', 'prasad_mode_whole', 'nav_fin_itogi', 'nav_fin_visas'];
     const hasAllKeys = requiredKeys.every(key => data.some(row => row.key === key));
 
     if (!hasAllKeys && !retried) {
         // Кэш устарел, инвалидируем и перезагружаем (только 1 раз)
-        Cache.invalidate('translations_v94');
+        Cache.invalidate('translations_v95');
         return loadTranslations(true);
     }
 
@@ -1113,41 +1089,10 @@ async function refreshPrepaymentsBadge() {
     setMenuBadge('crm_prepayments', count);
 }
 
-// Иконки пунктов меню с группами (Финансы)
-const GROUP_MENU_ICONS = {
-    fin_main: 'M2.25 12l8.954-8.955c.44-.439 1.152-.439 1.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75',
-    fin_dds: 'M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5',
-    fin_inbox: 'M3 13.5h3.9a2.25 2.25 0 012 1.24l.2.52a2.25 2.25 0 002 1.24h1.8a2.25 2.25 0 002-1.24l.2-.52a2.25 2.25 0 012-1.24H21M3 13.5V18a2.25 2.25 0 002.25 2.25h13.5A2.25 2.25 0 0021 18v-4.5M3 13.5l2.7-7.9A2.25 2.25 0 017.8 4h8.4a2.25 2.25 0 012.1 1.6L21 13.5',
-    fin_participants: 'M15 19.13a9.38 9.38 0 002.63.37 9.34 9.34 0 004.12-.95 4.13 4.13 0 00-7.53-2.49M15 19.13v-.01c0-1.11-.29-2.16-.79-3.07M15 19.13v.1A12.32 12.32 0 018.62 21c-2.33 0-4.51-.65-6.37-1.77v-.1a6.38 6.38 0 0111.96-3.08M12 6.38a3.38 3.38 0 11-6.75 0 3.38 3.38 0 016.75 0zm8.25 2.25a2.63 2.63 0 11-5.25 0 2.63 2.63 0 015.25 0z',
-    fin_payroll: 'M2.25 6.75h19.5v10.5H2.25V6.75zM14.25 12a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0zM5.25 12h.01M18.75 12h.01',
-    fin_gate: 'M9 12h6m-6 4h6M9 4.5H6.75A2.25 2.25 0 004.5 6.75v12A2.25 2.25 0 006.75 21h10.5a2.25 2.25 0 002.25-2.25v-12a2.25 2.25 0 00-2.25-2.25H15M9 4.5A1.5 1.5 0 0110.5 3h3A1.5 1.5 0 0115 4.5v1.5H9V4.5z',
-    fin_sales_fee: 'M19 5L5 19M9 6.75a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0zM19.5 17.25a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0z',
-    fin_accounts: 'M12 3L3 8.25h18L12 3zM4.5 20.25h15M6 11.25v6M10 11.25v6M14 11.25v6M18 11.25v6',
-    fin_reconciliation: 'M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z',
-    fin_dictionaries: 'M12 6.04A8.97 8.97 0 006 3.75c-1.05 0-2.06.18-3 .51v14.25A8.99 8.99 0 016 18c2.3 0 4.41.87 6 2.29m0-14.25a8.97 8.97 0 016-2.29c1.05 0 2.06.18 3 .51v14.25A8.99 8.99 0 0018 18a8.97 8.97 0 00-6 2.29m0-14.25v14.25',
-    fin_itogi: 'M9 7h6M9 11h6M9 15h3M5.25 3h13.5v18l-2.25-1.5L14.25 21 12 19.5 9.75 21 7.5 19.5 5.25 21V3z',
-    fin_analytics: 'M4 20.25V13.5h3.5v6.75M10.25 20.25V8.25h3.5v12M16.5 20.25V3.75H20v16.5M3 20.25h18',
-    fin_maintenance: 'M3.75 13.5L14.25 2.25 12 10.5h8.25L9.75 21.75 12 13.5H3.75z'
-};
-
 function buildMobileMenu() {
     const nav = $('#mobileNav');
     if (!nav) return;
     const menuConfig = getMenuConfig();
-
-    const groups = modules[currentModule]?.menuGroups;
-    nav.classList.toggle('nav-groups', !!groups);
-    if (groups) {
-        nav.innerHTML = Object.entries(groups).map(([key, title]) => {
-            const menus = menuConfig.filter(m => m.group === key);
-            if (!menus.length) return '';   // нет прав ни на один пункт
-            return `<section class="nav-group" aria-labelledby="navGroup_${key}">
-                <h2 class="nav-group-title" id="navGroup_${key}">${title[currentLang] || title.ru}</h2>
-                ${menus.map(({ id, items }) => `<a href="${adjustHref(items[0].href)}" class="nav-group-link ${id === currentPage.menuId ? 'active' : ''}" ${id === currentPage.menuId ? 'aria-current="page"' : ''}><svg class="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke-width="1.7" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="${GROUP_MENU_ICONS[id]}"/></svg>${t('nav_' + id)}</a>`).join('')}
-            </section>`;
-        }).join('');
-        return;
-    }
 
     nav.innerHTML = menuConfig.map(({ id, items }) => {
         // Single-item menu: direct link
@@ -1399,7 +1344,7 @@ function updateNavMode() {
     const GAP = 56;             // зазоры между блоками + запас
     const available = row.clientWidth - brandWidth - RIGHT_RESERVE - GAP;
 
-    document.documentElement.classList.toggle('nav-compact', !!modules[currentModule]?.menuGroups || navNeeded > available);
+    document.documentElement.classList.toggle('nav-compact', navNeeded > available);
 }
 
 function initHeaderEvents() {
@@ -1554,24 +1499,6 @@ function versionsFromDom() {
         .filter(Boolean).map(m => m[0]).sort().join(',');
 }
 
-// Пробный показ: меню Финансов в две полосы, как в других разделах. Видит только тот, кто открыл
-// страницу Финансов со ссылкой ?menu=2; вернуть прежнее — ?menu=1 (ВГ 31.12.2026)
-function applyFinanceMenuTrial() {
-    const choice = new URLSearchParams(location.search).get('menu');
-    if (choice === '2') localStorage.setItem('srsk_fin_menu_trial', '1');
-    if (choice === '1') localStorage.removeItem('srsk_fin_menu_trial');
-    const fin = modules.finance;
-    if (!fin.menuGroups || !localStorage.getItem('srsk_fin_menu_trial')) return;
-
-    const groupOf = Object.fromEntries(fin.menuConfig.map(m => [m.id, m.group]));
-    fin.menuConfig = Object.entries(fin.menuGroups).map(([key, title]) => {
-        translations[`nav_fin_group_${key}`] = title;
-        return { id: `fin_group_${key}`, items: fin.menuConfig.filter(m => m.group === key).flatMap(m => m.items) };
-    });
-    delete fin.menuGroups;
-    if (groupOf[currentPage.menuId]) currentPage = { ...currentPage, menuId: `fin_group_${groupOf[currentPage.menuId]}` };
-}
-
 async function initLayout(page = { module: null, menuId: 'kitchen', itemId: null }) {
     ensureFreshPage();   // не ждём: если версии разошлись, страница перезагрузится
 
@@ -1582,10 +1509,14 @@ async function initLayout(page = { module: null, menuId: 'kitchen', itemId: null
     }
 
     currentPage = page;
+    // Страницы Финансов называют свой пункт, а не группу верхней строки — находим группу сами
+    if (currentModule === 'finance') {
+        const group = modules.finance.menuConfig.find(m => m.items.some(i => i.id === page.itemId));
+        if (group) currentPage = { ...page, menuId: group.id };
+    }
 
     // Ждём переводы и авторизацию параллельно
     await Promise.all([loadTranslations(), waitForAuth()]);
-    applyFinanceMenuTrial();
 
     // Автовыбор доступного модуля (если текущий недоступен)
     if (window.currentUser && !window.currentUser.is_superuser) {
