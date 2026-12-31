@@ -808,10 +808,10 @@ function getHeaderHTML() {
                     ${menuConfig.map(({ id, items }) => {
                         // Single-item menu: direct link without submenu
                         if (items.length === 1) {
-                            return `<a href="${adjustHref(items[0].href)}" class="nav-link px-5 py-6 text-base font-semibold tracking-wide uppercase ${id === currentPage.menuId ? 'active' : 'opacity-60'}" data-menu-id="${id}">${t('nav_' + id)}</a>`;
+                            return `<a href="${adjustHref(items[0].href)}" class="nav-link ${navLinkPad(menuConfig)} py-6 text-base font-semibold tracking-wide uppercase ${id === currentPage.menuId ? 'active' : 'opacity-60'}" data-menu-id="${id}">${t('nav_' + id)}</a>`;
                         }
                         // Multi-item menu: submenu trigger
-                        return `<a href="#" class="nav-link px-5 py-6 text-base font-semibold tracking-wide uppercase ${id === currentPage.menuId ? 'active' : 'opacity-60'}" data-submenu="${id}" data-menu-id="${id}">${t('nav_' + id)}</a>`;
+                        return `<a href="#" class="nav-link ${navLinkPad(menuConfig)} py-6 text-base font-semibold tracking-wide uppercase ${id === currentPage.menuId ? 'active' : 'opacity-60'}" data-submenu="${id}" data-menu-id="${id}">${t('nav_' + id)}</a>`;
                     }).join('')}
                 </nav>
 
@@ -1201,6 +1201,9 @@ function buildSubmenuBar() {
     }).join('');
 }
 
+// Больше пяти разделов (Управление) — отступы уже, иначе строка не помещается и меню сворачивается в «бургер» (ВГ 31.12.2026)
+const navLinkPad = menuConfig => menuConfig.length > 5 ? 'px-3' : 'px-5';
+
 // Перестроение desktop навигации (вызывается при смене языка/прав)
 function buildMainNav() {
     const nav = $('#mainNav');
@@ -1208,9 +1211,9 @@ function buildMainNav() {
     const menuConfig = getMenuConfig();
     nav.innerHTML = menuConfig.map(({ id, items }) => {
         if (items.length === 1) {
-            return `<a href="${adjustHref(items[0].href)}" class="nav-link px-5 py-6 text-base font-semibold tracking-wide uppercase ${id === currentPage.menuId ? 'active' : 'opacity-60'}" data-menu-id="${id}">${t('nav_' + id)}</a>`;
+            return `<a href="${adjustHref(items[0].href)}" class="nav-link ${navLinkPad(menuConfig)} py-6 text-base font-semibold tracking-wide uppercase ${id === currentPage.menuId ? 'active' : 'opacity-60'}" data-menu-id="${id}">${t('nav_' + id)}</a>`;
         }
-        return `<a href="#" class="nav-link px-5 py-6 text-base font-semibold tracking-wide uppercase ${id === currentPage.menuId ? 'active' : 'opacity-60'}" data-submenu="${id}" data-menu-id="${id}">${t('nav_' + id)}</a>`;
+        return `<a href="#" class="nav-link ${navLinkPad(menuConfig)} py-6 text-base font-semibold tracking-wide uppercase ${id === currentPage.menuId ? 'active' : 'opacity-60'}" data-submenu="${id}" data-menu-id="${id}">${t('nav_' + id)}</a>`;
     }).join('');
 }
 
