@@ -67,8 +67,8 @@ let debtorsSet = new Set();   // `${vaishnava_id}_${retreat_id}` — участ�
 const finKey = res => res.vaishnava_id ? `${res.vaishnava_id}_${res.retreat_id || 'no-event'}` : null;
 // Карточка в Финансах: гость без события открывается по визиту — начисление или оплата
 const finHref = res => res.retreat_id
-    ? `../finance/participants.html?retreat=${res.retreat_id}&open=${res.vaishnava_id}`
-    : `../finance/participants.html?guests=1&visit=${res.id}`;
+    ? `../finance/participants.html?retreat=${res.retreat_id}&open=${res.vaishnava_id}&from=timeline`
+    : `../finance/participants.html?guests=1&visit=${res.id}&from=timeline`;
 let uncharged = new Set();         // id визитов «гость без события»: начался, а не начислено и не «без оплаты»
 // Значок $: красный — долг, зелёный — мы должны, серый — гость без события, которому ничего не начислено
 function balanceBadge(res, hasDebt, hasCredit) {
@@ -3402,7 +3402,7 @@ function openResidentModal(guestData, buildingName, roomName) {
         && window.hasPermission?.('fin_admin')) {
         infoHtml += `<div class="flex justify-between py-1 border-b">
             <span class="text-gray-500">${Layout.escapeHtml(tf('timeline_group_payment', 'Оплата группы'))}:</span>
-            <a href="../finance/participants.html?retreat=${res.retreat_id}&group=1&focus=${res.id}" class="link link-primary font-medium">${Layout.escapeHtml(tf('timeline_group_charge', 'Начислить группе и оплата'))} →</a>
+            <a href="../finance/participants.html?retreat=${res.retreat_id}&group=1&focus=${res.id}&from=timeline" class="link link-primary font-medium">${Layout.escapeHtml(tf('timeline_group_charge', 'Начислить группе и оплата'))} →</a>
         </div>`;
     }
 
@@ -7290,6 +7290,25 @@ function handleRealtimeChange(payload) {
         Layout.showNotification(t('timeline_data_updated'), 'info');
     }, 500);
 }
+
+// Начислили или приняли оплату в Финансах (другая вкладка) — обновить значки долга и открытую карточку
+let finTimeout = null;
+window.addEventListener('storage', ev => {
+    if (ev.key !== 'srsk_fin_changed') return;
+    clearTimeout(finTimeout);
+    finTimeout = setTimeout(async () => {
+        await loadTimelineData();
+        renderTable();
+        const id = currentResident?.rawData?.id;
+        // карточку перерисовываем, только если в ней ничего не правят
+        if (!id || !document.getElementById('residentModal').open
+            || document.getElementById('residentInfoScreen').classList.contains('hidden')) return;
+        if (guestsMap.has(id)) {
+            const g = guestsMap.get(id);
+            openResidentModal(g, g.buildingName, g.roomName);
+        } else openSelfStay(id);
+    }, 300);
+});
 
 window.onLanguageChange = () => {
     Layout.updateAllTranslations();

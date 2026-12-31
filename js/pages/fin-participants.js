@@ -1508,7 +1508,10 @@ async function offsetFromCompanion(pid) {
     }
 }
 
+// Открытая рядом шахматка узнаёт, что деньги изменились, и обновляет значки долга (timeline.js)
+function changed() { try { localStorage.setItem('srsk_fin_changed', String(Date.now())); } catch { /* приватный режим */ } }
 async function refreshAfterChange() {
+    changed();
     await loadParticipants();
     if (card.id && document.getElementById('cardModal').open) {
         const p = participants.find(x => x.participant_id === card.id);
@@ -4114,6 +4117,6 @@ window.FinParticipants = { retreat: () => retreats.find(r => r.id === currentRet
     prepareCard, cardId: () => card.id, payments: () => card.payments || [], charges: () => cardChargesById, addDealNote, reloadNotes: loadDebtorNotes,
     openCardFull: pid => openCard(pid, true), openWriteOff, openCancelCharge, offset: offsetFromCompanion, settle: сменитьВалютуРасчёта,
     problems: renderCardProblems, deposit: loadCardDeposit, person: renderCardPerson, lateHint: renderLateHint, tailHtml: хвостHtml, cancelReason, ratesText, refundAccounts: счетаВозврата,
-    currentRetreat: () => currentRetreat, list: () => participants, refresh: refreshAfterChange, receipt: () => receipt, finishReceipt, ensureObjectId, reloadRates: loadRetreatRates, rateIsOwn: c => !!retreatRateOwn[c], noEventRetreatId, reload: loadParticipants, openCardById, openPaymentFor, rates: () => retreatRates, reloadGroup: loadOrganizer, openCharge, closeCharge, openPayment, closePayment, addChargeRow, addPayRow, addOtherParticipantRow, syncFromCrm, copySummary, openRecalc, onBaseCurrencyChange, removeChange, removeDonation, addChangeRow, keepAsDonation, openWithdraw, openOtherCurrencyPicker, acceptInOtherCurrency, openRefundAdvance };
+    currentRetreat: () => currentRetreat, list: () => participants, refresh: refreshAfterChange, changed, receipt: () => receipt, finishReceipt, ensureObjectId, reloadRates: loadRetreatRates, rateIsOwn: c => !!retreatRateOwn[c], noEventRetreatId, reload: loadParticipants, openCardById, openPaymentFor, rates: () => retreatRates, reloadGroup: loadOrganizer, openCharge, closeCharge, openPayment, closePayment, addChargeRow, addPayRow, addOtherParticipantRow, syncFromCrm, copySummary, openRecalc, onBaseCurrencyChange, removeChange, removeDonation, addChangeRow, keepAsDonation, openWithdraw, openOtherCurrencyPicker, acceptInOtherCurrency, openRefundAdvance };
 init();
 })();

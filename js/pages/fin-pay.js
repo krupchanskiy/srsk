@@ -625,6 +625,13 @@ function итогЗаписи() {
             return { имя: p.name, где: v ? `${местo(v)}, ${день(v.check_in)} — ${v.check_out ? день(v.check_out) : '…'}` : S.событие ? `${S.событие.имя}, ${S.событие.даты}` : '', cur: p.cur,
                 сумма: r2(s.L.filter(l => l.p === p).flatMap(l => l.got).reduce((a, g) => a + g.settle, 0)) }; }).filter(x => x.сумма > 0.005) };
 }
+// Пришли из шахматки (ВГ 31.12): ссылки оттуда идут с from=timeline — после оплаты можно вернуться
+const изШахматки = new URLSearchParams(location.search).get('from') === 'timeline';
+function вШахматку() {
+    FinParticipants.changed();
+    window.close();   // открыта отдельной вкладкой — под ней та же шахматка; если вкладка не закрылась — назад
+    setTimeout(() => { if (/\/placement\/timeline/.test(document.referrer) && history.length > 1) history.back(); else location.href = '../placement/timeline.html'; }, 300);
+}
 const суммой = l => { const m = {}; l.forEach(([c, v]) => { m[c] = r2((m[c] || 0) + v); }); return Object.entries(m).map(([c, v]) => FinUtils.fmtMoney(v, c)).join(' + '); };
 function записаноHtml() {
     const x = S.fin, долг = суммой(x.долги);
@@ -635,7 +642,7 @@ function записаноHtml() {
         ${x.остальные ? `<p>Остальные в группе должны ${x.остальные}</p>` : ''}
         ${x.люди.length ? `<div class="text-left rounded-xl border border-base-300 px-3 mt-4 divide-y divide-base-300">${x.люди.map(p => `<div class="flex justify-between gap-3 py-2"><span><b>${e(p.имя)}</b><span class="block text-sm text-base-content/70">${e(p.где)}</span></span><b>${f(p.сумма, p.cur)}</b></div>`).join('')}</div>` : ''}
         <button type="button" class="btn btn-outline bg-base-100 mt-4" data-copy="1">${I.copy} ${x.событие && !x.событие.связка ? 'Скопировать для организатора' : 'Скопировать для гостя'}</button></div>
-        <div class="fin-foot flex flex-wrap justify-end gap-2">${x.событие?.связка ? '' : `<button type="button" class="btn btn-ghost" data-card="${x.payer}">Открыть карточку</button>`}${x.событие ? `<button type="button" class="btn btn-ghost" data-calc="${x.payer}">${x.событие.связка ? 'Открыть расчёт' : 'Открыть расчёт группы'}</button><button type="button" class="btn" data-sum="${x.payer}">Сводка</button><button type="button" class="btn btn-primary" data-close="1">Готово</button>` : '<button type="button" class="btn btn-primary" data-close="1">Следующий гость</button>'}</div>`;
+        <div class="fin-foot flex flex-wrap justify-end gap-2">${x.событие?.связка ? '' : `<button type="button" class="btn btn-ghost" data-card="${x.payer}">Открыть карточку</button>`}${x.событие ? `<button type="button" class="btn btn-ghost" data-calc="${x.payer}">${x.событие.связка ? 'Открыть расчёт' : 'Открыть расчёт группы'}</button><button type="button" class="btn" data-sum="${x.payer}">Сводка</button><button type="button" class="btn ${изШахматки ? '' : 'btn-primary'}" data-close="1">Готово</button>` : `<button type="button" class="btn ${изШахматки ? '' : 'btn-primary'}" data-close="1">Следующий гость</button>`}${изШахматки ? '<button type="button" class="btn btn-primary" data-back="1">Вернуться в шахматку</button>' : ''}</div>`;
 }
 function текстГостю() {
     const x = S.fin, долг = суммой(x.долги);
@@ -922,6 +929,7 @@ async function нажатие(ev) {
     const d = x.dataset, чел = id => S.people.find(p => p.id === id);
     if (d.close) { закрыть(); return; }
     if (d.save) { записать(x); return; }
+    if (d.back) { вШахматку(); return; }
     if (d.copy) {
         try { await navigator.clipboard.writeText(текстГостю()); Layout.showNotification(S.событие ? 'Скопировано' : 'Скопировано: можно отправить гостю', 'success'); }
         catch { Layout.showNotification('Не удалось скопировать', 'error'); }
