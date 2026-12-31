@@ -38,8 +38,8 @@
             ${o.req ? `<label class="flex items-center gap-2 py-2 cursor-pointer text-sm"><input type="checkbox" class="checkbox checkbox-sm" data-later="${k}" ${D['_later_' + k] ? 'checked' : ''}>Не получается прикрепить — пришлю позже Ванамали Гопалу в личку в Телеграме</label>` : ''}`;
         if (o.t === 'passport') return `<p>${PASSPORT_NOTE}</p>`;
         if (o.t === 'register') return `<ol class="list-decimal pl-5 space-y-1 my-2"><li>Откройте страницу регистрации и впишите свою почту. Индийский номер не обязателен.</li>
-                <li>Нажмите «Get OTP» и введите код, который пришлёт сайт.</li><li>Придумайте логин и пароль и запишите их.</li>
-                <li>Вернитесь сюда, выберите выше «Да» и впишите логин и пароль.</li></ol>
+                <li>Нажмите «Get OTP» и введите код, который пришлёт сайт.</li><li>Придумайте пароль и запишите его. Логин придумывать не нужно, это ваша почта.</li>
+                <li>Вернитесь сюда, выберите выше «Да» и впишите логин (вашу почту) и пароль.</li></ol>
             <a class="btn btn-primary btn-sm" href="${REGISTER}" target="_blank" rel="noopener">Открыть регистрацию e-FRRO</a>
             <p class="text-sm mt-2">Не закрывайте эту вкладку, ответы в ней сохранятся. Если сейчас не получается, отправьте анкету так, а логин и пароль пришлите потом Ванамали Гопалу лично.</p>`;
         if (o.t === 'rows') return `<div class="space-y-3">${rowsOf(k).map((r, i) => `<div class="border border-base-300 rounded-lg p-3 grid sm:grid-cols-2 gap-2">

@@ -214,7 +214,7 @@ const VisaCommon = (() => {
             ['Кабинет e-FRRO', [
                 ['_cabinet', 'Вы уже зарегистрировались на сайте e-FRRO?', '', { t: YN, req: 1, hint: 'заявку подаём от вашего имени, поэтому нужны ваши логин и пароль' }],
                 ['_register', 'Зарегистрируйтесь, пожалуйста', '', { t: 'register', show: is('_cabinet', 'No') }],
-                ['_login', 'Логин', 'Username', { any: 1, req: 1, show: yes('_cabinet') }],
+                ['_login', 'Логин', 'Username', { any: 1, req: 1, show: yes('_cabinet'), hint: 'почта, с которой вы регистрировались на e-FRRO' }],
                 ['_password', 'Пароль', 'Password', { t: 'password', any: 1, req: 1, show: yes('_cabinet') }]]]
         ] },
         visa: { title: 'Анкета для визы в Индию', sections: [

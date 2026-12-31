@@ -128,7 +128,7 @@ const Visas = (() => {
     const OWED = { photo: 'фото', passport_visa: 'паспорта и визы', login: 'логина e-FRRO' };
     const owedText = p => `Нет ${owed(p).map(k => OWED[k] || k).join(', ')}`;
     const filesMessage = p => ['Харе Кришна! Примите, пожалуйста, мои поклоны.',
-        noLogin(p) && `🔑 Нужна ваша регистрация на сайте e-FRRO\n${REGISTER}\nВпишите свою почту, введите код с сайта, придумайте логин и пароль. Потом пришлите их, пожалуйста, мне лично. Без них мы не сможем подать заявку.`,
+        noLogin(p) && `🔑 Нужна ваша регистрация на сайте e-FRRO\n${REGISTER}\nВпишите свою почту, введите код с сайта и придумайте пароль. Логин — это ваша почта. Потом пришлите почту и пароль, пожалуйста, мне лично. Без них мы не сможем подать заявку.`,
         owedFiles(p).length && `📎 К вашей анкете не хватает файлов\n${owedFiles(p).map(k => [p.form_kind || 'registration', 'visa'].flatMap(x => FORMS[x].sections.flatMap(s => s[1])).find(f => f[0] === k)).filter(Boolean).map(f => `• ${f[1].toLowerCase()}${f[3].hint ? `: ${f[3].hint}` : ''}`).join('\n')}\n\nПришлите, пожалуйста, сюда как файл, а не как фото: так не портится качество.`].filter(Boolean).join('\n\n');
     const today = () => DateUtils.toISO(new Date());
     const waiting = a => a && (a.status === 'submitted' || a.status === 'action');
@@ -960,13 +960,13 @@ ${formUrl(kind)}
 ${REGISTER}
 • впишите свою почту, индийский номер не обязателен
 • введите код, который пришлёт сайт
-• придумайте логин и пароль и запишите их
+• придумайте пароль и запишите его. Логин придумывать не нужно, это ваша почта
 Если вы уже регистрировались там раньше, этот шаг не нужен.
 
 3️⃣ Заполните нашу анкету и нажмите «Отправить»
 ${formUrl(kind)}
 • пишите латинскими буквами, как в загранпаспорте
-• в конце впишите логин и пароль от e-FRRO
+• в конце впишите логин (вашу почту) и пароль от e-FRRO
 • приложите фото анфас на светлом фоне, если не присылали его с анкетой на визу
 
 Саму заявку на сайте e-FRRO заполнять не нужно, это сделаем мы.`;
@@ -988,8 +988,8 @@ ${formUrl(kind)}
     function linksHtml() {
         if (!S.defaults.form_code) return `<div class="bg-base-100 rounded-lg p-4 max-w-3xl"><p class="mb-3">Приём анкет закрыт: ссылок ещё нет.</p>
             <button class="btn btn-primary btn-sm" data-act="form-code">Создать ссылки</button></div>`;
-        return `<div class="space-y-4 max-w-3xl">${Object.keys(FORMS).map(kind => `<div class="bg-base-100 rounded-lg p-4">
-                <h2 class="font-semibold mb-2">${e(FORMS[kind].title)}</h2>
+        return `<div class="space-y-4 max-w-3xl">${['visa', 'registration'].map((kind, i) => `<div class="bg-base-100 rounded-lg p-4">
+                <h2 class="font-semibold mb-2">${i + 1}. ${e(FORMS[kind].title)}</h2>
                 <input class="input input-bordered input-sm w-full mb-2" readonly value="${e(formUrl(kind))}" aria-label="Ссылка">
                 <div class="flex flex-wrap gap-2"><button class="btn btn-primary btn-sm" data-act="form-link" data-kind="${kind}">Скопировать ссылку</button>
                     <button class="btn btn-sm" data-act="form-msg" data-kind="${kind}">Скопировать сообщение</button>
