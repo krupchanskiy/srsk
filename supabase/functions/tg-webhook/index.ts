@@ -126,11 +126,33 @@ function parseMoney(rawText: string): { amount: number | null; raw: string; cand
   const n = amtValue(m[1], m[2]);
   return n > 0 ? { amount: n, raw: m[0] } : null;
 }
+// ---------- заказ от бота SRSK Curator (ВГ 31.12.2026) ----------
+// Строки «Заказал / Отдел / Сумма / Заказ №N / Выполнил / Статья». Сумма — только из
+// строки «Сумма»: номер заказа и числа из названий товаров деньгами не считаются.
+// Тот же разбор — в fin-inbox.js.
+function orderFields(text: string): Record<string, string> | null {
+  const f: Record<string, string> = {};
+  let key = "";
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    const m = line.match(/^\s*(Заказал|Отдел|Сумма|Заказ|Выполнил|Статья)\s*(№\s*\d+)?\s*:\s*(.*)$/i);
+    if (m) { key = m[1].toLowerCase(); f[key] = [m[2], m[3]].filter(Boolean).join(" ").trim(); }
+    else if (key && line.trim()) f[key] += " " + line.trim();
+  }
+  return "заказ" in f && "выполнил" in f && "отдел" in f ? f : null;
+}
+function orderAmount(f: Record<string, string>): number | null {
+  const m = (f["сумма"] ?? "").match(new RegExp(AMT, "u"));
+  const n = m ? amtValue(m[1], m[2]) : 0;
+  return n > 0 ? n : null;
+}
+// «Выполнил» куратор пишет латиницей, в карточках — кириллица
+const ORDER_EXECUTORS: [RegExp, string][] = [[/vamshi|вамши/i, "Вамши%"], [/akshara|акшар/i, "Акшара%"]];
+
 // Перед суммой вплотную стоит ещё число — возможно, прочитан только хвост: «8 310» → 310;
 // или сумма прочитана из «6.799» как тысячи — тоже показать человеку.
 // Возвращает этот кусок текста для предупреждения. Та же проверка — в fin-inbox.js.
 function suspiciousAmount(rawText: string, amount: number | null): string | null {
-  if (!rawText || !amount) return null;
+  if (!rawText || !amount || orderFields(rawText)) return null;
   const text = rawText.replace(/\d{1,2}[./]\d{1,2}[./]\d{2,4}|\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}(?::\d{2})?|(?:\d{1,2}-)?\d{1,2}[./]\d{1,2}(?![\d./])/g, " ");
   const m = text.match(new RegExp(`\\d+[^\\p{L}\\d\\n\\r%]{1,2}${Math.trunc(amount)}(?!\\d)`, "u"));
   if (m) return m[0];
@@ -145,7 +167,7 @@ function suspiciousAmount(rawText: string, amount: number | null): string | null
 // с валютой («8718 рупий на 300 стаканчиков») — она явная, прочие числа считаем
 // количеством и не тревожим. Та же проверка — в fin-inbox.js.
 function otherAmounts(rawText: string, amount: number | null): number[] {
-  if (!rawText || !amount) return [];
+  if (!rawText || !amount || orderFields(rawText)) return [];
   const text = maskNonMoney(rawText);
   const withCur = [...text.matchAll(new RegExp(`${AMT}\\s*(?:${CUR_WORDS})(?![\\p{L}])`, "giu"))];
   if (withCur.some((m) => amtValue(m[1], m[2]) === Number(amount))) return [];
@@ -446,7 +468,7 @@ Deno.serve(async (req) => {
   // Записанная заявка: карточка сжимается в строку с кнопками «Изменить / Удалить»,
   // пока заявку не провели (807, решение ВГ 19.11.2026). После проведения или
   // отклонения на сайте строку убирает база (триггер tg_drafts_resolved_drop_card).
-  async function renderSaved(chatId: number, messageId: number, draftId: string): Promise<any> {
+  async function renderSaved(chatId: number, messageId: number | null, draftId: string, replyTo?: number): Promise<any> {
     const { data: s } = await supa.rpc("tg_draft_summary", { p_id: draftId });
     if (!s?.ok) return null;
     const sym = s.currency ? CURRENCIES[s.currency] ?? s.currency : "";
@@ -456,8 +478,9 @@ Deno.serve(async (req) => {
       s.category ? esc(s.category) : null,
       s.source_account ? `откуда: ${esc(s.source_account)}` : null,
     ].filter(Boolean).join(" · ");
-    return await tg("editMessageText", {
-      chat_id: chatId, message_id: messageId, parse_mode: "HTML",
+    return await tg(messageId ? "editMessageText" : "sendMessage", {
+      chat_id: chatId, parse_mode: "HTML",
+      ...(messageId ? { message_id: messageId } : { reply_to_message_id: replyTo }),
       text: `✅ <b>Записано:</b> ${parts}`,
       reply_markup: { inline_keyboard: [[
         { text: "✏️ Изменить", callback_data: `de:${draftId}` },
@@ -877,8 +900,9 @@ Deno.serve(async (req) => {
     if (draft && (draft.status === "pending" || draft.status === "proposed")) {
       const sym = (c: string | null) => (c ? CURRENCIES[c] ?? c : "");
       const fmt = (n: number, c: string | null) => `${Number(n).toLocaleString("ru-RU")}${sym(c) ? " " + sym(c) : ""}`;
-      const money = parseMoney(text);
-      if (!money || money.amount == null || looksLikeList(text) || !parsePurpose(text, money.raw)) {
+      const order = orderFields(text);
+      const money = order ? { amount: orderAmount(order), raw: "" } : parseMoney(text);
+      if (!money || money.amount == null || (!order && (looksLikeList(text) || !parsePurpose(text, money.raw)))) {
         await tg("sendMessage", {
           chat_id: m.chat.id, reply_to_message_id: m.message_id,
           text: `⚠️ Не понял исправление — заявка осталась прежней: ${fmt(draft.amount, draft.currency)}.\n`
@@ -886,8 +910,11 @@ Deno.serve(async (req) => {
         });
         return new Response("ok");
       }
+      // Заказ куратора записан на того, кто выполнил, а правит сообщение сам бот-куратор
+      const { data: own } = order ? await supa.rpc("tg_draft_summary", { p_id: draft.id }) : { data: null };
       const { data: r } = await supa.rpc("tg_author_edit_text", {
-        p_id: draft.id, p_tg_user: m.from.id, p_amount: money.amount, p_currency: parseCurrency(text),
+        p_id: draft.id, p_tg_user: own?.tg_user_id ?? m.from.id, p_amount: money.amount,
+        p_currency: parseCurrency(order ? order["сумма"] ?? "" : text),
         p_raw_text: text, p_purpose: text.trim().slice(0, 1000),
       });
       if (!r?.ok) return new Response("ok");
@@ -1141,6 +1168,67 @@ Deno.serve(async (req) => {
   const { data: chatRows } = await supa.rpc("tg_resolve_chat", { p_chat: m.chat.id });
   const chat = Array.isArray(chatRows) ? chatRows[0] : chatRows;
   if (!chat) return new Response("ok");
+
+  // ---------- заказ от бота SRSK Curator: без вопросов, сразу во «Входящие» (ВГ 31.12.2026) ----------
+  // Куратор пишет только оплаченное. Автор заявки — тот, кто «Выполнил»: он же может её
+  // изменить или удалить кнопками. Работает и для пересланного человеком сообщения.
+  const order = orderFields(text);
+  if (order) {
+    const { data: guard } = await supa.rpc("tg_finance_topic_check", {
+      p_chat: m.chat.id, p_thread: m.message_thread_id ?? null,
+    });
+    const amount = orderAmount(order);
+    const currency = parseCurrency(order["сумма"] ?? "");
+    const who = ORDER_EXECUTORS.find(([re]) => re.test(order["выполнил"]))?.[1];
+    const { data: links } = who
+      ? await supa.from("tg_user_links").select("tg_user_id, vaishnavas!inner(spiritual_name)")
+          .ilike("vaishnavas.spiritual_name", who)
+      : { data: [] };
+    const problem = guard?.allowed === false ? `это не тема «Счёт ${esc(guard.department ?? "департамента")}»`
+      : !amount ? "не нашёл сумму в строке «Сумма»"
+      : links?.length !== 1 ? `не узнал, кто выполнил: «${esc(order["выполнил"])}»`
+      : null;
+    if (problem) {
+      await tg("sendMessage", {
+        chat_id: m.chat.id, reply_to_message_id: m.message_id, parse_mode: "HTML",
+        text: `⚠️ <b>Заказ не записан:</b> ${problem}.\nНапишите трату обычным сообщением в теме «Счёт».`,
+        reply_markup: { inline_keyboard: [[{ text: "✅ Понял", callback_data: "ack" }]] },
+      });
+      await tg("setMessageReaction", {
+        chat_id: m.chat.id, message_id: m.message_id, reaction: [{ type: "emoji", emoji: "🤔" }],
+      });
+      return new Response("ok");
+    }
+    // Сначала — другой департамент, потом свой: заказ для самого Завода — его расход
+    const match = async (p_exclude: string | null) =>
+      (await supa.rpc("tg_match_department", { p_text: order["отдел"], p_exclude })).data ?? null;
+    // «Швейная мастерская» — не Мастерская: спросим кнопкой
+    const target = /швейн/i.test(order["отдел"]) ? null : await match(chat.department_id) ?? await match(null);
+    const kind = target === chat.department_id ? "expense" : "transfer";
+    const { data: orderId } = await supa.rpc("tg_create_draft", {
+      p: { chat_id: m.chat.id, source_message_id: m.message_id, tg_user_id: links![0].tg_user_id,
+           kind, amount, currency, target_department_id: kind === "transfer" ? target : null,
+           purpose: text.trim().slice(0, 1000), raw_text: text },
+    });
+    if (!orderId) return new Response("ok");
+    const { data: g } = await supa.rpc("fin_guess_category", {
+      p_text: order["заказ"], p_department: target ?? chat.department_id,
+    });
+    const { data: st } = await supa.rpc("tg_patch_draft", {
+      p_id: orderId, p: { category_id: (g ?? []).find((x: any) => x.allowed)?.category_id ?? null },
+    });
+    if (!st?.ok) return new Response("ok");
+    // Отдел или валюту не узнали — спросим только недостающее
+    if (!st.complete) { await renderCard(m.chat.id, null, orderId, st, m.message_id); return new Response("ok"); }
+    await supa.rpc("tg_set_draft_status", { p_id: orderId, p_status: "pending" });
+    await tg("setMessageReaction", {
+      chat_id: m.chat.id, message_id: m.message_id, reaction: [{ type: "emoji", emoji: "👀" }],
+    });
+    const saved = await renderSaved(m.chat.id, null, orderId, m.message_id);
+    const cardId = saved?.result?.message_id;
+    if (cardId) await supa.rpc("tg_set_card_message", { p_id: orderId, p_message_id: cardId });
+    return new Response("ok");
+  }
 
   const money = parseMoney(text);
   // Сообщение финансовой темы — для вкладки «Поступления» во «Входящих» (760).

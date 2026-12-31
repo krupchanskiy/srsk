@@ -71,7 +71,7 @@ function receiptLink(r) {
 // или сумма прочитана из «6.799» как тысячи — тоже показать человеку.
 // Возвращает этот кусок текста. Та же проверка — в tg-webhook (карточка бота).
 function suspiciousAmount(rawText, amount) {
-    if (!rawText || !amount) return null;
+    if (!rawText || !amount || orderFields(rawText)) return null;
     const text = rawText.replace(/\d{1,2}[./]\d{1,2}[./]\d{2,4}|\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}(?::\d{2})?|(?:\d{1,2}-)?\d{1,2}[./]\d{1,2}(?![\d./])/g, ' ');
     const m = text.match(new RegExp(`\\d+[^\\p{L}\\d\\n\\r%]{1,2}${Math.trunc(amount)}(?!\\d)`, 'u'));
     if (m) return m[0];
@@ -94,7 +94,7 @@ const QTY_UNITS = 'шт|штук\\p{L}*|кг|килограмм\\p{L}*|гр|гр
 const NUM = '\\d{1,3}(?:[.,]\\d{2,3})*[.,]\\d{3}(?!\\d)|\\d[\\d \\u00A0\\u2000-\\u200A\\u202F\\u205F\\u3000]{0,9}\\d|\\d';
 const AMT = `(${NUM})(?:[.,](\\d{1,2}))?(?![\\d])`;
 function otherAmounts(rawText, amount) {
-    if (!rawText || !amount) return [];
+    if (!rawText || !amount || orderFields(rawText)) return [];
     const blank = m => ' '.repeat(m.length);
     const text = rawText
         .replace(/\d{1,2}[./]\d{1,2}[./]\d{2,4}|\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}(?::\d{2})?|(?:\d{1,2}-)?\d{1,2}\/\d{1,2}(?![\d/])/g, blank)
@@ -131,6 +131,21 @@ function textSimilarity(a, b) {
     const union = new Set([...ta, ...tb]).size;
     return union ? [...ta].filter(w => tb.has(w)).length / union : 0;
 }
+
+// Заказ от бота SRSK Curator (ВГ, 31.12.2026): строки «Заказал / Отдел / Сумма /
+// Заказ №N / Выполнил / Статья». Тот же разбор — в tg-webhook.
+function orderFields(text) {
+    const f = {};
+    let key = "";
+    for (const line of String(text ?? "").split(/\r?\n/)) {
+        const m = line.match(/^\s*(Заказал|Отдел|Сумма|Заказ|Выполнил|Статья)\s*(№\s*\d+)?\s*:\s*(.*)$/i);
+        if (m) { key = m[1].toLowerCase(); f[key] = [m[2], m[3]].filter(Boolean).join(" ").trim(); }
+        else if (key && line.trim()) f[key] += " " + line.trim();
+    }
+    return "заказ" in f && "выполнил" in f && "отдел" in f ? f : null;
+}
+// Статью подсказываем по самому заказу, а не по именам и отделам вокруг него
+const guessText = d => orderFields(d?.raw_text)?.['заказ'] || d?.raw_text;
 
 async function loadSimilarDrafts(drafts) {
     similarByDraft = {};
@@ -690,6 +705,8 @@ async function postDraft(id) {
     if (isAccountsChatExpense(draft)) { openSplit(id); return; }
     if (!confirmDraftAmount(draft)) return;
     if (!confirmSimilar(draft)) return;
+    // Заказ куратора уже оплачен: проводим через «Уточнить», где стоит «уже потрачено»
+    if (draft?.kind === 'transfer' && orderFields(draft.raw_text)) { openRefine(id); return; }
     if (draft?.kind === 'transfer' && draft.target_department_id) {
         const holders = await loadHolders(draft.target_department_id);
         if (!holders) return;
@@ -1034,9 +1051,10 @@ function draftHasRetreatWord(d) {
 }
 // Чат Завода: «художники» — трата ретрита художников; без этого слова — Мастерская,
 // ретрит не ставим (ВГ, 25.12.2026)
+// В заказе куратора решает строка «Отдел»: «Художники» — ретрит, «Мастерская» — нет (ВГ, 31.12.2026)
 function draftIsForArtists(d) {
     return departments.find(x => x.id === d?.department_id)?.name === 'Завод'
-        && /художник/i.test(`${d?.raw_text || ''} ${d?.purpose || ''} ${d?.note || ''}`);
+        && /художник/i.test(orderFields(d?.raw_text)?.['отдел'] ?? `${d?.raw_text || ''} ${d?.purpose || ''} ${d?.note || ''}`);
 }
 let allRetreatRanges = null;
 async function loadAllRetreatRanges() {
@@ -1150,7 +1168,7 @@ function openSplit(id) {
 // Статья не выбрана в чате — подсказываем по словам заявки (925); если человек
 // уже успел выбрать сам, не трогаем
 async function suggestSplitCategory(draft) {
-    const g = await FinUtils.guessCategory(draft.raw_text, draft.department_id);
+    const g = await FinUtils.guessCategory(guessText(draft), draft.department_id);
     const sel = document.querySelector('#splitRows [data-split-row] [data-split-cat]');
     if (!g || !sel || splitDraft !== draft) return;
     FinUtils.offerCategory(document.getElementById('splitRows'), g, sel);
@@ -1302,7 +1320,7 @@ async function suggestRefineCategory(draft) {
     const before = sel.value;
     const code = FinUtils.refs.categories.find(c => c.id === before)?.code;
     if (SPECIAL_GUESS.includes(code)) return;
-    const g = await FinUtils.guessCategory(draft.raw_text, refineCostDept());
+    const g = await FinUtils.guessCategory(guessText(draft), refineCostDept());
     if (!g || refineDraft !== draft || sel.value !== before) return;
     FinUtils.offerCategory(document.getElementById('refineRows'), g, sel);
 }
@@ -1345,7 +1363,7 @@ function guessPayrollPositionId(text, list) {
 async function guessLaborByPayroll(row) {
     if (!row || !refineDraft) return;
     const catSel = row.querySelector('[data-refine-cat]');
-    if (catSel.value) return;
+    if (catSel.value || orderFields(refineDraft.raw_text)) return;   // в заказе куратора имя — это заказчик
     const list = await getPayrollPositions(refineCostDept());
     if (!guessPayrollPositionId(refineDraft.raw_text, list)) return;
     const labor = FinUtils.refs.categories.find(c => c.is_active && c.direction === 'out' && c.code === 'dept_labor');
@@ -1452,8 +1470,9 @@ function openRefine(id) {
                                 a => a.currency_code === refineDraft.currency
                                      && a.account_id !== ownAcc?.account_id);
     // Стартуем с одной строки на всю сумму — самый частый случай, дробят редко
-    document.getElementById('refineRows').innerHTML = refineRowHtml(refineDraft.amount, guessCategoryId(refineDraft.raw_text, refineTargetIsCafe()), null);
-    document.getElementById('refineSpent').checked = false;
+    document.getElementById('refineRows').innerHTML = refineRowHtml(refineDraft.amount, guessCategoryId(guessText(refineDraft), refineTargetIsCafe()), null);
+    // заказ куратора уже оплачен — «уже потрачено» сразу; Завод и Стройка — долг, без галочки
+    document.getElementById('refineSpent').checked = !!orderFields(refineDraft.raw_text) && !debtDeptName(refineDraft.target_department_id);
     document.getElementById('refineNote').value = refineDraft.note || '';
     refineHolders = [];
     loadRefineHolders();
