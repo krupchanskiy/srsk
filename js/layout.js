@@ -1554,6 +1554,24 @@ function versionsFromDom() {
         .filter(Boolean).map(m => m[0]).sort().join(',');
 }
 
+// Пробный показ: меню Финансов в две полосы, как в других разделах. Видит только тот, кто открыл
+// страницу Финансов со ссылкой ?menu=2; вернуть прежнее — ?menu=1 (ВГ 31.12.2026)
+function applyFinanceMenuTrial() {
+    const choice = new URLSearchParams(location.search).get('menu');
+    if (choice === '2') localStorage.setItem('srsk_fin_menu_trial', '1');
+    if (choice === '1') localStorage.removeItem('srsk_fin_menu_trial');
+    const fin = modules.finance;
+    if (!fin.menuGroups || !localStorage.getItem('srsk_fin_menu_trial')) return;
+
+    const groupOf = Object.fromEntries(fin.menuConfig.map(m => [m.id, m.group]));
+    fin.menuConfig = Object.entries(fin.menuGroups).map(([key, title]) => {
+        translations[`nav_fin_group_${key}`] = title;
+        return { id: `fin_group_${key}`, items: fin.menuConfig.filter(m => m.group === key).flatMap(m => m.items) };
+    });
+    delete fin.menuGroups;
+    if (groupOf[currentPage.menuId]) currentPage = { ...currentPage, menuId: `fin_group_${groupOf[currentPage.menuId]}` };
+}
+
 async function initLayout(page = { module: null, menuId: 'kitchen', itemId: null }) {
     ensureFreshPage();   // не ждём: если версии разошлись, страница перезагрузится
 
@@ -1567,6 +1585,7 @@ async function initLayout(page = { module: null, menuId: 'kitchen', itemId: null
 
     // Ждём переводы и авторизацию параллельно
     await Promise.all([loadTranslations(), waitForAuth()]);
+    applyFinanceMenuTrial();
 
     // Автовыбор доступного модуля (если текущий недоступен)
     if (window.currentUser && !window.currentUser.is_superuser) {
