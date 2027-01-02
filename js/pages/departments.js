@@ -27,7 +27,9 @@ const MODULE_ACCOUNT = {
     shop: '../shop/account.html',
     worship: '../worship/account.html'
 };
-const accountHref = d => MODULE_ACCOUNT[d.code] || `account.html?d=${encodeURIComponent(d.id)}`;
+// ?old=1 — прежний вид «Счёта» (запасной): переходы между департаментами его сохраняют
+const withOld = href => new URLSearchParams(location.search).get('old') === '1' ? `${href}${href.includes('?') ? '&' : '?'}old=1` : href;
+const accountHref = d => withOld(MODULE_ACCOUNT[d.code] || `account.html?d=${encodeURIComponent(d.id)}`);
 
 async function loadMine() {
     const { data, error } = await Layout.db.rpc('fin_my_departments');
@@ -65,17 +67,18 @@ async function initList() {
 async function initAccount() {
     const d = new URLSearchParams(location.search).get('d');
     if (!d) { location.replace('index.html'); return; }
-    if (MODULE_ACCOUNT[d]) { location.replace(MODULE_ACCOUNT[d]); return; }   // старая ссылка по коду
+    if (MODULE_ACCOUNT[d]) { location.replace(withOld(MODULE_ACCOUNT[d])); return; }   // старая ссылка по коду
     await DeptAccount.init({ department: d, module: 'departments', menuId: 'departments', itemId: 'departments' });
     const list = await loadMine();
     const dept = list.find(x => x.id === d || x.code === d);
     if (!dept) return;   // чужой департамент — DeptAccount уже показал «нет доступа»
-    if (MODULE_ACCOUNT[dept.code]) { location.replace(MODULE_ACCOUNT[dept.code]); return; }
+    if (MODULE_ACCOUNT[dept.code]) { location.replace(withOld(MODULE_ACCOUNT[dept.code])); return; }
     document.title = `${dept.name} — ШРСК`;
     $('deptName').textContent = dept.name;
     $('deptDot').innerHTML = dot(dept.color);
     // несколько департаментов — назад к плиткам и быстрый переход к соседнему
     if (list.length > 1) {
+        $('deptBack').href = withOld('index.html');
         $('deptBack').classList.remove('hidden');
         const sw = $('deptSwitch');
         sw.innerHTML = list.map(x => `<option value="${e(x.id)}" ${x.id === dept.id ? 'selected' : ''}>${e(x.name)}</option>`).join('');

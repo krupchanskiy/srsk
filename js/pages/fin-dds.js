@@ -2519,13 +2519,12 @@ async function init() {
         if (row) { ev.preventDefault(); toggleDetails(row.dataset.op, row.dataset.key || row.dataset.op); }
     });
 
-    // Новый вид «Движение денег» — пока по ссылке ?flow=1 (ВГ 02.01.2027); старый журнал остаётся у остальных
-    const newView = new URLSearchParams(window.location.search);
-    if (newView.get('flow') === '1') await MoneyFlow.mount(document.getElementById('moneyFlow'), FinDds);
+    // Основной вид — «Движение денег» (money-flow.js); прежний журнал — запасной, ?old=1
+    const params = new URLSearchParams(window.location.search);
+    if (MoneyFlow.wanted()) await MoneyFlow.mount(document.getElementById('moneyFlow'), FinDds);
     else await loadTable();
 
     // Переход со страницы «Счета»: ?action=transfer&source=<id>
-    const params = newView;
     if (params.get('action') === 'transfer') openTransfer(params.get('source') || undefined);
     // Быстрые действия с главной: ?new=expense|income|transfer
     const openForm = { expense: openExpense, income: openIncome, transfer: openTransfer };

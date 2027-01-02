@@ -20,6 +20,7 @@ const tr = (key, fallback) => { const v = t(key); return v === key ? fallback : 
 
 let cfg = null;
 let accounts = [];
+let flow = false;         // вид «Движение денег» вместо «Подотчёта» и «Кассы ДДС»; прежний — запасной, ?old=1
 let currentCur = null;    // вкладка валюты
 let ledgers = { own: [], box: [] };   // «Подотчёт» и «Касса ДДС» выбранной валюты
 let rows = [];            // лента текущей вкладки, по дате (внутри дня — приходы раньше), .bal — остаток после
@@ -252,13 +253,17 @@ function renderTotals(list) {
 function renderPayables(cur) {
     const box = $('daccPayables');
     if (!box) return;
+    box.innerHTML = payablesHtml(cur);
+}
+
+function payablesHtml(cur) {
     const list = payables.filter(p => p.currency_code === cur);
-    if (!list.length) { box.innerHTML = ''; return; }
+    if (!list.length) return '';
     const total = list.reduce((s, p) => s + Number(p.amount), 0);
     const who = p => p.paid_to
         ? `${tr(`fin_payroll_paid_to_${p.paid_to}`, p.paid_to)}${p.payee ? `: ${p.payee}` : ''}`
         : tr('fin_payroll_payee_unknown', 'кому — не выяснено');
-    box.innerHTML = `<div class="alert alert-warning mb-4 items-start text-sm">
+    return `<div class="alert alert-warning mb-4 items-start text-sm">
         <div class="w-full">
             <div class="font-semibold cursor-help" title="${e(tr('dacc_payables_hint', 'Не расход и не проводка: касса не тронута. Расходом станет при оплате в зарплатной ведомости.'))}">⚠ ${e(tr('dacc_payables', 'Начислено, не оплачено'))}: ${money(total, cur)}</div>
             <ul class="mt-1">${list.map(p => `<li>• ${e(tr('dacc_payables_housing', 'жильё'))} — ${e(p.person_name)}: ${money(p.amount, cur)} <span class="opacity-70">(${e(who(p))})</span></li>`).join('')}</ul>
@@ -832,12 +837,18 @@ function setView(v) {
     const was = ledgerKind();
     view = v;
     document.querySelectorAll('[data-dacc-view]').forEach(t => t.classList.toggle('tab-active', t.dataset.daccView === v));
-    $('daccOps').classList.toggle('hidden', v !== 'ops' && v !== 'box');
+    $('daccOps').classList.toggle('hidden', flow || v !== 'ops' && v !== 'box');
     $('daccAnalytics').classList.toggle('hidden', v !== 'analytics');
     $('daccPrasad')?.classList.toggle('hidden', v !== 'prasad');
     $('daccRevenue').classList.toggle('hidden', v !== 'revenue');
     // выручка — все валюты сразу и свои итоги: вкладки валют и плашки ленты ей не нужны
-    ['daccTabs', 'daccTotals', 'daccPeriodLine'].forEach(id => $(id).classList.toggle('hidden', v === 'revenue' || v === 'analytics' || v === 'prasad'));
+    ['daccTabs', 'daccTotals', 'daccPeriodLine'].forEach(id => $(id).classList.toggle('hidden', v === 'revenue' || v === 'analytics' || v === 'prasad' || flow));
+    if (flow) {
+        $('moneyFlow').hidden = v !== 'ops';
+        // у нового вида свой выбор срока
+        $('daccPeriod').classList.toggle('hidden', v === 'ops');
+        $('daccPayables').classList.toggle('hidden', v !== 'ops');
+    }
     try { localStorage.setItem('dept_account_view', v); } catch { /* нет хранилища */ }
     if (was !== ledgerKind()) setLedger(); else render();
 }
@@ -937,6 +948,7 @@ function render() {
     if (view === 'revenue') { renderRevenue(); return; }
     if (view === 'analytics') { renderAnalytics(); return; }
     if (view === 'prasad') { renderPrasad(); return; }
+    if (flow) return;
     const list = filtered();
     renderTotals(list);
     renderSummary();
@@ -962,6 +974,12 @@ async function init(options) {
     await Layout.init({ module: cfg.module, menuId: cfg.menuId, itemId: cfg.itemId });
     accounts = await loadAccounts();
     if (accounts === null) { $('daccNoAccess').classList.remove('hidden'); return; }
+    flow = accounts.length > 0 && MoneyFlow.wanted();
+    if (flow) {   // до загрузки данных — без прежних плашек и ленты
+        ['daccPeriod', 'daccOps'].forEach(id => $(id).classList.add('hidden'));
+        document.querySelector('[data-dacc-view="ops"]').textContent = 'Операции';
+        $('daccViewTabs').classList.add('max-w-full', 'overflow-x-auto');
+    }
     $('daccContent').classList.remove('hidden');
     // «Питание» — у всех департаментов, если подключён расчёт (dept-prasad.js)
     if (typeof DeptPrasad !== 'undefined') {
@@ -1090,9 +1108,17 @@ async function init(options) {
     if (!['month', 'quarter', 'year'].includes(step)) step = 'month';
     if (!['summary', 'table', 'charts'].includes(anSection)) anSection = 'summary';
     // сохранённая вкладка — только если она есть у этого департамента; без счетов — сразу выручка
-    const available = v => v === 'ops' || v === 'analytics' || (v === 'prasad' && typeof DeptPrasad !== 'undefined') || (v === 'revenue' && incomeRows.length) || (v === 'box' && hasBox);
+    const available = v => v === 'ops' || v === 'analytics' || (v === 'prasad' && typeof DeptPrasad !== 'undefined') || (v === 'revenue' && incomeRows.length) || (v === 'box' && hasBox && !flow);
     if (!curs.length) saved = 'revenue';
     else if (!available(saved)) saved = 'ops';
+    if (flow) {
+        $('daccTabBox').classList.add('hidden');
+        $('daccPayables').innerHTML = curs.map(payablesHtml).join('');
+        setView(saved);
+        const mine = (await Layout.db.rpc('fin_my_departments')).data?.find(x => x.id === cfg.department || x.code === cfg.department);
+        await MoneyFlow.mount($('moneyFlow'), null, { name: mine?.name || '', accounts });
+        return;
+    }
     if (saved !== 'ops') setView(saved);
     if (curs.length) await selectCurrency(curs[0]); else render();
 }

@@ -134,17 +134,22 @@ function build(J) {
 
 // ==================== СОСТОЯНИЕ ====================
 let root, ro = true, page = null, active = false;
+// Страница департамента: { name, accounts } — только его счета и только просмотр
+let dept = null, boxes = new Set();
 let TODAY, D0, D9, MM = [], YY = [], RG = [], LG = [];
 let scope = 'all', cur = 'INR', from, to, view = 'list', tab = 'all', so = 0, dir = -1, sel = null, grp = '', flt = null;
 let op = new Set(), lim = 60, ask = false, exp = {}, cmpk = 'out', all = true, ACT = [], gr = false, src = '', back = null, why = '', C = {};
 let mode = 'two', pa, pb, rg, it = null, free = {}, extra = new Map(), waiting = [], pendingLink = null, tipTimer;
 const $ = k => root.querySelector('.mf-' + k);
 const mix = () => all && (!flt || flt.multi) && ACT.length > 1;
-const needFix = e => e.x && !e.x.final && !e.x.moved;
-const inS = () => scope === 'all' ? i => A[i].vis : scope === 'com' ? i => A[i].vis && !A[i].d : scope.startsWith('a:') ? i => A[i].id === scope.slice(2) : i => A[i].vis && A[i].d === scope;
+const needFix = e => !dept && e.x && !e.x.final && !e.x.moved;
+// У департамента временная «Касса ДДС» — отдельно от его денег (ВГ 19.10)
+const inS = () => scope === 'all' ? i => A[i].vis && !boxes.has(A[i].id) : scope === 'box' ? i => boxes.has(A[i].id) : scope === 'com' ? i => A[i].vis && !A[i].d : scope.startsWith('a:') ? i => A[i].id === scope.slice(2) : i => A[i].vis && A[i].d === scope;
 const oneAcc = () => scope.startsWith('a:') ? A.find(a => a.id === scope.slice(2)) : null;
 const scopeDept = () => oneAcc() ? oneAcc().d : ['all', 'com'].includes(scope) ? '' : scope;
-const scopeName = () => scope === 'all' ? 'Все деньги ШРСК' : scope === 'com' ? 'Общие кассы и счета' : oneAcc()?.n || scope;
+// Видны не все счета (глава департамента) — это не «все деньги ШРСК»
+const allName = () => A.every(a => a.vis) ? 'Все деньги ШРСК' : 'Все мои счета';
+const scopeName = () => scope === 'all' ? dept?.name || allName() : scope === 'box' ? 'Касса ДДС' : scope === 'com' ? 'Общие кассы и счета' : oneAcc()?.n || scope;
 
 function monthOf(d) { const y = +d.slice(0, 4), m = +d.slice(5, 7); return [`${y}-${p2(m)}-01`, `${y}-${p2(m)}-${last(y, m)}`]; }
 function calendar() {
@@ -372,7 +377,7 @@ const loneButtons = e => {
         <button class="bt" data-pick="${e.id}">Указать замену</button>
         ${e.x.final ? '' : `<button class="bt" data-final="${e.id}">Отменено насовсем</button>`}`;
 };
-const loneTag = e => e.x.final ? '<span class="t">отменено насовсем</span>' : e.x.moved ? '<span class="t">отменено, перенесено на другой счёт</span>' : '<span class="t y">отменено, замена не указана</span>';
+const loneTag = e => dept && !e.x.final && !e.x.moved ? '<span class="t">отменено</span>' : e.x.final ? '<span class="t">отменено насовсем</span>' : e.x.moved ? '<span class="t">отменено, перенесено на другой счёт</span>' : '<span class="t y">отменено, замена не указана</span>';
 
 function card(x) {
     const e = x.e, hist = e.h || [], more = extra.get(e.id);
@@ -432,8 +437,8 @@ function drawList() {
         const cats = [...new Set(K.flatMap(c => x.by[c].ks).filter(k => k.k !== 'mv' && !(e.t === 'expense' && k.k === 'in')).map(k => k.key))].join(', ');
         const w = fixedCur(e), objs = [...new Set(K.flatMap(c => x.by[c].ks).map(k => k.obj).filter(Boolean))].join(', ');
         return `<button class="o" data-i="${e.id}" aria-pressed="${sel === e.id}"><span>${e.d.slice(8)}.${e.d.slice(5, 7)}</span><span><span class="${q ? '' : 'cl'}">${e.x ? '<s>' + hl(e.c, q) + '</s>' : hl(e.c, q)}</span>${q ? '<br>' : ''}
-            <span class="s">${[scope === 'all' || scope === 'com' || e.t === 'transfer' ? accName(e) : '', cats, objs, person(e)].filter(Boolean).map(s => hl(s, q)).join(', ')}</span>
-            ${p && !oneAcc() && p.d !== scope ? `<span class="t">${p.d ? 'оплатил ' + esc(p.s) : 'из общей кассы'}</span>` : ''}${(e.h || []).length ? `<span class="t y">${w ? 'валюта исправлена: ' + amt(w.l).replace('−', '') + ' → ' + amt(e.l).replace('−', '') : 'исправлено'}</span>` : ''}${
+            <span class="s">${[scope === 'all' && !dept || scope === 'com' || e.t === 'transfer' ? accName(e) : '', cats, objs, person(e)].filter(Boolean).map(s => hl(s, q)).join(', ')}</span>
+            ${p && !oneAcc() && p.d !== (dept?.name || scope) ? `<span class="t">${p.d ? 'оплатил ' + esc(p.s) : 'из общей кассы'}</span>` : ''}${(e.h || []).length ? `<span class="t y">${w ? 'валюта исправлена: ' + amt(w.l).replace('−', '') + ' → ' + amt(e.l).replace('−', '') : 'исправлено'}</span>` : ''}${
             e.x ? `<span class="t ${needFix(e) ? 'y' : ''}">${e.x.final ? 'отменено насовсем' : 'отменено'}</span>` : ''}${e.back ? '<span class="t y">деньги вернулись</span>' : ''}${e.rd ? `<span class="t y">в тексте: ${e.rd}</span>` : ''}${e.att ? '<span class="t">есть чек</span>' : ''}</span>
             <span class="n">${K.map(c => { const v = val(x, c), n = neutral(x, c); return `<span class="${!n && !e.x && v > 0 && (tab !== 'mv' || x.by[c].x) ? 'in' : !n && !e.x && v < 0 ? 'ou' : ''}">${e.x ? '<s>' + fm(v, c) + '</s>' : n || tab === 'mv' && !x.by[c].x ? fm(v, c) : sg(v, c)}</span>`; }).join('<br>')}</span>
             ${bal ? `<span class="bal">${K.map(c => pl(x.b[c], c)).join('<br>')}</span>` : ''}</button>`;
@@ -536,11 +541,11 @@ function drawFix() {
     const l = C.L.filter(x => needFix(x.e)), f = C.L.filter(x => (x.e.h || []).length), g = C.L.filter(x => x.e.x && !needFix(x.e));
     const box = x => {
         const e = x.e, warn = needFix(e);
-        return `<div class="box fx"><span class="t ${warn ? 'y' : ''}" ${e.x ? '' : 'style="background:#e1f3e8;color:#14713f"'}>${warn ? '⚠ Отменено, замена не указана' : e.x ? (e.x.final ? 'Отменено насовсем' : 'Отменено, перенесено на другой счёт') : fixedCur(e) ? 'Исправлена валюта' : 'Исправлено'}</span>
+        return `<div class="box fx"><span class="t ${warn ? 'y' : ''}" ${e.x ? '' : 'style="background:#e1f3e8;color:#14713f"'}>${warn ? '⚠ Отменено, замена не указана' : e.x ? (e.x.final ? 'Отменено насовсем' : e.x.moved ? 'Отменено, перенесено на другой счёт' : 'Отменено') : fixedCur(e) ? 'Исправлена валюта' : 'Исправлено'}</span>
             <div class="l"><b>${esc(e.c)}</b><b>${e.x ? '' : amt(e.l)}</b></div><div class="s">${day(e.d)}, ${esc(accName(e))}</div>${e.x ? chain(e.x, e) + (ro || !page || !warn ? '' : `<div class="r" style="margin-top:12px">${loneButtons(e)}</div>`)
             : e.h.map(h => chain(h, e)).join('') + `<div class="l"><span>${dm(e.cr)}. Внесли правильную, действует</span><span>${amt(e.l)}</span></div>`}</div>`;
     };
-    $('body').innerHTML = `<p style="margin:14px 0">Без замены: <b>${l.length}</b>. Исправлено: <b>${f.length}</b>. Отменено насовсем: <b>${g.length}</b>.</p>${[...l, ...f, ...g].map(box).join('') || '<p class="s">Исправлений за этот период не было.</p>'}`;
+    $('body').innerHTML = `<p style="margin:14px 0">${dept ? '' : `Без замены: <b>${l.length}</b>. `}Исправлено: <b>${f.length}</b>. Отменено${dept ? '' : ' насовсем'}: <b>${g.length}</b>.</p>${[...l, ...f, ...g].map(box).join('') || '<p class="s">Исправлений за этот период не было.</p>'}`;
 }
 
 // ==================== ОБЩАЯ ПЕРЕРИСОВКА ====================
@@ -548,8 +553,13 @@ function draw() {
     C = calc();
     const withOps = new Set(E.flatMap(e => e.l.flatMap(l => l[1].map(p => p[0])))), my = A.filter(a => a.vis);
     const deps = [...new Set(my.map(a => a.d).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru'));
-    $('sc').innerHTML = `<option value="all">Все деньги ШРСК</option><option value="com">Общие кассы и счета</option><optgroup label="Департаменты и люди">${deps.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}</optgroup>
+    $('sc').innerHTML = `<option value="all">${allName()}</option>${my.some(a => !a.d) ? '<option value="com">Общие кассы и счета</option>' : ''}<optgroup label="Департаменты и люди">${deps.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}</optgroup>
         <optgroup label="Один счёт">${my.filter(a => withOps.has(a.i)).sort((a, b) => a.n.localeCompare(b.n, 'ru')).map(a => `<option value="a:${a.id}">${esc(a.n)}</option>`).join('')}</optgroup>`;
+    if (dept) {
+        const own = my.filter(a => withOps.has(a.i) && !boxes.has(a.id)), hasBox = my.some(a => withOps.has(a.i) && boxes.has(a.id));
+        $('sc').innerHTML = `<option value="all">${esc(dept.name)}</option>${own.length > 1 || hasBox ? own.map(a => `<option value="a:${a.id}">${esc(a.n)}</option>`).join('') : ''}${hasBox ? '<option value="box">Касса ДДС на хранении</option>' : ''}`;
+        $('sc').hidden = $('sc').options.length < 2;
+    }
     $('sc').value = scope;
     drawHead();
     const n = C.L.filter(x => needFix(x.e)).length;
@@ -570,7 +580,7 @@ const reset = () => { sel = null; flt = null; op.clear(); lim = 60; ask = false;
 // иначе сохранённая ссылка застряла бы на старом месяце
 function saveUrl() {
     const u = new URL(location.href), set = (k, v) => v ? u.searchParams.set(k, v) : u.searchParams.delete(k), m = monthOf(TODAY), def = from === m[0] && to === m[1];
-    ['new', 'op', 'action', 'source', 'receipt', 'type', 'approval', 'category', 'object'].forEach(k => u.searchParams.delete(k));
+    ['flow', 'new', 'op', 'action', 'source', 'receipt', 'type', 'approval', 'category', 'object'].forEach(k => u.searchParams.delete(k));
     if (flt?.cat) set('category', flt.cat + (flt.cafe ? '|' + flt.cafe : ''));
     if (flt?.obj) set('object', flt.obj);
     set('account', oneAcc()?.id); set('scope', oneAcc() || scope === 'all' ? '' : scope);
@@ -762,7 +772,7 @@ function onClick(ev) {
 
 const ICON = d => `<svg width="17" height="17" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="${d}"/></svg>`;
 function shell() {
-    root.innerHTML = `<header class="mfh"><h1>Движение денег</h1><div class="mf-add" ${ro || !page ? 'hidden' : ''}>
+    root.innerHTML = `<header class="mfh" ${dept ? 'hidden' : ''}><h1>Движение денег</h1><div class="mf-add" ${ro || !page ? 'hidden' : ''}>
         <button class="gi" data-new="income">${ICON('M12 19V5m0 0l-6 6m6-6l6 6')}<span>Приход</span></button>
         <button class="go" data-new="expense">${ICON('M12 5v14m0 0l-6-6m6 6l6-6')}<span>Расход</span></button>
         <button class="gt" data-new="transfer">${ICON('M7 16l-4-4m0 0l4-4m-4 4h18M17 8l4 4m0 0l-4 4m4-4H3')}<span>Перевод</span></button>
@@ -781,9 +791,14 @@ function shell() {
 }
 
 async function load() {
-    const [{ data, error }, { data: w }] = await Promise.all([Layout.db.rpc('fin_money_flow'), Layout.db.from('fin_v_chat_drafts').select('department_id, amount, currency')]);
+    const [{ data, error }, { data: w }] = await Promise.all([Layout.db.rpc('fin_money_flow'), dept ? { data: [] } : Layout.db.from('fin_v_chat_drafts').select('department_id, amount, currency')]);
     if (error) { Layout.handleError(error, 'Движение денег'); $('body').innerHTML = '<p class="warn">Не удалось загрузить операции. Обновите страницу.</p>'; return false; }
     build(data);
+    if (dept) {
+        const ids = new Set(dept.accounts.map(a => a.account_id));
+        A.forEach(a => a.vis = ids.has(a.id));
+        E = E.filter(e => e.l.some(l => l[1].some(p => A[p[0]].vis)));
+    }
     const dep = new Map(FinUtils.refs.accounts.map(a => [a.department_id, A.find(x => x.id === a.account_id)?.d]));
     waiting = (w || []).map(x => ({ ...x, dept: dep.get(x.department_id) || '' }));
     calendar();
@@ -826,11 +841,14 @@ function fromUrl() {
     pb = monthOf(TODAY); pa = prev ? [prev[0], prev[1]] : [...pb]; rg = [D0, D9];
 }
 
-// page — действия страницы ДДС (fin-dds.js); без него и без права fin_admin — только просмотр
-async function mount(el, actions) {
+// page — действия страницы ДДС (fin-dds.js); без него и без права fin_admin — только просмотр.
+// department — страница департамента (dept-account.js)
+async function mount(el, actions, department) {
+    dept = department || null;
+    boxes = new Set((dept?.accounts || []).filter(a => a.purpose === 'cashbox').map(a => a.account_id));
     root = el;
     page = actions || null;
-    ro = !window.hasPermission?.('fin_admin');
+    ro = !!dept || !window.hasPermission?.('fin_admin');
     active = true;
     root.classList.add('mf');
     root.hidden = false;
@@ -843,5 +861,9 @@ async function mount(el, actions) {
     if (sel) root.querySelector(`.o[data-i="${sel}"]`)?.scrollIntoView({ block: 'center' });
 }
 
-window.MoneyFlow = { mount, reload, get active() { return active; } };
+// Новый вид — основной (ВГ 02.01.2027). Прежний журнал — запасной, по ссылке ?old=1;
+// на английском и хинди пока тоже он: тексты нового вида ещё не переведены
+const wanted = () => new URLSearchParams(location.search).get('old') !== '1' && Layout.currentLang === 'ru';
+
+window.MoneyFlow = { mount, reload, wanted, get active() { return active; } };
 })();
