@@ -248,6 +248,8 @@ function calc(a = from, b = to) {
     return { r, L };
 }
 
+// Стрелка у счёта в «Остатке» — только где по сумме не видно, откуда и куда: перевод, обмен, зачёт (ВГ 02.01.2027)
+const arr = (x, z) => { const y = x.by[A[z.i].c]; return !z.v || !y || y.i || y.o ? '' : `<svg class="${z.v > 0 ? 'in' : 'ou'}" width="13" height="13" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3" role="img" aria-label="${z.v > 0 ? T('Пришло') : T('Ушло')}"><path stroke-linecap="round" stroke-linejoin="round" d="${z.v > 0 ? 'M12 20V4m-7 7 7-7 7 7' : 'M12 4v16m7-7-7 7-7-7'}"/></svg> `; };
 const payer = e => { const m = e.l.filter(x => x[0] === 'transfer').flatMap(x => x[1]).filter(p => p[1] < 0); return e.t === 'expense' && m.length ? A[m[0][0]] : null; };
 const accName = e => {
     const p = e.l[0][1], f = s => A[(p.find(x => x[1] * s > 0) || p[0])[0]];
@@ -475,7 +477,7 @@ function drawList() {
             ${p && !oneAcc() && p.d !== (dept?.name || scope) ? `<span class="t">${p.d ? T('оплатил {0}', esc(p.s)) : T('из общей кассы')}</span>` : ''}${(e.h || []).length ? `<span class="t y">${w ? `${T('валюта исправлена')}: ` + amt(w.l).replace('−', '') + ' → ' + amt(e.l).replace('−', '') : T('исправлено')}</span>` : ''}${
             e.x ? `<span class="t ${needFix(e) ? 'y' : ''}">${e.x.final ? T('отменено насовсем') : T('отменено')}</span>` : ''}${e.back ? `<span class="t y">${T('деньги вернулись')}</span>` : ''}${e.rd ? `<span class="t y">${T('в тексте')}: ${e.rd}</span>` : ''}${e.att ? `<span class="t">${T('есть чек')}</span>` : ''}${K.some(c => x.by[c].f) ? `<span class="t">${T('зачёт, без денег')}</span>` : ''}</span>
             <span class="n">${K.map(c => { const v = val(x, c), n = neutral(x, c); return `<span class="${!n && !e.x && v > 0 && (tab !== 'mv' || x.by[c].x) ? 'in' : !n && !e.x && v < 0 ? 'ou' : ''}">${e.x ? '<s>' + fm(v, c) + '</s>' : n || tab === 'mv' && !x.by[c].x ? fm(v, c) : sg(v, c)}</span>`; }).join('<br>')}</span>
-            <span class="bal">${x.ab.filter(z => K.includes(A[z.i].c)).map((z, i) => (i ? '' : `<i>${T('Остаток')}: </i>`) + `${named ? `<small>${esc(A[z.i].s)}</small>` : ''}<span>${pl(z.b, A[z.i].c)}</span>`).join('')}</span></button>`;
+            <span class="bal">${x.ab.filter(z => K.includes(A[z.i].c)).map((z, i) => (i ? '' : `<i>${T('Остаток')}: </i>`) + `${named || arr(x, z) ? `<small>${arr(x, z)}${esc(A[z.i].s)}</small>` : ''}<span>${pl(z.b, A[z.i].c)}</span>`).join('')}</span></button>`;
     };
     let h = `<div class="h">${[[0, T('Дата')], [1, T('Что')], [2, T('Сумма')]].map(x => `<button class="${x[0] === 2 ? 'n' : ''}" data-s="${x[0]}" aria-pressed="${so === x[0]}">${x[1]}${so === x[0] ? (dir < 0 ? ' ↓' : ' ↑') : ''}</button>`).join('')}<span class="bal s">${T('Остаток')}</span></div>`;
     const live = M.filter(x => !x.e.x);

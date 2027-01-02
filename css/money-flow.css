@@ -48,6 +48,7 @@ main.mf-on > :not(#moneyFlow):not(#shopHandoverBanner) { display: none !importan
 .mf .bal small, .mf .bal span { display:block }
 .mf .bal small { font-size:12.5px; white-space:normal }
 .mf .bal i { display:none; font-style:normal }
+.mf .bal svg { display:inline-block; vertical-align:-1.5px }
 .mf .bal span + small { margin-top:4px }
 .mf .gr { display:flex; justify-content:space-between; gap:10px; width:100%; border:0; border-bottom:1px solid #cbd0d6; background:#fafbfb; padding:12px 16px; font-weight:600; text-align:left }
 .mf .gr span:last-child { white-space:nowrap }
