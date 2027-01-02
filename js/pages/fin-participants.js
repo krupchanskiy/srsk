@@ -120,6 +120,7 @@ async function selectRetreat(retreatId) {
     await Promise.all([loadParticipants(), loadRetreatRates()]);
 }
 
+let всеИзГруппы = false;                    // стороннее мероприятие: показать и тех, у кого своих денег нет
 let pFilter = 'all';                       // all | debt | advance
 let pSort = { key: 'net', dir: 'desc' };   // сортировка по итогу (крупнейшие долги сверху)
 
@@ -174,9 +175,9 @@ function renderOrganizer() {
     const блоки = Object.values(b?.blocks || {}), сумма = f => блоки.reduce((a, x) => a + (Number(x[f]) || 0), 0);
     const долг = Number(b?.net) || 0, внесено = сумма('charged') + (Number(b?.general_charged) || 0) - сумма('written_off') - долг;
     const показатели = начислено ? [['Начислено', m(сумма('charged') + (Number(b?.general_charged) || 0), c)],
-        ...(аванс ? [['Аванс', m(аванс)]] : []), [c === 'INR' || !аванс ? 'Оплачено' : 'Оплачено вместе с авансом', m(Math.max(0, внесено - (c === 'INR' ? аванс - наСобытии : 0)), c)],
+        ...(аванс ? [['Предоплата', m(аванс)]] : []), [c === 'INR' || !аванс ? 'Оплачено' : 'Оплачено вместе с предоплатой', m(Math.max(0, внесено - (c === 'INR' ? аванс - наСобытии : 0)), c)],
         наСобытии > 0.009 && c === 'INR' && долг > наСобытии ? ['Осталось', `<span class="text-error">${m(долг - наСобытии)}</span>`] : долг > 0.009 ? ['Осталось', `<span class="text-error">${m(долг, c)}</span>`] : долг < -0.009 ? ['Лишнее', m(-долг, c)] : ['Долга нет', '<span class="text-green-800">Оплачено</span>']]
-        : [['Начислено', '<span class="text-amber-800">⚠ Ещё нет</span>'], ['Аванс', m(аванс)]];
+        : [['Начислено', '<span class="text-amber-800">⚠ Ещё нет</span>'], ['Предоплата', m(аванс)]];
     const сами = начислено ? (группа.sheet.lines || []).filter(l => l.self_pay && l.included !== false && l.self_payer_id) : [];
     const самиHtml = сами.map(l => { const d = Number(participants.find(p => p.participant_id === l.self_payer_id)?.balance?.net) || 0, v = participants.find(p => p.participant_id === l.self_payer_id)?.balance?.currency || 'INR';
         return `<button type="button" class="link" data-org-open="${l.self_payer_id}">${e(l.label || 'без имени')}</button> ${d > 0.009 ? m(d, v) : 'оплачено'}`; }).join(', ');
@@ -185,15 +186,23 @@ function renderOrganizer() {
     const вЧерновике = !организатор?.начислено && черновик && ((группа.sheet.lines || []).find(l => l.org)?.label || группа.sheet.prices?.draft_payer?.name);
     const имя = вЧерновике ? `Платит <b>${e(вЧерновике)}</b>` : организатор ? `Платит <button type="button" class="link font-semibold" data-org-open="${организатор.id}">${e(организатор.name)}</button>` : '<span class="text-amber-800 font-medium">Организатор не назначен</span>';
     const выбор = организатор?.начислено || вЧерновике ? '' : `<select id="orgSelect" class="select select-bordered select-sm max-w-xs ml-1" aria-label="Организатор">
-        <option value="">${организатор ? 'Снять' : 'Выбрать из участников'}</option>${варианты}</select>`;
+        ${организатор && !participants.some(p => p.participant_id === организатор.id) ? `<option value="${организатор.id}" selected>Сменить организатора</option>` : ''}
+        <option value="">${организатор ? 'Без организатора' : 'Выбрать из участников'}</option>${варианты}</select>`;
     const админ = window.hasPermission?.('fin_admin');
     const кнопки = !админ ? '' : `<div class="flex flex-wrap gap-2 w-full sm:w-auto">${начислено ? '<button type="button" class="btn flex-1 sm:flex-none" data-group="sum">Сводка</button>' : ''}
         <button type="button" class="btn flex-1 sm:flex-none ${начислено && !черновик ? '' : 'btn-primary'}" data-group="open">${черновик ? 'Продолжить расчёт' : начислено ? 'Открыть расчёт' : 'Начислить группе'}</button>
-        ${начислено && !черновик && (долг > 0.009 || наСобытии > 0.009) ? '<button type="button" class="btn btn-primary w-full sm:w-auto" data-group="pay">Принять оплату</button>' : ''}</div>`;
+        ${начислено && !черновик && долг - наСобытии > 0.009 ? '<button type="button" class="btn btn-primary w-full sm:w-auto" data-group="pay">Принять оплату</button>' : ''}</div>`;
     el.innerHTML = `<div class="card bg-base-100 p-4 sm:p-5"><div class="flex flex-wrap items-start justify-between gap-4"><div class="min-w-0"><div class="text-xl font-bold">${e(r.name_ru || r.short_name || '')}</div>
         <div class="text-sm mt-1">${имя}${выбор}${черновик ? '. Есть черновик, он не начислен' : ''}</div></div>${кнопки}</div>
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-4">${показатели.map(([a, v]) => `<div class="rounded-xl bg-base-200 p-3"><div class="text-sm">${a}</div><div class="text-xl font-bold tabular-nums">${v}</div></div>`).join('')}</div>
         ${сами.length ? `<div class="mt-4 border-t border-base-300 pt-3 text-sm">Платят сами: ${самиHtml}</div>` : ''}</div>`;
+}
+
+// Новое окно вместо прежней карточки; старая система расчёта (Сева-ретрит) — как было
+function открытьСчёт(pid) {
+    const p = participants.find(x => x.participant_id === pid), r = retreats.find(x => x.id === currentRetreat);
+    if (!window.hasPermission?.('fin_admin') || !новаяСистема(p?.balance)) return openCardById(pid);
+    return noEventMode ? FinPay.open([pid], { счёт: true }) : r?.is_external ? FinGroup.счёт(pid) : openCardById(pid);
 }
 
 // Назначить организатора из списка — пишется контактным лицом мероприятия
@@ -234,6 +243,14 @@ function renderParticipants() {
         if (query && !(p.name || '').toLowerCase().includes(query)) return false;
         return true;
     });
+    // За группу платит организатор: строки из одних прочерков только мешали (ВГ, 31.12)
+    const внешнее = !noEventMode && retreats.find(x => x.id === currentRetreat)?.is_external;
+    const естьДеньги = p => BLOCKS.some(k => ['charged', 'paid', 'balance'].some(x => Math.abs(Number(p.balance.blocks?.[k]?.[x]) || 0) > 0.005))
+        || ['general_charged', 'general_paid', 'net'].some(x => Math.abs(Number(p.balance[x]) || 0) > 0.005);
+    const безДенег = внешнее && !query && pFilter === 'all' ? list.filter(p => !естьДеньги(p)).length : 0;
+    if (безДенег && !всеИзГруппы) list = list.filter(естьДеньги);
+    const остальныеHtml = !безДенег ? '' : `<tr><td colspan="7" class="text-center"><button type="button" class="btn btn-ghost btn-sm" data-show-all="1">${
+        всеИзГруппы ? 'Скрыть тех, у кого нет своих начислений и платежей' : `Без своих начислений и платежей: ${безДенег}. Показать`}</button></td></tr>`;
     list.sort((a, b) => {
         // организатор — всегда первым (ВГ 16.12)
         if (организатор && (a.participant_id === организатор.id) !== (b.participant_id === организатор.id))
@@ -265,8 +282,8 @@ function renderParticipants() {
             <td class="text-right">${fmtNet(Number(b.general_debt) - Number(b.general_advance), cur)}</td>
             <td class="text-right font-semibold">${fmtNetWord(b.net, cur, b)}${crmCancelledBadge(p)}</td>
         </tr>`;
-    }).join('') || `<tr><td colspan="7" class="text-center py-6 opacity-60">${noEventMode && !query
-        ? 'Долгов и авансов нет' : t('fin_nothing_found')}</td></tr>`;
+    }).join('') + остальныеHtml || `<tr><td colspan="7" class="text-center py-6 opacity-60">${noEventMode && !query
+        ? 'Долгов и предоплат нет' : t('fin_nothing_found')}</td></tr>`;
     renderParticipantsSummary();
 }
 
@@ -381,11 +398,16 @@ function crmCancelledBadge(p) {
 
 // Итог со словом: «Долг ₹N» / «Аванс ₹N» — знак и цвет не спорят друг с другом.
 // Ноль при наличии начислений — это «Оплачено», а не пустота (ВГ, 26.08)
+// До начисления лишние деньги — «Предоплата», после — «Лишнее»: одно слово во всех окнах (ВГ, 31.12)
+function словоПлюса(b) {
+    const начислено = BLOCKS.reduce((a, k) => a + (Number(b?.blocks?.[k]?.charged) || 0), Number(b?.general_charged) || 0);
+    return начислено > 0.005 ? наЯзыке('Лишнее', 'Overpaid', 'अधिक भुगतान') : наЯзыке('Предоплата', 'Prepayment', 'अग्रिम भुगतान');
+}
 function fmtNetWord(n, cur = 'INR', balance) {
     const v = Number(n) || 0;
     const s = FinUtils.fmtMoney(Math.abs(v), cur);
     if (v > 0) return `<span class="badge badge-error badge-outline whitespace-nowrap font-mono">${t('fin_debt')} ${s}</span>`;
-    if (v < 0) return `<span class="badge badge-success badge-outline whitespace-nowrap font-mono">${t('fin_advance')} ${s}</span>`;
+    if (v < 0) return `<span class="badge badge-success badge-outline whitespace-nowrap font-mono">${словоПлюса(balance)} ${s}</span>`;
     const начислено = balance
         ? BLOCKS.reduce((a, k) => a + (Number(balance.blocks?.[k]?.charged) || 0), 0)
         : 0;
@@ -1032,7 +1054,7 @@ function renderCardBlocks(b) {
     const частиИтога = Object.entries(неттоВал).map(([cur, v]) => ({ cur, v }));
     const всеДолг = частиИтога.length && частиИтога.every(x => x.v > 0);
     const всеАванс = частиИтога.length && частиИтога.every(x => x.v < 0);
-    const подпись = всеДолг ? t('fin_debt') : всеАванс ? t('fin_advance') : t('fin_total');
+    const подпись = всеДолг ? t('fin_debt') : всеАванс ? словоПлюса(b) : t('fin_total');
     const цвет = всеДолг ? 'text-error' : всеАванс ? 'text-success' : '';
     // при чистом авансе показываем модуль — знак и слово не должны спорить
     const показИтога = частиИтога.map(x => ({ cur: x.cur, v: всеАванс ? -x.v : x.v }));
@@ -1067,7 +1089,7 @@ function renderCardBlocks(b) {
         `<div class="border-2 rounded-lg p-2 ${totalNet > 0 ? 'border-error' : totalNet < 0 ? 'border-success' : 'border-base-300'}">
             <div class="text-xs font-semibold uppercase opacity-60 mb-1 flex justify-between items-start gap-1">${t('fin_total')}${списатьВсё}</div>
             <div class="text-xs flex justify-between gap-2 items-start"><span>${t('fin_debt')}</span>${фмтВалHtml(долгВал, валютаИтога)}</div>
-            <div class="text-xs flex justify-between gap-2 items-start"><span>${t('fin_advance')}</span>${фмтВалHtml(авансВал, валютаИтога)}</div>
+            <div class="text-xs flex justify-between gap-2 items-start"><span>${словоПлюса(b)}</span>${фмтВалHtml(авансВал, валютаИтога)}</div>
             <div class="text-sm flex justify-between gap-2 mt-1 pt-1 border-t border-base-200 items-start"><span>${t('fin_total')}</span>${итогHtml}${crmCancelledBadge(participants.find(x => x.participant_id === card.id))}</div>
         </div>`;
 }
@@ -3577,17 +3599,29 @@ function openRefund(postingId) {
 // Возврат аванса деньгами (ВГ, 05.09): у платежей до рубежа исходной проводки
 // нет, возвращать «с проводки» нечего — поэтому отдельный режим той же модалки.
 // Пустой refundPostingId и есть признак режима.
+// Вернуть деньги прямо из нового окна (ВГ, 31.12): прежняя карточка не открывается,
+// после записи окно получает свежие суммы
+let послеВозврата = null;
+async function refundFor(pid, готово = null) {
+    if (!participants.some(p => p.participant_id === pid)) await loadParticipants();
+    const p = participants.find(x => x.participant_id === pid);
+    if (!p || !(Number(p.balance.net) < -0.005)) { Layout.showNotification('Возвращать нечего', 'info'); return; }
+    card.id = pid; card.name = p.name;
+    openRefundAdvance();
+    послеВозврата = готово;
+}
 function openRefundAdvance() {
+    послеВозврата = null;
     const b = participants.find(x => x.participant_id === card.id)?.balance;
     const аванс = Math.max(-(Number(b?.net) || 0), 0);
     if (аванс <= 0.005) return;
     requestIds.refund = requestIds.refund || FinUtils.newRequestId();
     document.getElementById('refundPostingId').value = '';
-    document.getElementById('refundTitle').textContent = t('fin_refund_advance_title');
+    document.getElementById('refundTitle').textContent = словоПлюса(b) === 'Лишнее' ? 'Вернуть лишнее' : наЯзыке('Вернуть предоплату', t('fin_refund_advance_title'), t('fin_refund_advance_title'));
     // аванс — в валюте гостя (новая система) или в ₹ (Сева-ретрит)
     const cur = валютаРасчёта(b);
     document.getElementById('refundInfo').textContent =
-        `${card.name} · ${t('fin_advance')}: ${FinUtils.fmtMoney(аванс, cur)}`;
+        `${card.name} · ${словоПлюса(b)}: ${FinUtils.fmtMoney(аванс, cur)}`;
     const счета = document.getElementById('refundAccount');
     // первыми — счета в валюте аванса: возврат без пересчёта
     счета.innerHTML = счетаВозврата(cur, true);
@@ -3635,8 +3669,11 @@ async function submitRefund(ev) {
     if (FinUtils.handleResult(res)) {
         requestIds.refund = null;
         document.getElementById('refundModal').close();
+        const готово = послеВозврата;
+        послеВозврата = null;
         await FinUtils.reloadAccounts();
         await refreshAfterChange();
+        await готово?.();
     }
 }
 
@@ -3970,19 +4007,20 @@ async function init() {
     });
     document.getElementById('orgLine')?.addEventListener('click', ev => {
         const b = ev.target.closest('[data-org-open]');
-        if (b) openCardById(b.dataset.orgOpen);
+        if (b) открытьСчёт(b.dataset.orgOpen);
         const g = ev.target.closest('[data-group]')?.dataset.group;
         if (g) (g === 'sum' ? FinGroup.сводка : g === 'pay' ? FinGroup.оплата : FinGroup.open)();
     });
     const pBody = document.getElementById('participantsBody');
     pBody.addEventListener('click', ev => {
+        if (ev.target.closest('[data-show-all]')) { всеИзГруппы = !всеИзГруппы; renderParticipants(); return; }
         const row = ev.target.closest('tr[data-pid]');
-        if (row) openCard(row.dataset.pid);
+        if (row) открытьСчёт(row.dataset.pid);
     });
     pBody.addEventListener('keydown', ev => {
         if (ev.key !== 'Enter' && ev.key !== ' ') return;
         const row = ev.target.closest('tr[data-pid]');
-        if (row) { ev.preventDefault(); openCard(row.dataset.pid); }
+        if (row) { ev.preventDefault(); открытьСчёт(row.dataset.pid); }
     });
     document.getElementById('cardModal').addEventListener('click', ev => {
         const refundBtn = ev.target.closest('[data-refund]');
@@ -4085,7 +4123,7 @@ async function copySummary() {
         }
     }
     const net = Number(b.net) || 0;
-    lines.push(net > 0 ? `${t('fin_debt')}: ${money(net)}` : net < 0 ? `${t('fin_advance')}: ${money(-net)}` : t('fin_settled'));
+    lines.push(net > 0 ? `${t('fin_debt')}: ${money(net)}` : net < 0 ? `${словоПлюса(b)}: ${money(-net)}` : t('fin_settled'));
     const ok = await FinUtils.copyText(lines.join('\n'));
     Layout.showNotification(ok ? t('fin_copied') : t('fin_copy_failed'), ok ? 'success' : 'error');
 }
@@ -4111,12 +4149,12 @@ async function payAnyPerson(pid, name) {
     openPayment();
 }
 
-window.FinParticipants = { retreat: () => retreats.find(r => r.id === currentRetreat), retreats: () => retreats, noEvent: () => noEventMode,
+window.FinParticipants = { balanceWord: словоПлюса, retreat: () => retreats.find(r => r.id === currentRetreat), retreats: () => retreats, noEvent: () => noEventMode,
     notes: p => { const x = (p.balance.problems || []).filter(y => !ждётКурса(y));
         return (x.length ? `<span class="badge badge-warning badge-sm" title="${e(x.map(y => y.message).join('\n'))}">⚠ Долг посчитан не полностью: ${x.length}</span>` : '') + строкаДоговорённости(p, true) + строкаАванса(p); },
     prepareCard, cardId: () => card.id, payments: () => card.payments || [], charges: () => cardChargesById, addDealNote, reloadNotes: loadDebtorNotes,
     openCardFull: pid => openCard(pid, true), openWriteOff, openCancelCharge, offset: offsetFromCompanion, settle: сменитьВалютуРасчёта,
     problems: renderCardProblems, deposit: loadCardDeposit, person: renderCardPerson, lateHint: renderLateHint, tailHtml: хвостHtml, cancelReason, ratesText, refundAccounts: счетаВозврата,
-    currentRetreat: () => currentRetreat, list: () => participants, refresh: refreshAfterChange, changed, receipt: () => receipt, finishReceipt, ensureObjectId, reloadRates: loadRetreatRates, rateIsOwn: c => !!retreatRateOwn[c], noEventRetreatId, reload: loadParticipants, openCardById, openPaymentFor, rates: () => retreatRates, reloadGroup: loadOrganizer, openCharge, closeCharge, openPayment, closePayment, addChargeRow, addPayRow, addOtherParticipantRow, syncFromCrm, copySummary, openRecalc, onBaseCurrencyChange, removeChange, removeDonation, addChangeRow, keepAsDonation, openWithdraw, openOtherCurrencyPicker, acceptInOtherCurrency, openRefundAdvance };
+    currentRetreat: () => currentRetreat, list: () => participants, refresh: refreshAfterChange, changed, receipt: () => receipt, finishReceipt, ensureObjectId, reloadRates: loadRetreatRates, rateIsOwn: c => !!retreatRateOwn[c], noEventRetreatId, reload: loadParticipants, openCardById, openPaymentFor, rates: () => retreatRates, reloadGroup: loadOrganizer, openCharge, closeCharge, openPayment, closePayment, addChargeRow, addPayRow, addOtherParticipantRow, syncFromCrm, copySummary, openRecalc, onBaseCurrencyChange, removeChange, removeDonation, addChangeRow, keepAsDonation, openWithdraw, openOtherCurrencyPicker, acceptInOtherCurrency, openRefundAdvance, refundFor };
 init();
 })();

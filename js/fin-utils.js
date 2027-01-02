@@ -5,6 +5,7 @@
 (function() {
 'use strict';
 
+const plainNames = new Map();   // человек → { first_name, last_name }
 const CURRENCY_SYMBOLS = { INR: '₹', RUB: '₽', USD: '$', EUR: '€' };
 
 // « (02.08–30.09.2026)» по датам ретрита; строки YYYY-MM-DD режем без Date —
@@ -179,6 +180,23 @@ const FinUtils = {
                 return `<span class="${cls}">${this.fmtMoney(total, code)}</span>`;
             })
             .join(' · ');
+    },
+
+    // Обычное имя рядом с духовным: «Радха даси (Мария Иванова)». Пусто — духовного нет или совпадают
+    async loadPlainNames(ids) {
+        const нет = [...new Set(ids)].filter(id => id && !plainNames.has(id));
+        const порции = [];
+        for (let i = 0; i < нет.length; i += 100) порции.push(нет.slice(i, i + 100));
+        await Promise.all(порции.map(async п => {
+            const { data, error } = await Layout.db.from('vaishnavas').select('id, first_name, last_name').in('id', п);
+            if (error) { Layout.handleError(error, 'Имена'); return; }
+            data.forEach(v => plainNames.set(v.id, v));
+        }));
+    },
+    plainName(id, name, v = plainNames.get(id)) {
+        const ровно = s => String(s || '').replace(/\s+/g, ' ').trim();
+        const x = ровно(`${v?.first_name || ''} ${v?.last_name || ''}`);
+        return !name || x.toLowerCase() === ровно(name).toLowerCase() ? '' : x;
     },
 
     typeLabel(type) {

@@ -296,11 +296,79 @@ async function loadPrices() {
         .eq('retreat_id', retreatId);
     if (error) { Layout.handleError(error, t('nav_crm_retreat_prices')); return; }
     prices = data || [];
+    if (начат !== retreatId) { начат = prices.length ? null : retreatId; if (начат) await loadStarter(); }
     renderTable();
+}
+
+// ==================== ПУСТОЙ ПРАЙС: ГОТОВЫЙ СПИСОК ПОЗИЦИЙ (ВГ, 31.12) ====================
+// Что вписать, показывает прайс прошлого ретрита: оргвзнос, номера, питание. Прежние цены — серым.
+let начат = null;            // ретрит, чей прайс был пуст при открытии: подсказки держим, пока его заполняют
+let образцы = [];            // прошлые ретриты с прайсом: { r, l: [строки прайса] }, свежие первыми
+let образец = null;          // id выбранного
+async function loadStarter() {
+    if (!canEdit()) return;
+    const { data, error } = await Layout.db.from('crm_retreat_prices').select('retreat_id, service_id, price, price_rub, price_usd, price_eur, note');
+    if (error) { Layout.handleError(error, t('nav_crm_retreat_prices')); return; }
+    const по = {};
+    (data || []).filter(p => services.some(s => s.id === p.service_id)).forEach(p => (по[p.retreat_id] = по[p.retreat_id] || []).push(p));
+    образцы = retreats.filter(r => по[r.id] && r.id !== начат).map(r => ({ r, l: по[r.id] }));   // retreats уже по дате, новые первыми
+    образец = образцы[0]?.r.id || null;
+}
+const изОбразца = () => (образцы.find(x => x.r.id === образец)?.l || []).filter(p => !prices.some(y => y.service_id === p.service_id));
+const видПозиции = s => s?.category === 'accommodation' ? 1 : s?.category === 'meals' ? 2 : /org/.test(s?.code || '') ? 0 : 3;
+function starterRows() {
+    if (!начат || !образец || !canEdit()) return '';
+    const byId = Object.fromEntries(services.map(s => [s.id, s]));
+    const l = изОбразца().filter(p => !MEAL_PARTS.includes(byId[p.service_id]?.code))
+        .sort((a, b) => видПозиции(byId[a.service_id]) - видПозиции(byId[b.service_id]) || Layout.getName(byId[a.service_id]).localeCompare(Layout.getName(byId[b.service_id])));
+    if (!l.length) return '';
+    const о = образцы.find(x => x.r.id === образец);
+    return `<tr><td colspan="7" class="bg-base-200"><div class="flex flex-wrap items-center gap-3">
+            <div class="flex-1 min-w-[240px]"><b>${prices.length ? 'Ещё не вписано' : 'Прайс пока пустой'}</b><div class="text-sm">Впишите цены в строки ниже. Серым показаны цены прошлого ретрита.</div></div>
+            ${образцы.length > 1 ? `<select class="select select-bordered select-sm" data-starter="from" aria-label="Прошлый ретрит">${образцы.map(x => `<option value="${x.r.id}" ${x.r.id === образец ? 'selected' : ''}>${e(Layout.getName(x.r))}</option>`).join('')}</select>` : `<span class="text-sm">${e(Layout.getName(о.r))}</span>`}
+            <button type="button" class="btn btn-sm btn-primary" data-starter="copy">Взять цены из прошлого ретрита</button></div></td></tr>`
+        + l.map(p => { const s = byId[p.service_id], имя = Layout.getName(s);
+            return `<tr data-new="${p.service_id}"><td class="font-medium">${e(имя)}</td>${PRICE_FIELDS.map(f => `<td class="text-right"><input type="number" class="input input-bordered input-sm price-input"
+                aria-label="${e(`${имя} — ${{ price: '₹', price_rub: '₽', price_usd: '$', price_eur: '€' }[f]}`)}" data-newfield="${f}" placeholder="${p[f] ?? ''}" step="0.01" min="0"></td>`).join('')}
+            <td><div class="text-sm text-warning-content" data-newhint></div></td><td></td></tr>`; }).join('');
+}
+// Строка появляется в прайсе, когда вписаны рупии: без них цена в базе не хранится
+async function saveNew(row) {
+    if (row.dataset.busy) return;
+    const v = Object.fromEntries([...row.querySelectorAll('[data-newfield]')].map(i => [i.dataset.newfield, i.value.trim() === '' ? null : Number(i.value)]));
+    if (v.price == null) { row.querySelector('[data-newhint]').textContent = Object.values(v).some(x => x != null) ? '⚠ Впишите цену в ₹, тогда строка сохранится' : ''; return; }
+    row.dataset.busy = '1';
+    const { error } = await Layout.db.from('crm_retreat_prices').insert({ retreat_id: начат, service_id: row.dataset.new, ...v, updated_by: window.currentUser?.id || null });
+    if (error) { delete row.dataset.busy; Layout.handleError(error, t('save')); return; }
+    // то, что начали вписывать в других строках, и место курсора при перерисовке не теряем
+    const куда = document.activeElement?.closest?.('[data-new], [data-price]'), поле = document.activeElement?.dataset?.newfield, услуга = куда?.dataset.new;
+    const черновик = [...document.querySelectorAll('[data-new]')].filter(x => x !== row).flatMap(x => [...x.querySelectorAll('[data-newfield]')].filter(i => i.value).map(i => [x.dataset.new, i.dataset.newfield, i.value]));
+    await loadPrices();
+    черновик.forEach(([s, f, val]) => { const i = document.querySelector(`[data-new="${s}"] [data-newfield="${f}"]`); if (i) i.value = val; });
+    if (услуга && поле) {
+        const id = prices.find(p => p.service_id === услуга)?.id;
+        document.querySelector(id ? `[data-price="${id}"] [data-field="${поле}"]` : `[data-new="${услуга}"] [data-newfield="${поле}"]`)?.focus();
+    }
+}
+async function copyStarter() {
+    const о = образцы.find(x => x.r.id === образец), r = retreats.find(x => x.id === начат);
+    const дней = x => x?.start_date && x?.end_date ? Math.round((DateUtils.parseDate(x.end_date) - DateUtils.parseDate(x.start_date)) / 86400000) : null;
+    const a = дней(о.r), b = дней(r), равны = a === b;
+    // цена одного завтрака и обеда считается от числа дней — при другой длине она была бы неверной
+    const l = изОбразца().filter(p => равны || !MEAL_PARTS.includes(services.find(s => s.id === p.service_id)?.code));
+    if (!confirm(`Взять цены из «${Layout.getName(о.r)}» в «${Layout.getName(r)}»? Позиций: ${l.length}.${равны ? '' : `\n\n⚠ Длина ретритов разная: там ${a} дн., здесь ${b}. Цены стоят за весь ретрит, проверьте проживание и питание.`}`)) return;
+    const { error } = await Layout.db.from('crm_retreat_prices').insert(l.map(({ service_id, price, price_rub, price_usd, price_eur, note }) =>
+        ({ // в пометках бывает «Проживание 15 дней» — для другой длины это неправда
+            retreat_id: начат, service_id, price, price_rub, price_usd, price_eur, note: равны ? note : null, updated_by: window.currentUser?.id || null })));
+    if (error) { Layout.handleError(error, t('save')); return; }
+    Layout.showNotification('Цены перенесены. Проверьте их и поправьте', 'success');
+    await loadPrices();
 }
 
 function renderTable() {
     const body = document.getElementById('pricesBody');
+    const подсказки = starterRows();
+    if (!prices.length && подсказки) { body.innerHTML = подсказки; return; }
     if (!prices.length) {
         body.innerHTML = `<tr><td colspan="7" class="text-center py-10 opacity-60">${t('crm_no_prices')}</td></tr>`;
         return;
@@ -322,7 +390,7 @@ function renderTable() {
                 <td><input type="text" class="input input-bordered input-sm w-full" aria-label="Примечание" data-field="note" value="${e(p.note || '')}" ${ro}></td>
                 <td>${canEdit() ? `<button class="btn btn-ghost btn-xs text-error" data-action="del" title="${t('delete')}">✕</button>` : ''}</td>
             </tr>${s?.category === 'meals' ? mealSplitRow(p) : ''}`;
-        }).join('');
+        }).join('') + подсказки;
 }
 
 // ==================== РАЗБИВКА ЦЕНЫ ДНЯ: ЗАВТРАК + ОБЕД ====================
@@ -558,7 +626,13 @@ async function init() {
         const link = ev.target.closest('[data-svcfield]');
         if (link) saveServiceLink(link.dataset.svc, link.dataset.svcfield, link.value);
     });
+    document.getElementById('pricesBody').addEventListener('change', ev => {
+        if (ev.target.dataset.starter === 'from') { образец = ev.target.value; renderTable(); return; }
+        const новая = ev.target.closest('[data-new]');
+        if (новая) saveNew(новая);
+    });
     document.getElementById('pricesBody').addEventListener('click', ev => {
+        if (ev.target.closest('[data-starter="copy"]')) { copyStarter(); return; }
         const btn = ev.target.closest('[data-action="del"]');
         const row = ev.target.closest('[data-price]');
         if (btn && row) deletePrice(row.dataset.price);

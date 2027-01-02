@@ -85,12 +85,13 @@
                 <select id="gvPeriod" class="select select-bordered select-sm h-10 font-semibold" aria-label="Период"></select>
             </div>
         </div>
+        <div id="gvTotals" class="mb-2 flex flex-wrap gap-x-5"></div>
         <div id="gvBody" class="bg-base-100 rounded-2xl shadow-sm divide-y divide-base-200"></div>
         <!-- Поддержание ШРСК: расходы на гостей без события за период (только суперпользователи) -->
         <div id="gvUpkeep" class="mt-4"></div>
         <div id="gvRate" class="mt-4 text-sm"></div>
         <div id="noEventTariffLine" class="mt-1 text-sm"></div>
-        <button type="button" class="btn btn-ghost btn-sm mt-3" onclick="this.setAttribute('aria-expanded', document.body.classList.toggle('gv-debts'))" aria-expanded="false">Долги и авансы по видам, все периоды</button>
+        <button type="button" class="btn btn-ghost btn-sm mt-3" onclick="this.setAttribute('aria-expanded', document.body.classList.toggle('gv-debts'))" aria-expanded="false">Долги и предоплаты по видам, все периоды</button>
     </div>
 
     <!-- Стороннее мероприятие: платит организатор за всю группу — расчёт, сводка и оплата (ВГ 28.12) -->
@@ -102,10 +103,10 @@
         <input type="search" id="pSearch" class="input input-bordered input-sm w-56"
                data-i18n-placeholder="fin_search_name" placeholder="Поиск по имени…">
         <div class="join hide-no-event">
-            <button class="join-item btn btn-sm btn-active" data-pfilter="all" data-i18n="fin_filter_all">Все</button>
-            <button class="join-item btn btn-sm" data-pfilter="debt" data-i18n="fin_debtors">Должники</button>
-            <button class="join-item btn btn-sm" data-pfilter="advance" data-i18n="fin_advances">Авансы</button>
-            <button class="join-item btn btn-sm" data-pfilter="paid" data-i18n="fin_paid">Оплачено</button>
+            <button class="join-item btn btn-sm max-sm:px-2 btn-active" data-pfilter="all" data-i18n="fin_filter_all">Все</button>
+            <button class="join-item btn btn-sm max-sm:px-2" data-pfilter="debt" data-i18n="fin_debtors">Должники</button>
+            <button class="join-item btn btn-sm max-sm:px-2" data-pfilter="advance" data-i18n="fin_advances">Предоплаты</button>
+            <button class="join-item btn btn-sm max-sm:px-2" data-pfilter="paid" data-i18n="fin_paid">Оплачено</button>
         </div>
         <div id="pSummary" class="text-sm ml-auto"></div>
     </div>
@@ -122,7 +123,7 @@
                             <th class="text-right" data-i18n="fin_block_accommodation">Проживание</th>
                             <th class="text-right" data-i18n="fin_block_meals">Питание</th>
                             <th class="text-right" data-i18n="fin_block_extra">Дополнительно</th>
-                            <th class="text-right" data-i18n="fin_block_general" data-i18n-title="fin_general_hint" title="Предоплата — платежи без привязки к блоку: гасят долги по приоритету, излишек — аванс">Предоплата</th>
+                            <th class="text-right" data-i18n="fin_block_general" data-i18n-title="fin_general_hint" title="Предоплата — платежи, не привязанные к проживанию или питанию: сначала закрывают долги, остаток остаётся предоплатой">Предоплата</th>
                             <th class="text-right cursor-pointer select-none" data-sort="net" data-i18n="fin_total">Итог</th>
                         </tr>
                     </thead>
@@ -131,7 +132,7 @@
                     </tbody>
                 </table>
             </div>
-            <div class="px-4 py-2 text-xs opacity-70" data-i18n="fin_color_legend">Красным — долг участника · зелёным — аванс (мы должны участнику)</div>
+            <div class="px-4 py-2 text-xs opacity-70" data-i18n="fin_color_legend">Красным — долг участника · зелёным — предоплата или лишнее (деньги участника у нас)</div>
         </div>
     </div>
 </main>
@@ -422,10 +423,10 @@
 
 <!-- Модалка: начисление гостям без события — по визитам шахматки -->
 <dialog id="guestChargeModal" class="modal">
-    <div class="modal-box fin-win max-w-5xl">
-        <div class="fin-top flex items-start justify-between gap-3">
+    <div class="modal-box fin-win fin-flow max-w-5xl">
+        <div class="win-x"><button type="button" class="btn btn-square bg-base-100 border-base-300" onclick="document.getElementById('guestChargeModal').close()" aria-label="Закрыть"><svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+        <div class="fin-top pr-16">
             <div><h2 id="gcTitle" class="text-xl font-bold">Начислить</h2><div id="gcHint" class="text-gray-600"></div></div>
-            <button type="button" class="btn btn-ghost btn-circle btn-sm" onclick="document.getElementById('guestChargeModal').close()" aria-label="Закрыть">✕</button>
         </div>
         <div class="fin-mid">
         <div id="gcPicker">
@@ -481,18 +482,19 @@
 <script src="../js/layout.js?v=168"></script>
 <script src="../js/date-utils.js?v=5"></script>
 <script src="../js/retreat-select.js?v=2"></script>
-<script src="../js/fin-utils.js?v=29"></script>
+<script src="../js/fin-utils.js?v=31"></script>
+<script src="../js/fin-lang.js?v=1"></script>
 <script src="../js/cash-calc.js?v=4"></script>
-<script src="../js/pages/fin-pay.js?v=5"></script>
-<script src="../js/pages/fin-participants.js?v=109"></script>
+<script src="../js/pages/fin-pay.js?v=6"></script>
+<script src="../js/pages/fin-participants.js?v=111"></script>
 <script src="../js/house-guard.js?v=5"></script>
 <script src="../js/arrival-time.js?v=4"></script>
 <script src="../js/fin-agreement.js?v=2"></script>
 <script src="../js/fin-bail.js?v=2"></script>
 <script src="../js/meal-group-editor.js?v=4"></script>
-<script src="../js/pages/fin-retreat.js?v=5"></script>
-<script src="../js/pages/fin-guests.js?v=41"></script>
-<script src="../js/pages/fin-group.js?v=43"></script>
+<script src="../js/pages/fin-retreat.js?v=6"></script>
+<script src="../js/pages/fin-guests.js?v=42"></script>
+<script src="../js/pages/fin-group.js?v=44"></script>
 
 </body>
 </html>

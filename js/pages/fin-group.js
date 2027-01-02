@@ -523,6 +523,8 @@ function ценаНомера(тип, p) {
     const своя = мест <= 2 ? retPrices.price_room2 : retPrices.price_room4;
     return своя != null ? Number(своя) : Number(тип?.price) || 0;
 }
+// 3-местный номер с ценой 2-местного — это «2-местный + доп. кровать», как в расчёте (ВГ, 31.12)
+const местность = (мест, тип) => Number(тип?.capacity) < Number(мест) ? `${тип.capacity}-местный + доп. кровать` : `${мест}-местный`;
 const типМест = x => Number(x.roomType?.capacity ?? x.place?.capacity) || 2;
 const частое = arr => {
     const n = new Map();
@@ -705,7 +707,7 @@ function плательщикHtml() {
             <input class="input input-bordered w-full" id="grNpPhone" placeholder="Телефон, необязательно"><input type="email" class="input input-bordered w-full" id="grNpEmail" placeholder="Почта, необязательно"></div>
         <div class="flex justify-end gap-2 mt-3">${есть ? '<button type="button" class="btn btn-ghost" data-a="pay">Отмена</button>' : ''}<button type="button" class="btn btn-primary" data-a="np">Выбрать</button></div></div>`;
     const аванс = авансИтого();
-    const деньги = аванс ? `<div class="rounded-xl bg-green-50 px-3 py-2 mt-3 flex flex-wrap items-center justify-between gap-x-3"><span><span>Аванс</span> ${advances.map(x =>
+    const деньги = аванс ? `<div class="rounded-xl bg-green-50 px-3 py-2 mt-3 flex flex-wrap items-center justify-between gap-x-3"><span><span>Предоплата</span> ${advances.map(x =>
         [дата(x.date), x.currency !== 'INR' ? FinUtils.fmtMoney(x.amount, x.currency) : '', e(x.account || '')].filter(Boolean).join(', ')).join('; ')}</span><b class="text-lg">${м(аванс)}</b></div>` : '';
     return блок(I.man, 'Кто платит', есть && !ui.pay ? ссылка('pay', 'Сменить') : '', (есть
         ? `<div class="mt-1 text-xl font-semibold">${e(имяПлательщика() || 'Без имени')}</div><div class="text-sm text-base-content/70"><span>${l ? 'Живёт с группой.' : 'Живёт отдельно.'}</span>
@@ -751,9 +753,10 @@ function питаниеHtml() {
             + `<div class="flex flex-wrap items-center gap-x-2 mt-1"><span class="text-sm text-base-content/70">Числа взяты из заявки, по людям питание не считаем. Нажмите на завтрак или обед, если за него не берём.</span>${ссылка('newReq', 'Ещё одна заявка')}</div>`;
     }
     const выкл = lines.filter(l => l.place && неПитается(l.place) && !l.mealsOn && l.included), вкл = едятВШахматке().length, Е = lines.filter(l => l.eater && l.included);
+    const дней = new Set(чейНабор('all').flatMap(l => l.meals.map(m => m.d))).size, естьСетка = дней > 0 && (дней <= 8 || ui.days.has('all'));   // подсказка — только когда дни на экране
     return верх + (выкл.length ? `<div class="rounded-xl bg-base-200 p-3 mb-3 flex flex-wrap items-center gap-2"><span class="mr-auto"><span>Без питания в шахматке:</span> ${чел(выкл.length)}</span><button type="button" class="btn btn-sm h-10 bg-white" data-a="mealsAll">Включить всем</button></div>` : '')
         + (Е.length && вкл ? `<div class="text-sm rounded-xl bg-base-200 px-3 py-2 mb-3">Кроме людей в шахматке посчитана и заявка на питание: ${Е.map(l => e(имя(l))).join(', ')}. <span>В ней должны быть только те, кто живёт не у нас.</span></div>` : '')
-        + сетка('all') + всего + '<div class="text-sm text-base-content/70 mt-1">Нажмите на завтрак или обед, если вся группа его пропустила. Отдельного человека отметьте в его строке.</div>';
+        + сетка('all') + всего + (!естьСетка ? '' : '<div class="text-sm text-base-content/70 mt-1">Нажмите на завтрак или обед, если вся группа его пропустила. Отдельного человека отметьте в его строке.</div>');
 }
 function ценыHtml() {
     const в = общееВремя(), естьНомера = lines.some(l => l.place?.room_id);
@@ -772,7 +775,7 @@ function ценыHtml() {
         <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 mt-3 items-end">${естьНомера ? (r2 || !r4 ? ц('r2', '2-местный, ₹ в сутки') : '') + (r4 ? ц('r4', '4-местный, ₹ в сутки') : '') + ц('bed', 'Доп. кровать, ₹ в сутки') : ''}${режим === 'self' ? '' : ц('b', 'Завтрак, ₹') + ц('l', 'Обед, ₹')}</div>
         ${отдельно}
         ${в.заезд ? `<div class="flex flex-wrap items-end gap-3 mt-4">${поле(`<span>Приезд</span> ${дата(в.заезд)}`, время('data-k="arrAll"', в.arr))}${в.выезд ? поле(`<span>Выезд</span> ${дата(в.выезд)}`, время('data-k="depAll"', в.dep)) : ''}
-        <label class="flex items-center gap-2 min-h-11 cursor-pointer"><input type="checkbox" class="checkbox" data-k="noLate" ${безПозднего ? 'checked' : ''}><span>Не брать за выезд до 19:00</span></label></div>
+        <label class="flex items-center gap-2 min-h-11 cursor-pointer"><input type="checkbox" class="checkbox" data-k="noLate" ${безПозднего ? 'checked' : ''}><span>Не брать доплату за поздний выезд, если уехали до 19:00</span></label></div>
         <div class="text-sm text-base-content/70 mt-1"><span>Время общее для тех, кто приезжает и уезжает в эти дни.</span>${в.свои ? ` <span>Своё время:</span> ${чел(в.свои)}, <span>общее его не меняет.</span>` : ''}</div>` : ''}
         ${питаниеHtml()}
         <div class="mt-2 -ml-3">${ссылка('more', ui.more ? 'Скрыть' : 'Курс и возврат к шахматке')}</div>
@@ -782,7 +785,8 @@ function ценыHtml() {
 }
 
 // ---------- 3. Номера и гости ----------
-const ФИЛЬТРЫ = { all: ['Все', () => true], chk: ['Проверить', g => безЦены(g) || g.lines.some(l => l.included && (l.changed || (l.place && !l.label)))],
+const ФИЛЬТРЫ = { all: ['Все', () => true], chk: ['Проверить', g => безЦены(g) || g.lines.some(l => l.included && l.changed)],
+    noname: ['Без имени', g => g.lines.some(l => l.included && l.place && !l.label)],
     self: ['Платят сами', g => g.lines.some(l => l.selfPay && l.included)], off: ['Не начисляем', g => g.lines.some(l => !l.included)] };
 // Договорённость (731): своё вместо расчётного. Записывается при начислении, с комментарием
 function договорHtml(l, k, attr) {
@@ -843,7 +847,7 @@ function номерHtml(g) {
     return `<div class="rounded-xl border ${z ? 'border-amber-400' : 'border-base-300'} mb-2 bg-base-100"><div class="flex items-center">
         ${ui.selMode ? `<label class="pl-3 pr-1 min-h-12 flex items-center cursor-pointer"><input type="checkbox" class="checkbox" data-sel="${g.k}" ${ui.sel.has(g.k) ? 'checked' : ''} aria-label="${e(g.eat ? 'Только питание' : здание(p))}"></label>` : ''}
         <button type="button" class="flex-1 min-w-0 text-left flex items-center gap-3 p-3" data-a="openR" data-v="${g.k}" aria-expanded="${открыт}"><span class="flex-1 min-w-0">
-            <span class="flex flex-wrap items-baseline gap-x-2"><b>${g.eat ? 'Только питание' : e(здание(p))}</b><span class="text-sm text-base-content/70">${g.eat ? текстПериода(п) : `<span>${p.capacity}-местный</span>, ${текстПериода(п)}, ${сутки ? сут(ночей + 1) : ноч(ночей)}`}</span></span>
+            <span class="flex flex-wrap items-baseline gap-x-2"><b>${g.eat ? 'Только питание' : e(здание(p))}</b><span class="text-sm text-base-content/70">${g.eat ? текстПериода(п) : `<span>${местность(p.capacity, g.lines.find(l => l.roomType)?.roomType)}</span>, ${текстПериода(п)}, ${сутки ? сут(ночей + 1) : ноч(ночей)}`}</span></span>
             <span class="block text-sm truncate">${g.eat ? `<span>Живут не у нас,</span> ${чел(людей)}` : g.lines.map(l => `<span>${e(имя(l))}</span>`).join(', ')}</span>
             ${z ? '<span class="block text-sm font-medium text-amber-800">⚠ Нет цены номера</span>' : ''}
             ${сам.length ? `<span class="block text-sm text-base-content/70"><span>Платит сам</span>${вГруппе ? `: ${м(сумСам)}` : ''}</span>` : ''}</span>
@@ -882,7 +886,7 @@ function номераHtml() {
         ${removed ? `<div class="text-sm rounded-xl bg-base-200 px-3 py-2 mt-2"><span>Мест, которых больше нет в шахматке:</span> ${removed}. <span>В новом расчёте их нет.</span></div>` : ''}
         ${все.length ? `<div class="flex flex-wrap items-center gap-2 my-3"><input type="search" class="input input-bordered w-full sm:w-56 h-11" placeholder="Имя или номер" id="grFind" value="${e(ui.q)}"><div class="flex flex-wrap gap-1">${Object.entries(ФИЛЬТРЫ).map(([k, [т, f]]) => {
             const n = все.filter(f).length;
-            return k !== 'all' && !n ? '' : `<button type="button" class="btn btn-sm h-10 ${ui.flt === k ? 'btn-neutral' : 'btn-ghost'}" data-a="flt" data-v="${k}"><span>${т}</span> ${n}</button>`; }).join('')}</div></div>` : ''}
+            return (k !== 'all' && !n) || (k === 'noname' && n === все.length) ? '' : `<button type="button" class="btn btn-sm h-10 ${ui.flt === k ? 'btn-neutral' : 'btn-ghost'}" data-a="flt" data-v="${k}"><span>${т}</span> ${n}</button>`; }).join('')}</div></div>` : ''}
         ${ui.selMode ? выборHtml() : ''}${вид.map(номерHtml).join('') || `<div class="py-6 text-center">${все.length ? 'Никого не нашли' : 'В шахматке нет мест этого события'}</div>`}
         <div class="text-sm text-base-content/70 mt-3">${режим === 'request' ? 'Здесь только проживание. Питание всей группы, и тех, кто живёт не у нас, посчитано по заявке.' : режим === 'self' ? 'Здесь только проживание.' : 'Кто живёт не у нас, но ест с группой, собран в строке «Только питание». Чужие гостиницы не считаем.'}
             <a class="link" href="../placement/timeline.html" target="_blank">Добавить человека в шахматке</a></div>`);
@@ -900,16 +904,18 @@ function кОплате() {
 function низHtml() {
     const s = итоги(), всего = всегоГруппы(), ост = кОплате(), сам = сами(), сумСам = round2(сам.reduce((a, l) => a + расчёт(l).итого, 0)), аванс = авансИтого();
     const прочее = round2(всего - аванс - ост), новое = неНачислено();
+    // платить нечего (предоплата больше расчёта) — главной становится «Начислить» (ВГ, 31.12)
+    const главная = 'btn-primary w-full md:w-auto order-first md:order-none';
     return `<div class="fin-foot"><div class="flex flex-wrap lg:flex-nowrap items-end justify-between gap-3"><div class="min-w-0 lg:flex-1">
         <div class="text-sm"><span>Проживание</span> ${м(s.проживание)}${режим === 'self' ? '' : `, <span>питание</span> ${м(s.питание)}`}${s.доп ? `, <span>дополнительно</span> ${м(s.доп)}` : ''}</div>
         <div class="text-2xl font-bold"><span>${ост < -0.009 ? 'Лишнее' : 'К оплате'}</span> ${м(Math.abs(ост))}</div>
-        <div class="text-sm">${начислено !== null && изменилось() ? `<span>Было начислено</span> ${м(начислено)}, <span>станет</span> ${м(всего)}` : `<span>Всего</span> ${м(всего)}`}${аванс ? `, <span>аванс</span> ${м(аванс)}` : ''}${прочее > 0.009 ? `, <span>оплачено</span> ${м(прочее)}` : прочее < -0.009 ? `, <span>другие начисления на его карточке</span> ${м(-прочее)}` : ''}${сам.length ? `. <span>Сами платят</span> ${м(сумСам)}` : ''}</div>
+        <div class="text-sm">${начислено !== null && изменилось() ? `<span>Было начислено</span> ${м(начислено)}, <span>станет</span> ${м(всего)}` : `<span>Всего</span> ${м(всего)}`}${аванс ? `, <span>предоплата</span> ${м(аванс)}` : ''}${прочее > 0.009 ? `, <span>оплачено</span> ${м(прочее)}` : прочее < -0.009 ? `, <span>другие начисления на его карточке</span> ${м(-прочее)}` : ''}${сам.length ? `. <span>Сами платят</span> ${м(сумСам)}` : ''}</div>
         ${dirty ? '<div class="text-sm font-medium text-amber-800">Есть несохранённые правки</div>' : draft ? '<div class="text-sm">Черновик сохранён, эти суммы ещё не начислены</div>' : ''}</div>
         <div class="flex flex-wrap gap-2 w-full lg:w-auto shrink-0">
             <button type="button" class="btn btn-ghost flex-1 md:flex-none" data-a="draft" title="Сохранить всё, что вписано, и вернуться позже. Организатору ничего не начислится">Черновик</button>
-            ${новое ? `<button type="button" class="btn flex-1 md:flex-none" data-a="charge">${начислено !== null ? 'Пересчитать' : 'Только начислить'}</button>` : ''}
-            ${новое || ост > 0.009 ? `<button type="button" class="btn ${ост < -0.009 && начислено !== null ? 'flex-1 md:flex-none' : 'btn-primary w-full md:w-auto order-first md:order-none'}" data-a="payNow">${!новое && !авансНаСобытии() ? 'Принять оплату' : начислено !== null ? 'Пересчитать и принять оплату' : 'Начислить и принять оплату'}</button>` : ''}
-            ${ост < -0.009 && начислено !== null ? `<button type="button" class="btn btn-primary w-full md:w-auto order-first md:order-none" data-a="refund">${новое ? 'Пересчитать и вернуть лишнее' : 'Вернуть лишнее'}</button>` : ''}</div></div></div>`;
+            ${новое ? `<button type="button" class="btn ${ост > 0.009 ? 'flex-1 md:flex-none' : главная}" data-a="charge">${начислено !== null ? 'Пересчитать' : ост > 0.009 ? 'Только начислить' : 'Начислить'}</button>` : ''}
+            ${ост > 0.009 ? `<button type="button" class="btn ${главная}" data-a="payNow">${!новое && !авансНаСобытии() ? 'Принять оплату' : начислено !== null ? 'Пересчитать и принять оплату' : 'Начислить и принять оплату'}</button>` : ''}
+            ${ост < -0.009 ? `<button type="button" class="btn ${новое ? 'flex-1 md:flex-none' : главная}" data-a="refund">${!новое ? 'Вернуть лишнее' : начислено !== null ? 'Пересчитать и вернуть лишнее' : 'Начислить и вернуть лишнее'}</button>` : ''}</div></div></div>`;
 }
 function окноHtml() {
     const людей = lines.filter(l => l.place).length, поЗаявке = режим === 'request' ? Math.max(0, ...lines.filter(l => l.eater).map(l => l.persons)) : 0;
@@ -992,16 +998,17 @@ function принятьОплату() {
         закрытьОкно(); FinParticipants.openCardById(payer.id); return;
     }
     закрытьОкно();
-    FinPay.open([payer.id], { событие: { имя: ret.name, даты: `${датаГод(ret.start_date)} – ${датаГод(ret.end_date)}`,
-        сами: сами().map(l => ({ id: l.selfPayer || l.place?.vaishnava_id, name: l.label })).filter(x => x.id),
-        расчёт: () => open(), сводка: async () => { await подготовить(); openSummary(); } } });
+    FinPay.open([payer.id], { событие: событие() });
 }
+const событие = () => ({ имя: ret.name, даты: `${датаГод(ret.start_date)} – ${датаГод(ret.end_date)}`,
+    сами: сами().map(l => ({ id: l.selfPayer || l.place?.vaishnava_id, name: l.label })).filter(x => x.id),
+    расчёт: () => open(), сводка: async () => { await подготовить(); openSummary(); } });
+// Счёт организатора или того, кто платит сам: начислено, заплачено, вернуть лишнее (ВГ, 31.12)
+async function счёт(id) { if (await подготовить()) await FinPay.open([id], { счёт: true, событие: событие() }); }
 // Уехали раньше и т. п. (ВГ 29.12): лишнее отдаём плательщику группы возвратом по этому же событию
 async function вернутьЛишнее() {
     if (неНачислено() || авансНаСобытии()) { if (!await save()) return; await загрузить(true); }
-    закрытьОкно();
-    await FinParticipants.openCardById(payer.id);
-    FinParticipants.openRefundAdvance();
+    await FinParticipants.refundFor(payer.id, async () => { await загрузить(true); render(); });
 }
 const закрытьОкно = () => document.getElementById('groupChargeModal').close();
 
@@ -1066,7 +1073,7 @@ const СЛОВА = {
           stay: 'Проживание', rooms: 'Номеров', guests: 'Гостей', nights: 'Ночей', amount: 'Сумма', meals: 'Питание', count: 'Кол-во', price: 'Цена',
           breakfasts: 'Завтраки', lunches: 'Обеды', noB: 'без завтрака', noL: 'без обеда', noBL: 'без питания', people: n => `${n} чел.`,
           extra: 'Дополнительно', total: 'Итого', totalGroup: 'Итого за группу', self: 'Оплачивают самостоятельно (в сумму не входит)',
-          advance: 'Аванс (предоплата)', due: 'К оплате', other: 'Другие начисления', overpaid: 'Переплата', paidFull: 'Оплачено полностью', charged: 'Начислено',
+          advance: 'Предоплата', due: 'К оплате', other: 'Другие начисления', overpaid: 'Лишнее', paidFull: 'Оплачено полностью', charged: 'Начислено',
           paid: 'Оплачено', left: 'Осталось оплатить', currency: 'Валюта расчёта', rate: 'курс', notCharged: 'Не начисляем',
           byRoom: 'Гости по номерам', room: 'Номер', dates: 'Даты', noId: 'Гость (без документа)', mealsOnly: 'только питание',
           selfMark: 'платит сам', ashram: 'за счёт ШРСК', roomType: n => `${n}-местный номер`, inCur: 'В валюте расчёта',
@@ -1078,7 +1085,7 @@ const СЛОВА = {
           stay: 'Accommodation', rooms: 'Rooms', guests: 'Guests', nights: 'Nights', amount: 'Amount', meals: 'Meals', count: 'Count', price: 'Price',
           breakfasts: 'Breakfasts', lunches: 'Lunches', noB: 'no breakfast', noL: 'no lunch', noBL: 'no meals', people: n => `${n} guest${n === 1 ? '' : 's'}`,
           extra: 'Additional', total: 'Total', totalGroup: 'Group total', self: 'Paying individually (not included)',
-          advance: 'Advance paid', due: 'Amount due', other: 'Other charges', overpaid: 'Overpaid', paidFull: 'Paid in full', charged: 'Charged',
+          advance: 'Prepayment', due: 'Amount due', other: 'Other charges', overpaid: 'Overpaid', paidFull: 'Paid in full', charged: 'Charged',
           paid: 'Paid', left: 'Balance due', currency: 'Settlement currency', rate: 'rate', notCharged: 'Not charged',
           byRoom: 'Guests by room', room: 'Room', dates: 'Dates', noId: 'Guest (no ID provided)', mealsOnly: 'meals only',
           selfMark: 'pays individually', ashram: "at SRSK's expense",
@@ -1220,7 +1227,7 @@ const ОКНО = {
     'Выберите того, кто платит за всю группу. Расчёт можно сделать и без него.': ['Choose who pays for the whole group. You can calculate without it too.', 'चुनें कि पूरे समूह का भुगतान कौन करेगा। गणना इसके बिना भी हो सकती है।'],
     'Кто-то из группы': ['Someone from the group', 'समूह में से कोई'], 'Выберите имя': ['Choose a name', 'नाम चुनें'], 'Или живёт отдельно': ['Or stays elsewhere', 'या अलग ठहरे हैं'],
     'Имя: найдём карточку или заведём': ['Name: we find or create a card', 'नाम: कार्ड खोजेंगे या बनाएँगे'], 'Телефон, необязательно': ['Phone, optional', 'फ़ोन, वैकल्पिक'], 'Почта, необязательно': ['Email, optional', 'ईमेल, वैकल्पिक'],
-    'Отмена': ['Cancel', 'रद्द करें'], 'Выбрать': ['Choose', 'चुनें'], 'Аванс': ['Advance', 'अग्रिम'], 'аванс': ['advance', 'अग्रिम'],
+    'Отмена': ['Cancel', 'रद्द करें'], 'Выбрать': ['Choose', 'चुनें'], 'Предоплата': ['Prepayment', 'अग्रिम भुगतान'], 'предоплата': ['prepayment', 'अग्रिम भुगतान'],
     'Цены и питание': ['Prices and meals', 'दरें और भोजन'], 'Изменить': ['Change', 'बदलें'], 'Свернуть': ['Collapse', 'समेटें'],
     '2-местный': ['double room', '2 बिस्तर का कमरा'], '4-местный': ['quad room', '4 बिस्तर का कमरा'], 'питаются сами': ['own meals', 'भोजन स्वयं'],
     'завтрак': ['breakfast', 'नाश्ता'], 'обед': ['lunch', 'दोपहर का भोजन'], 'питание по заявке': ['meals by request', 'अनुरोध के अनुसार भोजन'], 'приезд': ['arrival', 'आगमन'], 'выезд': ['departure', 'प्रस्थान'],
@@ -1228,7 +1235,7 @@ const ОКНО = {
     'Завтрак, ₹': ['Breakfast, ₹', 'नाश्ता, ₹'], 'Обед, ₹': ['Lunch, ₹', 'दोपहर का भोजन, ₹'],
     'Цена поставлена отдельно:': ['Priced separately:', 'अलग दर:'], 'номеров': ['rooms', 'कमरे'], 'доп. кроватей': ['extra beds', 'अतिरिक्त बिस्तर'], 'питание': ['meals', 'भोजन'],
     'Общая их не меняет.': ['The common price does not change them.', 'सामान्य दर इन्हें नहीं बदलती।'], 'Поставить общую всем': ['Set the common price for all', 'सबके लिए सामान्य दर'],
-    'Приезд': ['Arrival', 'आगमन'], 'Выезд': ['Departure', 'प्रस्थान'], 'Не брать за выезд до 19:00': ['No charge for departure before 19:00', '19:00 से पहले प्रस्थान का शुल्क नहीं'],
+    'Приезд': ['Arrival', 'आगमन'], 'Выезд': ['Departure', 'प्रस्थान'], 'Не брать доплату за поздний выезд, если уехали до 19:00': ['No late departure charge if they left before 19:00', '19:00 से पहले प्रस्थान का शुल्क नहीं'],
     'Время общее для тех, кто приезжает и уезжает в эти дни.': ['The time applies to those arriving and leaving on these days.', 'समय इन दिनों आने और जाने वालों के लिए है।'],
     'Своё время:': ['Own time:', 'अपना समय:'], 'общее его не меняет.': ['the common time does not change it.', 'सामान्य समय इसे नहीं बदलता।'],
     'Питание': ['Meals', 'भोजन'], 'Питание группы': ['Group meals', 'समूह का भोजन'], 'По людям в шахматке': ['By people in the room chart', 'चार्ट के लोगों के अनुसार'], 'По заявке': ['By request', 'अनुरोध के अनुसार'], 'Питаются сами': ['Own meals', 'भोजन स्वयं'],
@@ -1270,6 +1277,7 @@ const ОКНО = {
     'Имя или номер': ['Name or room', 'नाम या कमरा'], 'Никого не нашли': ['Nobody found', 'कोई नहीं मिला'], 'В шахматке нет мест этого события': ['No places for this event in the room chart', 'चार्ट में इस कार्यक्रम के स्थान नहीं हैं'],
     'Здесь только проживание. Питание всей группы, и тех, кто живёт не у нас, посчитано по заявке.': ['Accommodation only. Meals of the whole group, including those staying elsewhere, are counted by the request.', 'यहाँ केवल आवास है। पूरे समूह का भोजन, कहीं और ठहरे लोगों सहित, अनुरोध के अनुसार गिना गया है।'], 'Здесь только проживание.': ['Accommodation only.', 'यहाँ केवल आवास है।'],
     'Кто живёт не у нас, но ест с группой, собран в строке «Только питание». Чужие гостиницы не считаем.': ['Those who stay elsewhere but eat with the group are under “Meals only”. Other hotels are not charged.', 'जो कहीं और ठहरे हैं पर समूह के साथ खाते हैं, वे «केवल भोजन» में हैं। दूसरे होटल नहीं गिनते।'], 'Добавить человека в шахматке': ['Add a person in the room chart', 'चार्ट में व्यक्ति जोड़ें'],
+    'Начислить': ['Charge', 'शुल्क लगाएँ'], 'Начислить и вернуть лишнее': ['Charge and refund the excess', 'शुल्क लगाएँ और अतिरिक्त राशि लौटाएँ'],
     'Вернуть лишнее': ['Refund the excess', 'अतिरिक्त राशि लौटाएँ'], 'Пересчитать и вернуть лишнее': ['Recalculate and refund the excess', 'पुनर्गणना करें और अतिरिक्त राशि लौटाएँ'],
     'дополнительно': ['additional', 'अतिरिक्त'], 'Лишнее': ['Overpaid', 'अधिक भुगतान'], 'К оплате': ['Amount due', 'देय राशि'], 'Было начислено': ['Was charged', 'पहले शुल्क'], 'станет': ['will be', 'अब होगा'], 'Всего': ['Total', 'कुल'], 'оплачено': ['paid', 'भुगतान किया'],
     'другие начисления на его карточке': ['other charges on their card', 'उनके कार्ड पर अन्य शुल्क'], 'Сами платят': ['Paying themselves', 'स्वयं भुगतान'], 'Есть несохранённые правки': ['Unsaved changes', 'असहेजे बदलाव'], 'Черновик сохранён, эти суммы ещё не начислены': ['Draft saved, these amounts are not charged yet', 'मसौदा सहेजा गया, ये राशियाँ अभी नहीं लगीं'],
@@ -1283,6 +1291,7 @@ const ОКНО = {
 // Строки с числами и именами — по шаблонам; замены внутри строки (длинные — первыми)
 const ОКНО_ШАБЛОНЫ = [
     [/^Показать по дням, (\d+) дн\.$/, ['Show by day, $1 days', 'दिनवार दिखाएँ, $1 दिन']],
+    [/^(\d+)-местный \+ доп\. кровать$/, ['$1-bed + extra bed', '$1 बिस्तर + अतिरिक्त बिस्तर']],
     [/^(\d+)-местный$/, ['$1-bed', '$1 बिस्तर']],
     [/^Кроме людей в шахматке посчитана и заявка на питание: (.*)\.$/, ['Besides people in the chart, a meal request is counted: $1.', 'चार्ट के लोगों के अलावा भोजन अनुरोध भी गिना गया: $1।']],
     [/^Договорились/, ['Agreed', 'तय हुआ']],
@@ -1759,7 +1768,7 @@ function init() {
     modal.addEventListener('cancel', ev => { if (ev.target === modal && dirty && !confirm('Правки не сохранены. Закрыть?')) ev.preventDefault(); });
     modal.addEventListener('click', async ev => {
         const lg = ev.target.closest('[data-gr-lang]');
-        if (lg) { язык = lg.dataset.grLang; render(); return; }
+        if (lg) { язык = lg.dataset.grLang; FinLang.поставить(язык); render(); return; }
         const b = ev.target.closest('[data-a]');
         if (!b || !ret || b.disabled) return;
         ждёт = false;
@@ -1772,7 +1781,7 @@ function init() {
     // язык сводки: Русский / English / हिन्दी
     document.getElementById('groupSummaryModal')?.addEventListener('click', ev => {
         const b = ev.target.closest('[data-gr-lang]');
-        if (b) { язык = b.dataset.grLang; openSummary(); render(); }
+        if (b) { язык = b.dataset.grLang; FinLang.поставить(язык); openSummary(); render(); }
         const v = ev.target.closest('[data-gr-view]');
         if (v) { вид = v.dataset.grView; openSummary(); }
     });
@@ -1787,6 +1796,6 @@ function close() {
 // Сводка с карточки группы на странице — без открытия расчёта
 async function сводка() { if (await подготовить()) openSummary(); }
 
-window.FinGroup = { open, close, openSummary, copySummary, printSummary, сводка, оплата: async () => { if (await подготовить()) { if (авансНаСобытии()) open(); else принятьОплату(); } } };
+window.FinGroup = { счёт, open, close, openSummary, copySummary, printSummary, сводка, оплата: async () => { if (await подготовить()) { if (авансНаСобытии()) open(); else принятьОплату(); } } };
 init();
 })();
