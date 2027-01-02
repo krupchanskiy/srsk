@@ -18,8 +18,7 @@ main.mf-on > :not(#moneyFlow):not(#shopHandoverBanner) { display: none !importan
 .mf .f, .mf .bt { border:1px solid #cbd0d6; border-radius:9px; background:#fff; padding:8px 12px; min-height:42px; max-width:100% }
 .mf .bt.m { background:var(--c); border-color:var(--c); color:#fff }
 .mf .box { background:#fff; border:1px solid var(--l); border-radius:12px }
-.mf .cur { display:grid; grid-template-columns:1.1fr repeat(5,1fr); gap:10px; width:100%; border:0; border-bottom:1px solid var(--l); background:none; padding:11px 18px; text-align:left; align-items:center }
-.mf .cur.nx { grid-template-columns:1.1fr repeat(4,1fr) }
+.mf .cur { display:grid; grid-template-columns:1.1fr repeat(var(--n,5),1fr); gap:10px; width:100%; border:0; border-bottom:1px solid var(--l); background:none; padding:11px 18px; text-align:left; align-items:center }
 .mf .cur:last-child { border-bottom:0 }
 .mf .cur b { font-weight:600; white-space:nowrap }
 .mf .cur[aria-pressed=true] { background:var(--cl) }
@@ -71,7 +70,7 @@ main.mf-on > :not(#moneyFlow):not(#shopHandoverBanner) { display: none !importan
 @media(max-width:860px) {
     .mf .mf-q { flex:1 1 100%!important; order:3 }
     .mf .ch { display:none }
-    .mf .cur, .mf .cur.nx { grid-template-columns:1fr auto; padding:10px 12px }
+    .mf .cur { grid-template-columns:1fr auto; padding:10px 12px }
     .mf .cur>* { display:none }
     .mf .cur>:first-child, .mf .cur>:last-child { display:block }
     .mf .cur[aria-pressed=true] { grid-template-columns:1fr 1fr }
@@ -181,7 +180,7 @@ main.mf-on > :not(#moneyFlow):not(#shopHandoverBanner) { display: none !importan
 .mf h2, .mf h3 { font-weight: 650; }
 .mf p { margin: 0 0 9px; }
 .mf .mf-card { z-index: 1; }
-@media (min-width: 861px) { .mf .mf-card.sticky { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; } }
+@media (min-width: 861px) { .mf .mf-card.sticky { position: sticky; top: var(--mf-top, 128px); max-height: calc(100vh - var(--mf-top, 128px) - 12px); overflow: auto; } }
 .mf .wide { width: 100%; }
 .mf .fld { display: block; margin-bottom: 10px; }
 .mf .fld > span { display: block; color: var(--s); font-size: 13.5px; margin-bottom: 3px; }
@@ -198,3 +197,8 @@ main.mf-on > :not(#moneyFlow):not(#shopHandoverBanner) { display: none !importan
     .mf .vw button { padding: 9px 7px; font-size: 13.5px; white-space: nowrap; }
     .mf .mf-sc, .mf .mf-per { flex: 1 1 0; min-width: 0; padding-left: 8px; }
 }
+
+.mf .zf { margin: 0 0 8px; padding: 11px 16px; border: 1px solid var(--l); background: #fff; border-radius: 12px; }
+@media (min-width: 861px) and (max-width: 1200px) { .mf .cur { padding: 11px 12px; gap: 6px; font-size: 13px; } .mf .cur[aria-pressed=true] b { font-size: 15px; } }
+@media (min-width: 861px) and (max-width: 1200px) { .mf .st.al { display: block; } .mf .st.al .seg { margin-bottom: 8px; } .mf .mx td { font-size: 14px; } .mf .mx td, .mf .mx th { padding-left: 8px; } }
+@media (min-width: 861px) and (max-width: 1060px) { .mf .mx td { font-size: 13px; letter-spacing: -.2px; } .mf .mx th { font-size: 12px; } .mf .mx td, .mf .mx th { padding-left: 5px; } }

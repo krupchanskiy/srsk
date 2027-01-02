@@ -250,14 +250,46 @@ function confirmDraftAmount(d) {
     return !doubt || confirm(`В сообщении «${doubt}», прочитано ${FinUtils.fmtMoney(d.amount, d.currency || 'INR')}.\n\nСумма верна? Если нет — нажмите «Отмена» и исправьте сумму (✎ рядом с суммой).`);
 }
 
-// Исправить сумму заявки до проведения (806): старая сумма остаётся в
+// Не ошиблись ли валютой: в сообщении названа другая, либо своих денег в этой валюте у отдела нет.
+// Не запрет: бывает и так, но молча не проводим. Исправленную человеком валюту не переспрашиваем.
+const CURRENCY_WORDS = [['USD', /[$]|usd|долл/i, 'доллары'], ['EUR', /[€]|eur|евро/i, 'евро'], ['RUB', /[₽]|руб|rub/i, 'рубли'], ['INR', /[₹]|рупи|inr|\brs\b/i, 'рупии']];
+
+function currencyDoubt(d) {
+    if (!d?.currency || /валюта исправлена/.test(d.note || '')) return '';
+    const name = CURRENCY_WORDS.find(c => c[0] === d.currency)?.[2] || d.currency;
+    const named = CURRENCY_WORDS.filter(c => c[1].test(d.raw_text || ''));
+    if (named.length && !named.some(c => c[0] === d.currency)) return `в сообщении названы ${named.map(c => c[2]).join(', ')}, а в заявке — ${name}`;
+    if (d.currency === 'INR' || !d.department_id || d.source_account_id) return '';
+    const has = FinUtils.refs.accounts.some(a => a.department_id === d.department_id && a.currency_code === d.currency && Number(a.balance) > 0);
+    return has ? '' : `заявка в другой валюте (${name}), а таких денег у «${d.department}» сейчас нет`;
+}
+
+function currencyDoubtHtml(d) {
+    const doubt = currencyDoubt(d);
+    return doubt ? `
+        <div class="alert alert-warning py-2 mt-2 text-sm">
+            <span>⚠ Проверьте валюту: ${e(doubt)}.</span>
+            ${d.source_account_id ? '' : '<button class="btn btn-sm" data-action="edit-amount">Исправить валюту</button>'}
+        </div>` : '';
+}
+
+function confirmCurrency(d) {
+    const doubt = currencyDoubt(d);
+    return !doubt || confirm(`Проверьте валюту: ${doubt}.\n\nВсё верно, провести ${FinUtils.fmtMoney(d.amount, d.currency)}? Если нет — нажмите «Отмена» и исправьте валюту (✎ рядом с суммой).`);
+}
+
+// Исправить сумму и валюту заявки до проведения (806, 1024): старая сумма остаётся в
 // amount_original, в пояснение дописывается «сумма исправлена: … → …»
 function openAmountEdit(id) {
     const d = chatDrafts.find(x => x.id === id);
     if (!d) return;
     document.getElementById('amountDraftId').value = id;
     document.getElementById('amountInfo').textContent = d.raw_text || '';
-    document.getElementById('amountCurrency').textContent = d.currency || '';
+    const cur = document.getElementById('amountCurrency');
+    cur.innerHTML = FinUtils.refs.currencies.map(c => `<option value="${e(c.code)}">${e(c.code)}</option>`).join('');
+    cur.value = d.currency || '';
+    // Счёт уже выбран в этой валюте — менять её отдельно нельзя
+    cur.disabled = !!d.source_account_id;
     document.getElementById('amountWas').textContent = d.amount_original != null
         ? `Бот прочитал ${FinUtils.fmtMoney(d.amount_original, d.currency || 'INR')}` : '';
     const input = document.getElementById('amountValue');
@@ -270,7 +302,8 @@ async function submitAmountEdit(ev) {
     ev.preventDefault();
     const { data, error } = await Layout.db.rpc('tg_set_draft_amount', {
         p_id: document.getElementById('amountDraftId').value,
-        p_amount: Number(document.getElementById('amountValue').value)
+        p_amount: Number(document.getElementById('amountValue').value),
+        p_currency: document.getElementById('amountCurrency').value || null
     });
     if (error) { Layout.handleError(error, 'Исправить сумму'); return; }
     if (!data?.ok) { Layout.showNotification(data?.error || t('error'), 'error'); return; }
@@ -468,7 +501,7 @@ function chatDraftCardHtml(d) {
                 <span class="badge badge-ghost badge-sm">${e(d.department)}</span>
                 ${onDate}
                 <span class="font-medium">${head}</span>
-                <button class="btn btn-ghost btn-sm px-1 font-mono font-semibold" data-action="edit-amount" title="Исправить сумму">${FinUtils.fmtMoney(d.amount, d.currency)} <span class="opacity-60">✎</span></button>
+                <button class="btn btn-ghost btn-sm px-1 font-mono font-semibold" data-action="edit-amount" title="Исправить сумму или валюту">${FinUtils.fmtMoney(d.amount, d.currency)} <span class="opacity-60">✎</span></button>
                 ${d.category ? `<span class="badge badge-outline badge-sm">${e(d.category)}</span>` : ''}
                 ${!isTransfer && FinUtils.isCapitalCandidate(FinUtils.refs.categories.find(c => c.name === d.category)?.code, d.amount, d.currency)
                     ? `<span class="badge badge-warning badge-sm" title="Техника на годы — «Капитальное оборудование»: исправить через «Разбить»">⚠ возможно, капитальное?</span>` : ''}
@@ -485,6 +518,7 @@ function chatDraftCardHtml(d) {
             <div class="text-xs opacity-60 mt-1">${e([d.author, d.raw_text].filter(Boolean).join(' · '))}</div>
             ${similarDraftsHtml(d)}
             ${amountDoubtHtml(d)}
+            ${currencyDoubtHtml(d)}
             ${d.note ? `<div class="text-xs mt-1"><span class="font-medium">${Layout.translations?.['fin_draft_note'] ? t('fin_draft_note') : 'Пояснение'}:</span> ${e(d.note)}</div>` : ''}
         </div>
     </div>`;
@@ -703,10 +737,13 @@ const isAccountsChatExpense = d => !!d && d.kind === 'expense' && !d.department_
 async function postDraft(id) {
     const draft = chatDrafts.find(d => d.id === id);
     if (isAccountsChatExpense(draft)) { openSplit(id); return; }
+    // «Уточнить» спросит про валюту сама, когда там нажмут «Провести»
+    const viaRefine = draft?.kind === 'transfer' && orderFields(draft.raw_text);
+    if (!viaRefine && !confirmCurrency(draft)) return;
     if (!confirmDraftAmount(draft)) return;
     if (!confirmSimilar(draft)) return;
     // Заказ куратора уже оплачен: проводим через «Уточнить», где стоит «уже потрачено»
-    if (draft?.kind === 'transfer' && orderFields(draft.raw_text)) { openRefine(id); return; }
+    if (viaRefine) { openRefine(id); return; }
     if (draft?.kind === 'transfer' && draft.target_department_id) {
         const holders = await loadHolders(draft.target_department_id);
         if (!holders) return;
@@ -1201,7 +1238,7 @@ function openSplit(id) {
     // «Есть ещё сумма» — и здесь: в этом окне как раз пытались дописать вторую трату строкой.
     // Кнопка «Исправить сумму» из карточки здесь не работает — вместо неё свои кнопки.
     document.getElementById('splitOthers').innerHTML = similarDraftsHtml(splitDraft) +
-        amountDoubtHtml(splitDraft).replace(/<button[^>]*data-action="edit-amount"[^>]*>.*?<\/button>/g, '')
+        (amountDoubtHtml(splitDraft) + currencyDoubtHtml(splitDraft)).replace(/<button[^>]*data-action="edit-amount"[^>]*>.*?<\/button>/g, '')
         + splitAmountPicksHtml(splitDraft);
     // Откуда списываем: свой подотчёт первым и назван прямо, кассы — ниже
     const ownAcc = FinUtils.refs.accounts.find(a => a.department_id === splitDraft.department_id
@@ -1242,6 +1279,7 @@ async function submitSplit(ev) {
     ev.preventDefault();
     // Сумму поставил человек — переспрашивать «верна ли сумма» незачем
     if (!splitTotalChanged() && !confirmDraftAmount(splitDraft)) return;
+    if (!confirmCurrency(splitDraft)) return;
     if (!confirmSimilar(splitDraft)) return;
     const noName = [...document.querySelectorAll('[data-split-row]')].find(r => rowIsDebt(r) && !r.querySelector('[data-split-debtor-id]').value);
     if (noName) {
@@ -1608,7 +1646,8 @@ async function submitRefine(ev) {
     ev.preventDefault();
     const id = document.getElementById('refineDraftId').value;
     const spent = document.getElementById('refineSpent').checked;
-    if ((spent || (refineHolderShown() && document.getElementById('refineHolder').value)) && !confirmDraftAmount(refineDraft)) return;
+    if ((spent || (refineHolderShown() && document.getElementById('refineHolder').value))
+        && !(confirmDraftAmount(refineDraft) && confirmCurrency(refineDraft))) return;
     const debtName = spent && !refineIsSelf() && debtDeptName(document.getElementById('refineTarget').value);
     if (debtName && !confirm(`Провести ${FinUtils.fmtMoney(refineDraft.amount, refineDraft.currency)} как расход «${debtName}»?\n\n`
         + `Долг ${debtName === 'Завод' ? 'завода' : 'стройки'} перед ШРСК на эту сумму НЕ появится.`)) return;

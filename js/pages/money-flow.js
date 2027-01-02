@@ -148,7 +148,10 @@ let op = new Set(), lim = 60, ask = false, exp = {}, cmpk = 'out', all = true, A
 let mode = 'two', pa, pb, rg, it = null, free = {}, extra = new Map(), waiting = [], pendingLink = null, tipTimer;
 const $ = k => root.querySelector('.mf-' + k);
 const mix = () => all && (!flt || flt.multi) && ACT.length > 1;
-const needFix = e => !dept && e.x && !e.x.final && !e.x.moved;
+// Зачёт трат ретрита на счёт спонсора (740): долг уменьшился, но денег никто не приносил — не «Пришло»
+const isOffset = p => FinUtils.refs.categories.some(c => c.id === p[8] && /^sponsor_/.test(c.code || ''));
+// Зачёт программа пересчитывает сама — у его отмены замену не ищем
+const needFix = e => !dept && e.x && !e.x.final && !e.x.moved && !e.l[0][1].every(isOffset);
 // У департамента временная «Касса ДДС» — отдельно от его денег (ВГ 19.10)
 const inS = () => scope === 'all' ? i => A[i].vis && !boxes.has(A[i].id) : scope === 'box' ? i => boxes.has(A[i].id) : scope === 'com' ? i => A[i].vis && !A[i].d : scope.startsWith('a:') ? i => A[i].id === scope.slice(2) : i => A[i].vis && A[i].d === scope;
 const oneAcc = () => scope.startsWith('a:') ? A.find(a => a.id === scope.slice(2)) : null;
@@ -178,7 +181,7 @@ const perName = (a, b) => ([...LG, ...RG].find(x => x[0] === a + '|' + b) || [0,
 const endLabel = () => to >= TODAY ? T('сейчас') : T('на {0}', day(to));
 
 // ==================== РАСЧЁТ ====================
-// Вклад операции в выбранные счета: in — пришло, out — ушло, ex — обмен валют, mv — перемещение внутри выбранного
+// Вклад операции в выбранные счета: in — пришло, out — ушло, ex — обмен валют, of — зачёт спонсора без денег, mv — перемещение внутри выбранного
 function parts(e, S) {
     const o = [];
     for (const [t, ps] of e.l) {
@@ -198,7 +201,7 @@ function parts(e, S) {
                 }
             }
         } else for (const p of m) {
-            const base = t.replace('rev:', ''), k = base === 'reconciliation_adjustment' ? (p[1] < 0 ? 'out' : 'in') : base === 'expense' || base === 'refund' ? 'out' : 'in';
+            const base = t.replace('rev:', ''), k = isOffset(p) ? 'of' : base === 'reconciliation_adjustment' ? (p[1] < 0 ? 'out' : 'in') : base === 'expense' || base === 'refund' ? 'out' : 'in';
             o.push({ c: A[p[0]].c, v: p[1], k, key: p[2] || KEYS[base] || T('Без статьи'), obj: p[5], cat: p[8], oid: p[9], cafe: p[6] });
         }
     }
@@ -209,7 +212,7 @@ const fits = p => !flt || (flt.k ? p.k === flt.k && p.key === flt.key : (!flt.ca
 
 function calc(a = from, b = to) {
     const S = inS(), r = {}, L = [];
-    CO.forEach(c => r[c] = { b: 0, in: 0, out: 0, ex: 0, ki: {}, ko: {}, n: 0, ac: {}, hd: {} });
+    CO.forEach(c => r[c] = { b: 0, in: 0, out: 0, ex: 0, of: 0, ki: {}, ko: {}, kf: {}, n: 0, ac: {}, hd: {} });
     A.forEach(x => { if (S(x.i)) r[x.c].ac[x.i] = 0; });
     for (const e of E) {
         if (e.d > b) continue;
@@ -224,8 +227,8 @@ function calc(a = from, b = to) {
         if (e.d < a) { if (!gone) ps.forEach(p => { if (p.k !== 'mv') r[p.c].b += p.v; }); continue; }
         const by = {};
         ps.forEach(p => {
-            const z = by[p.c] = by[p.c] || { i: 0, o: 0, x: 0, m: 0, ks: [] };
-            if (p.k === 'in') z.i += p.v; else if (p.k === 'out') z.o -= p.v; else if (p.k === 'ex') z.x += p.v; else z.m += p.v;
+            const z = by[p.c] = by[p.c] || { i: 0, o: 0, x: 0, f: 0, m: 0, ks: [] };
+            if (p.k === 'in') z.i += p.v; else if (p.k === 'out') z.o -= p.v; else if (p.k === 'ex') z.x += p.v; else if (p.k === 'of') z.f += p.v; else z.m += p.v;
             z.ks.push(p);
             if (gone) return;
             const q = r[p.c];
@@ -233,10 +236,11 @@ function calc(a = from, b = to) {
             if (p.k === 'in') { q.in += p.v; q.ki[p.key] = (q.ki[p.key] || 0) + p.v; }
             else if (p.k === 'out') { q.out -= p.v; q.ko[p.key] = (q.ko[p.key] || 0) - p.v; }
             else if (p.k === 'ex') q.ex += p.v;
+            else if (p.k === 'of') { q.of += p.v; q.kf[p.key] = (q.kf[p.key] || 0) + p.v; }
         });
         L.push({ e, by });
     }
-    CO.forEach(c => r[c].e = R2(r[c].b + r[c].in - r[c].out + r[c].ex));
+    CO.forEach(c => r[c].e = R2(r[c].b + r[c].in - r[c].out + r[c].ex + r[c].of));
     return { r, L };
 }
 
@@ -253,8 +257,8 @@ function val(x, c = cur) {
     if (flt) return z.ks.filter(fits).reduce((a, p) => a + p.v, 0);
     if (tab === 'in') return z.i;
     if (tab === 'out') return -z.o;
-    if (tab === 'mv') return z.m || z.x;
-    return z.o ? -z.o : z.i || z.x || z.m;
+    if (tab === 'mv') return z.m || z.x || z.f;
+    return z.o ? -z.o : z.i || z.x || z.f || z.m;
 }
 const neutral = (x, c = cur) => { const z = x.by[c]; return !z.i && !z.o && !z.x; };
 const amt = l => { const p = l[0][1], s = p.find(x => x[1] < 0) || p[0]; return l[0][0].endsWith('transfer') ? fm(s[1], A[s[0]].c) : sg(p.reduce((a, x) => a + x[1], 0), A[p[0][0]].c); };
@@ -262,15 +266,24 @@ const evCur = l => A[l[0][1][0][0]].c;
 const fixedCur = e => (e.h || []).find(h => evCur(h.l) !== evCur(e.l));
 
 // ==================== ПОИСК ====================
-const hl = (s, q) => { const i = q ? s.toLowerCase().indexOf(q) : -1; return i < 0 ? esc(s) : esc(s.slice(0, i)) + '<mark>' + esc(s.slice(i, i + q.length)) + '</mark>' + esc(s.slice(i + q.length)); };
+// «ё» и «е» — одно и то же; несколько слов ищем в любом порядке; сумму можно писать со знаком валюты
+const nrm = s => s.toLowerCase().replace(/ё/g, 'е').replace(/[\u00a0\u202f]/g, ' ');
+const digits = q => q.replace(/[\s₹₽$€]/g, '');
+function hl(s, q) {
+    if (!q) return esc(s);
+    const n = nrm(s), W = n.includes(q) ? [q] : q.split(/\s+/).filter(w => w.length > 1);
+    if (!W.length || n.length !== s.length) return esc(s);
+    let out = '', at = 0;
+    for (const m of n.matchAll(new RegExp(W.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g'))) { out += esc(s.slice(at, m.index)) + '<mark>' + esc(s.slice(m.index, m.index + m[0].length)) + '</mark>'; at = m.index + m[0].length; }
+    return out + esc(s.slice(at));
+}
 function match(e, q, q2, c) {
     if (!q) return true;
-    if (/^\d+([.,]\d+)?$/.test(q2)) {
-        const n = +q2.replace(',', '.');
-        if (e.l.some(l => l[1].some(p => (!c || A[p[0]].c === c) && Math.abs(Math.abs(p[1]) - n) < .01))) return true;
-    }
-    return [e.c, e.au, e.by, e.rd, accName(e), payer(e)?.s, ...e.l.flatMap(l => l[1].flatMap(p => [p[2], p[3], p[5], CAFE[p[6]], p[7]])), ...(e.h || []).map(h => h.r + ' ' + h.c), e.x?.r]
-        .filter(Boolean).join(' ').toLowerCase().includes(q);
+    const sum = w => /^\d+([.,]\d+)?$/.test(w) && e.l.some(l => l[1].some(p => (!c || A[p[0]].c === c) && Math.abs(Math.abs(p[1]) - w.replace(',', '.')) < .01));
+    if (sum(q2)) return true;
+    const text = nrm([e.c, e.au, e.by, e.rd, accName(e), payer(e)?.s, ...e.l.flatMap(l => l[1].flatMap(p => [p[2], p[3], p[5], CAFE[p[6]], p[7]])), ...(e.h || []).map(h => h.r + ' ' + h.c), e.x?.r]
+        .filter(Boolean).join(' '));
+    return text.includes(q) || /\s/.test(q) && !/^[\d\s.,₹₽$€]+$/.test(q) && q.split(/\s+/).every(w => text.includes(w) || sum(w));
 }
 
 // ==================== ГРАФИК ====================
@@ -319,7 +332,7 @@ function drawHead() {
     const r = C.r, act = CO.filter(c => r[c].n || Math.abs(r[c].b) > .004 || Math.abs(r[c].e) > .004);
     if (act.length && !act.includes(cur)) cur = act[0];
     ACT = act;
-    const ex = act.some(c => Math.abs(r[c].ex) > .004), q = r[cur], nx = ex ? '' : ' nx', was = T('Было на {0}', day(from));
+    const ex = act.some(c => Math.abs(r[c].ex) > .004), of = act.some(c => Math.abs(r[c].of) > .004), q = r[cur], cols = `style="--n:${4 + ex + of}"`, was = T('Было на {0}', day(from));
     const panel = (id, h, total, o, k) => {
         const a = Object.entries(o).filter(x => Math.abs(x[1]) > .004).sort((x, y) => y[1] - x[1]), v = exp[id] ? a : a.slice(0, 6);
         return `<section class="box ${exp['o' + id] ? 'op' : ''}"><h2 data-o="${id}"><span>${h}</span><span>${pl(total)}</span></h2><div class="bd">${v.map(x =>
@@ -339,20 +352,20 @@ function drawHead() {
         : `<span class="s">${CN[cur]}</span>`;
     let h = '';
     if (view === 'cmp') h = act.length > 1 ? `<div style="margin:12px 0">${seg}</div>` : '';
-    else if (view === 'list' && mix()) h = `<div class="box st al">${seg}<table class="mx"><tr><th></th><th class="nom">${was}</th><th>${T('Пришло')}</th><th>${T('Ушло')}</th>${ex ? `<th class="nom">${T('Обмен валют')}</th>` : ''}<th>${T('Осталось')}<span class="nom"> ${endLabel()}</span></th></tr>${act.map(c => {
+    else if (view === 'list' && mix()) h = `<div class="box st al">${seg}<table class="mx"><tr><th></th><th class="nom">${was}</th><th>${T('Пришло')}</th><th>${T('Ушло')}</th>${ex ? `<th class="nom">${T('Обмен валют')}</th>` : ''}${of ? `<th class="nom">${T('Зачёт спонсора')}</th>` : ''}<th>${T('Осталось')}<span class="nom"> ${endLabel()}</span></th></tr>${act.map(c => {
         const z = r[c];
-        return `<tr><td>${CN[c]}</td><td class="nom">${pl(z.b, c)}</td><td class="in">${z.in ? sg(z.in, c) : fm(0, c)}</td><td class="ou">${z.out ? sg(-z.out, c) : fm(0, c)}</td>${ex ? `<td class="nom">${z.ex ? sg(z.ex, c) : fm(0, c)}</td>` : ''}<td>${pl(z.e, c)}</td></tr>`;
+        return `<tr><td>${CN[c]}</td><td class="nom">${pl(z.b, c)}</td><td class="in">${z.in ? sg(z.in, c) : fm(0, c)}</td><td class="ou">${z.out ? sg(-z.out, c) : fm(0, c)}</td>${ex ? `<td class="nom">${z.ex ? sg(z.ex, c) : fm(0, c)}</td>` : ''}${of ? `<td class="nom">${z.of ? sg(z.of, c) : fm(0, c)}</td>` : ''}<td>${pl(z.e, c)}</td></tr>`;
     }).join('')}</table></div>`;
     else if (view === 'list') h = `<div class="box st">${seg}<span class="nom"><small class="s">${was}</small><b>${pl(q.b)}</b></span><span><small class="s">${T('Пришло')}</small><b class="in">${q.in ? sg(q.in) : fm(0)}</b></span><span><small class="s">${T('Ушло')}</small><b class="ou">${q.out ? sg(-q.out) : fm(0)}</b></span>${
-        Math.abs(q.ex) > .004 ? `<span class="nom"><small class="s">${T('Обмен валют')}</small><b>${sg(q.ex)}</b></span>` : ''}<span><small class="s">${T('Осталось')} ${endLabel()}</small><b>${pl(q.e)}</b></span></div>`;
-    else if (view === 'sum') h = `<div class="box" style="margin:12px 0;overflow:hidden"><div class="cur ch${nx}"><span>${esc(scopeName())}</span><span>${was}</span><span>${T('Пришло')}</span><span>${T('Ушло')}</span>${ex ? `<span>${T('Обмен валют')}</span>` : ''}<span>${T('Осталось')} ${endLabel()}</span></div>${act.map(c => {
+        Math.abs(q.ex) > .004 ? `<span class="nom"><small class="s">${T('Обмен валют')}</small><b>${sg(q.ex)}</b></span>` : ''}${Math.abs(q.of) > .004 ? `<span class="nom"><small class="s">${T('Зачёт спонсора')}</small><b>${sg(q.of)}</b></span>` : ''}<span><small class="s">${T('Осталось')} ${endLabel()}</small><b>${pl(q.e)}</b></span></div>`;
+    else if (view === 'sum') h = `<div class="box" style="margin:12px 0;overflow:hidden"><div class="cur ch" ${cols}><span>${esc(scopeName())}</span><span>${was}</span><span>${T('Пришло')}</span><span>${T('Ушло')}</span>${ex ? `<span>${T('Обмен валют')}</span>` : ''}${of ? `<span>${T('Зачёт спонсора')}</span>` : ''}<span>${T('Осталось')} ${endLabel()}</span></div>${act.map(c => {
         const z = r[c], zero = '0 ' + SY[c];
-        return `<button class="cur${nx}" data-cur="${c}" aria-pressed="${c === cur}"><b>${CN[c]}</b><span><small>${T('Было')}</small><b>${pl(z.b, c)}</b></span><span><small>${T('Пришло')}</small><b class="in">${z.in ? sg(z.in, c) : zero}</b></span><span><small>${T('Ушло')}</small><b class="ou">${z.out ? sg(-z.out, c) : zero}</b></span>${
-            ex ? `<span><small>${T('Обмен валют')}</small><b>${z.ex ? sg(z.ex, c) : zero}</b></span>` : ''}<span><small>${T('Осталось')}</small><b>${pl(z.e, c)}</b></span></button>`;
+        return `<button class="cur" ${cols} data-cur="${c}" aria-pressed="${c === cur}"><b>${CN[c]}</b><span><small>${T('Было')}</small><b>${pl(z.b, c)}</b></span><span><small>${T('Пришло')}</small><b class="in">${z.in ? sg(z.in, c) : zero}</b></span><span><small>${T('Ушло')}</small><b class="ou">${z.out ? sg(-z.out, c) : zero}</b></span>${
+            ex ? `<span><small>${T('Обмен валют')}</small><b>${z.ex ? sg(z.ex, c) : zero}</b></span>` : ''}${of ? `<span><small>${T('Зачёт спонсора')}</small><b>${z.of ? sg(z.of, c) : zero}</b></span>` : ''}<span><small>${T('Осталось')}</small><b>${pl(z.e, c)}</b></span></button>`;
     }).join('') || `<p style="padding:16px">${T('За этот период движения денег не было.')}</p>`}</div>`;
     $('top').innerHTML = h;
     why = `<div class="why">${panel('i', T('Откуда пришло'), q.in, q.ki, 'in')}${panel('u', T('На что ушло'), q.out, q.ko, 'out')}
-        <section class="box ${exp.oz ? 'op' : ''}"><h2 data-o="z"><span>${single && hs.length ? T('У кого на руках') : T('Где лежат деньги')}</span><span>${pl(q.e)}</span></h2><div class="bd">${where || `<p class="s">${T('Остатка нет')}</p>`}</div></section></div>`;
+        <section class="box ${exp.oz ? 'op' : ''}"><h2 data-o="z"><span>${single && hs.length ? T('У кого на руках') : T('Где лежат деньги')}</span><span>${pl(q.e)}</span></h2><div class="bd">${where || `<p class="s">${T('Остатка нет')}</p>`}</div></section></div>${Object.entries(q.kf).map(x => `<button class="box ln zf" data-fk="of" data-fv="${esc(x[0])}"><span>${T('Зачёт без денег')}: ${esc(x[0])}</span><span>${sg(x[1])}</span></button>`).join('')}`;
 }
 
 // ==================== СВОДКА ====================
@@ -426,13 +439,13 @@ function drawCard() {
 // ==================== ЛЕНТА ====================
 let shown = [];      // что сейчас на экране — для выгрузки
 function drawList() {
-    const q = $('q').value.trim().toLowerCase(), q2 = q.replace(/\s/g, ''), mi = mix(), cs = x => mi ? ACT.filter(c => x.by[c]) : [cur];
+    const q = nrm($('q').value.trim()), q2 = digits(q), mi = mix(), cs = x => mi ? ACT.filter(c => x.by[c]) : [cur];
     const F = C.L.filter(x => (mi || x.by[cur]) && (!x.e.x || (tab === 'all' && !flt)));
-    const okc = (x, c) => { const z = x.by[c]; return flt ? z.ks.some(fits) : tab === 'all' || (tab === 'in' ? z.i : tab === 'out' ? z.o : z.m || z.x); };
+    const okc = (x, c) => { const z = x.by[c]; return flt ? z.ks.some(fits) : tab === 'all' || (tab === 'in' ? z.i : tab === 'out' ? z.o : z.m || z.x || z.f); };
     const M = F.filter(x => cs(x).some(c => okc(x, c)) && cs(x).some(c => match(x.e, q, q2, c)));
     const bal = tab === 'all' && !so && dir < 0 && !grp && !q && !flt, B = {};
     CO.forEach(c => B[c] = C.r[c].b);
-    F.forEach(x => { x.b = {}; cs(x).forEach(c => { const z = x.by[c]; if (!x.e.x) B[c] = R2(B[c] + z.i - z.o + z.x); x.b[c] = B[c]; }); });
+    F.forEach(x => { x.b = {}; cs(x).forEach(c => { const z = x.by[c]; if (!x.e.x) B[c] = R2(B[c] + z.i - z.o + z.x + z.f); x.b[c] = B[c]; }); });
     M.forEach((x, i) => x.k = i);
     const c0 = x => cs(x)[0], ci = x => mi ? ACT.indexOf(c0(x)) : 0;
     M.sort((a, b) => so === 2 && ci(a) - ci(b) || (so === 0 ? a.e.d.localeCompare(b.e.d) || a.k - b.k : so === 2 ? Math.abs(val(a, c0(a))) - Math.abs(val(b, c0(b))) : a.e.c.localeCompare(b.e.c, 'ru')) * dir);
@@ -445,7 +458,7 @@ function drawList() {
         return `<button class="o" data-i="${e.id}" aria-pressed="${sel === e.id}"><span>${e.d.slice(8)}.${e.d.slice(5, 7)}</span><span><span class="${q ? '' : 'cl'}">${e.x ? '<s>' + hl(e.c, q) + '</s>' : hl(e.c, q)}</span>${q ? '<br>' : ''}
             <span class="s">${[scope === 'all' && !dept || scope === 'com' || e.t === 'transfer' ? accName(e) : '', cats, objs, person(e)].filter(Boolean).map(s => hl(s, q)).join(', ')}</span>
             ${p && !oneAcc() && p.d !== (dept?.name || scope) ? `<span class="t">${p.d ? T('оплатил {0}', esc(p.s)) : T('из общей кассы')}</span>` : ''}${(e.h || []).length ? `<span class="t y">${w ? `${T('валюта исправлена')}: ` + amt(w.l).replace('−', '') + ' → ' + amt(e.l).replace('−', '') : T('исправлено')}</span>` : ''}${
-            e.x ? `<span class="t ${needFix(e) ? 'y' : ''}">${e.x.final ? T('отменено насовсем') : T('отменено')}</span>` : ''}${e.back ? `<span class="t y">${T('деньги вернулись')}</span>` : ''}${e.rd ? `<span class="t y">${T('в тексте')}: ${e.rd}</span>` : ''}${e.att ? `<span class="t">${T('есть чек')}</span>` : ''}</span>
+            e.x ? `<span class="t ${needFix(e) ? 'y' : ''}">${e.x.final ? T('отменено насовсем') : T('отменено')}</span>` : ''}${e.back ? `<span class="t y">${T('деньги вернулись')}</span>` : ''}${e.rd ? `<span class="t y">${T('в тексте')}: ${e.rd}</span>` : ''}${e.att ? `<span class="t">${T('есть чек')}</span>` : ''}${K.some(c => x.by[c].f) ? `<span class="t">${T('зачёт, без денег')}</span>` : ''}</span>
             <span class="n">${K.map(c => { const v = val(x, c), n = neutral(x, c); return `<span class="${!n && !e.x && v > 0 && (tab !== 'mv' || x.by[c].x) ? 'in' : !n && !e.x && v < 0 ? 'ou' : ''}">${e.x ? '<s>' + fm(v, c) + '</s>' : n || tab === 'mv' && !x.by[c].x ? fm(v, c) : sg(v, c)}</span>`; }).join('<br>')}</span>
             ${bal ? `<span class="bal">${K.map(c => pl(x.b[c], c)).join('<br>')}</span>` : ''}</button>`;
     };
@@ -467,11 +480,11 @@ function drawList() {
     }
     const total = (k, w) => { const a = (mi ? ACT : [cur]).map(c => [live.reduce((s, x) => s + (x.by[c]?.[k] || 0), 0), c]).filter(z => !mi || z[0]); return a.length ? w + ' ' + a.map(z => fm(...z)).join(', ') : ''; };
     const fltSum = () => (mi ? ACT : [cur]).map(c => [R2(live.reduce((a, x) => a + (x.by[c] ? val(x, c) : 0), 0)), c]).filter(z => !mi || z[0]).map(z => pl(...z)).join(', ');
-    const count = T('Показано {0}', live.length) + (flt ? ': ' + fltSum() : tab === 'mv' || mi && !q && tab === 'all' ? '' : ': ' + [tab !== 'out' ? total('i', T('пришло')) : '', tab !== 'in' ? total('o', T('ушло')) : ''].filter(Boolean).join('; '));
+    const count = T('Показано {0}', live.length) + (!live.length ? '' : flt ? ': ' + fltSum() : tab === 'mv' || mi && !q && tab === 'all' ? '' : ': ' + [tab !== 'out' ? total('i', T('пришло')) : '', tab !== 'in' ? total('o', T('ушло')) : ''].filter(Boolean).join('; '));
     const oth = q && !mi ? CO.filter(c => c !== cur).map(c => [c, C.L.filter(x => x.by[c] && match(x.e, q, q2, c)).length]).filter(x => x[1]) : [];
     // Ищем в выбранном сроке, но о найденном вне его говорим сразу
     const S = inS(), out = q ? E.filter(e => (e.d < from || e.d > to) && e.l.some(l => l[1].some(p => S(p[0]))) && match(e, q, q2)).length : 0;
-    const hasMv = F.some(x => cs(x).some(c => x.by[c].m || x.by[c].x));
+    const hasMv = F.some(x => cs(x).some(c => x.by[c].m || x.by[c].x || x.by[c].f));
     const graphs = () => mi ? ACT.map(c => { const o = cur; cur = c; const X = live.filter(x => x.by[c] && (x.by[c].i || x.by[c].o)), g = X.length ? graph(X) : ''; cur = o; return g; }).join('') : graph(live);
     $('body').innerHTML = `<div class="r" style="margin-top:12px"><span class="seg">${[['all', T('Всё')], ['in', T('Пришло')], ['out', T('Ушло')], ...(hasMv || tab === 'mv' ? [['mv', T('Перемещения')]] : [])].map(x => `<button data-t="${x[0]}" aria-pressed="${!flt && tab === x[0]}">${x[1]}</button>`).join('')}</span>
         <label class="s nom" for="mfGroup">${T('Разложить')}</label><select class="f" id="mfGroup">${[['', T('одним списком')], ['c', T('по статьям')], ['o', T('по ретритам')], ['d', T('по дням')], ['w', T('кто записал')], ['a', T('чьими деньгами')]].map(x => `<option value="${x[0]}" ${grp === x[0] ? 'selected' : ''}>${x[1]}</option>`).join('')}</select>
@@ -629,6 +642,7 @@ function openChange(e) {
         ${tr ? `<div class="two">${fld(T('На какой счёт'), `<select class="f" name="b" required>${accOptions(was.b)}</select>`)}${fld(T('Сумма получения'), `<input class="f" type="number" name="w" step="0.01" min="0.01" value="${was.w}">`)}</div>`
             : fld(T('Статья'), `<select class="f" name="c" required>${FinUtils.categoryOptions(s[1] < 0 ? 'out' : 'in', s[8], true)}</select>`) + fld(T('Ретрит'), `<select class="f" name="o">${FinUtils.objectOptions(s[9])}</select>`)}
         ${fld(T('Комментарий'), `<input class="f" name="t" value="${esc(e.raw)}">`)}
+        ${pay ? `<div data-src hidden>${fld(T('Кто выдал деньги в новой валюте'), '<select class="f" name="p"></select>')}</div>` : ''}
         <div class="note" hidden></div><div data-why hidden>${fld(T('Почему меняете'), '<input class="f" name="r">')}</div>
         <div class="r" style="justify-content:flex-end"><button type="button" class="bt" data-close>${T('Не менять')}</button><button class="bt m" type="submit">${T('Сохранить')}</button></div></form>`);
     const f = d.querySelector('form'), el = f.elements, cOf = id => A.find(a => a.id === id) || { n: FinUtils.refs.accounts.find(a => a.account_id === id)?.name || '', c: FinUtils.refs.accounts.find(a => a.account_id === id)?.currency_code };
@@ -640,6 +654,18 @@ function openChange(e) {
             if (same) el.w.value = el.v.value;
         }
         const m = money(), lines = [], a = cOf(was.a), b = cOf(el.a.value);
+        // «Выдано и сразу потрачено» в другой валюте: выдача тоже переезжает — на такой же счёт в новой валюте
+        const other = pay && b.c !== pay.c;
+        if (pay) {
+            f.querySelector('[data-src]').hidden = !other;
+            el.p.required = other;
+            if (other && el.p.dataset.c !== b.c) {
+                const same = A.find(x => x.c === b.c && x.vis && (pay.d ? x.d === pay.d : !x.d && x.s === pay.s));
+                el.p.innerHTML = `<option value=""></option>` + FinUtils.accountOptions(same?.id, x => x.currency_code === b.c);
+                el.p.value = same?.id || '';
+                el.p.dataset.c = b.c;
+            }
+        }
         if (el.d.value !== was.d && el.d.value) lines.push(`${day(was.d)} → ${day(el.d.value)}`);
         if (el.a.value !== was.a) lines.push(`${a.n} → ${b.n}`);
         if (+el.v.value !== was.v || a.c !== b.c) lines.push(`${fm(was.v, a.c)} → ${fm(+el.v.value, b.c)}`);
@@ -647,7 +673,7 @@ function openChange(e) {
         const note = f.querySelector('.note');
         note.hidden = f.querySelector('[data-why]').hidden = !m;
         el.r.required = m;
-        note.innerHTML = `${lines.map(esc).join('<br>')}<br><span class="s">${T('Прежняя запись отменится, новая встанет на её место.')} ${pay ? T('Выдача со счёта «{0}» поправится вместе с ней.', esc(pay.n)) + ' ' : ''}${T('Обе останутся в истории.')}</span>`;
+        note.innerHTML = `${lines.map(esc).join('<br>')}<br><span class="s">${T('Прежняя запись отменится, новая встанет на её место.')} ${pay ? T('Выдача со счёта «{0}» поправится вместе с ней.', esc(other && el.p.value ? cOf(el.p.value).n : pay.n)) + ' ' : ''}${T('Обе останутся в истории.')}</span>`;
     };
     f.addEventListener('input', sync);
     f.addEventListener('change', sync);
@@ -656,7 +682,7 @@ function openChange(e) {
         if (!tr && el.o.value !== (s[9] || '') && !await FinUtils.checkFutureObject([el.o], el.d.value)) return;
         const res = await FinUtils.rpc('fin_change_operation', {
             request_id: requestId, operation_id: e.id, occurred_on: el.d.value, account_id: el.a.value, amount: el.v.value,
-            ...(tr ? { target_account_id: el.b.value, target_amount: el.w.value || null } : { category_id: el.c.value || null, object_id: el.o.value || null }),
+            ...(tr ? { target_account_id: el.b.value, target_amount: el.w.value || null } : { category_id: el.c.value || null, object_id: el.o.value || null, ...(pay && !el.p.closest('[data-src]').hidden ? { source_account_id: el.p.value } : {}) }),
             comment: el.t.value.trim() || null, reason: el.r.value.trim() || null
         });
         if (!res?.ok) { FinUtils.handleResult(res); return; }
@@ -699,7 +725,7 @@ function openPick(id) {
     const d = dialog(`<h2>${T('Чем заменили эту запись?')}</h2><p>${esc(old.c)}, ${day(old.d)}, <s>${amt(old.l)}</s></p><p class="s">${T('Выберите правильную операцию. Суммы не изменятся, появится только связь в истории.')}</p>
         <input class="f wide" placeholder="${T('Найти: сумма, слово, человек')}" aria-label="${T('Найти')}"><div class="cand"></div><div class="r" style="justify-content:flex-end"><button class="bt" data-close>${T('Закрыть')}</button></div>`);
     const inp = d.querySelector('input'), list = () => {
-        const q = inp.value.trim().toLowerCase(), X = C0.filter(x => match(x, q, q.replace(/\s/g, ''))).slice(0, 15);
+        const q = nrm(inp.value.trim()), X = C0.filter(x => match(x, q, digits(q))).slice(0, 15);
         d.querySelector('.cand').innerHTML = X.map(x => `<button class="o" style="grid-template-columns:56px minmax(0,1fr) auto" data-to="${x.id}"><span>${x.d.slice(8)}.${x.d.slice(5, 7)}</span><span>${esc(x.c)}<br><span class="s">${esc(accName(x))}</span></span><span class="n">${amt(x.l)}</span></button>`).join('') || `<p style="padding:14px">${T('Ничего не найдено.')}</p>`;
     };
     inp.oninput = list;
@@ -861,6 +887,9 @@ async function mount(el, actions, department) {
     root.parentElement.classList.add('mf-on');
     window.onLanguageChange = () => location.reload();   // выбор хранится в адресе
     shell();
+    const head = () => root.style.setProperty('--mf-top', (document.querySelector('header.sticky')?.offsetHeight || 0) + 12 + 'px');
+    head();
+    window.addEventListener('resize', head);
     if (!await load()) return;
     fromUrl();
     syncPer();

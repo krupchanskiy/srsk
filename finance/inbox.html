@@ -102,17 +102,17 @@
     <form method="dialog" class="modal-backdrop"><button>close</button></form>
 </dialog>
 
-<!-- Модалка: исправить сумму заявки из чата (806) -->
+<!-- Модалка: исправить сумму заявки из чата (806, 1024) -->
 <dialog id="amountModal" class="modal">
     <div class="modal-box max-w-sm">
-        <h3 class="font-bold text-lg mb-2">Исправить сумму</h3>
+        <h3 class="font-bold text-lg mb-2">Исправить сумму или валюту</h3>
         <div class="text-sm opacity-70 mb-1" id="amountInfo"></div>
         <div class="text-sm opacity-70 mb-3" id="amountWas"></div>
         <form id="amountForm">
             <input type="hidden" id="amountDraftId">
             <label class="input input-bordered flex items-center gap-2">
                 <input type="number" id="amountValue" class="grow font-mono" step="0.01" min="0.01" required>
-                <span id="amountCurrency" class="opacity-60"></span>
+                <select id="amountCurrency" class="bg-transparent" aria-label="Валюта"></select>
             </label>
             <div class="modal-action">
                 <button type="button" class="btn" onclick="document.getElementById('amountModal').close()" data-i18n="cancel">Отмена</button>
@@ -233,7 +233,7 @@
 <script src="../js/layout.js?v=168"></script>
 <script src="../js/date-utils.js?v=5"></script>
 <script src="../js/fin-utils.js?v=32"></script>
-<script src="../js/pages/fin-inbox.js?v=65"></script>
+<script src="../js/pages/fin-inbox.js?v=66"></script>
 
 </body>
 </html>
