@@ -1877,6 +1877,9 @@ function openTransfer(sourceId) {
     document.getElementById('trSpentObject').innerHTML = FinUtils.objectOptions();
     toggleTransferSpent();
     updateTransferCurrency();
+    trFx = { key: '', hand: {}, rateHand: false };
+    syncTrFx();
+    loadTrRates().then(() => { syncTrFx(); updateTransferRecap(); syncTrPayAmount(); });
     updateTransferRecap();
     document.getElementById('trHolder').dataset.dept = '';
     document.getElementById('trSrcHolder').dataset.dept = '';
@@ -2228,6 +2231,7 @@ function autoFillTrAmount() {
     const sum = Math.round(trPay.rows.reduce((s, r) => s + (r.amount || 0), 0) * 100) / 100;
     field.value = sum > 0 ? sum : '';
     trPay.amountAuto = true;
+    syncTrFx(field.id);
     updateTransferRecap();
 }
 
@@ -2273,6 +2277,77 @@ function updateTransferCurrency() {
     const differ = accCurrency('trSource') !== accCurrency('trTarget');
     document.getElementById('trTargetAmountWrap').classList.toggle('hidden', !differ);
     document.getElementById('trTargetAmount').required = differ;
+}
+
+// Курс обмена, ₹ за единицу валюты (ВГ, 02.01.2027). Покупаем валюту — стоит общий курс
+// на дату операции, продаём — курс договорной, вводят сами. Введённые руками суммы
+// не меняем: обе введены — курс считается по ним. Новый курс пересчитывает рупии.
+let trRates = [];   // общие курсы, свежие сверху
+let trFx = { key: '', hand: {}, rateHand: false };
+
+async function loadTrRates() {
+    const { data } = await Layout.db.from('fin_v_exchange_rates').select('from_currency, rate, effective_date')
+        .is('object_id', null).order('effective_date', { ascending: false });
+    trRates = data || [];   // нет доступа к курсам — поле пустое, суммы вводят как раньше
+}
+
+// Поля сумм пары «₹ и валюта»; null — обмена с рупиями нет
+function trFxPair() {
+    const from = accCurrency('trSource'), to = accCurrency('trTarget');
+    if (!from || !to || from === to || (from !== 'INR' && to !== 'INR')) return null;
+    const buy = from === 'INR';
+    return { buy, cur: buy ? to : from, inrId: buy ? 'trAmount' : 'trTargetAmount', curId: buy ? 'trTargetAmount' : 'trAmount' };
+}
+
+function trGeneralRate(cur) {
+    const date = document.getElementById('trDate').value || FinUtils.todayISO();
+    return trRates.find(r => r.from_currency === cur && r.effective_date <= date);
+}
+
+// Рупии — вниз до 10 ₹ (мелочь меньше 10 ₹ — как есть)
+function trRoundInr(v) {
+    const r = Math.floor(v / 10 + 1e-6) * 10;
+    return r || Math.round(v * 100) / 100;
+}
+
+// changed: 'trAmount' | 'trTargetAmount' | 'trRate' — что ввели; без него — сменились счета или дата
+function syncTrFx(changed) {
+    const field = id => document.getElementById(id);
+    const pair = trFxPair(), rateEl = field('trRate');
+    if (changed && changed !== 'trRate') trFx.hand[changed] = field(changed).value !== '';
+    const key = pair ? `${pair.buy}|${pair.cur}` : '';
+    if (key !== trFx.key) {
+        // Посчитанное по прежнему курсу к новой паре валют не относится
+        if (trFx.key) ['trAmount', 'trTargetAmount'].forEach(id => { if (!trFx.hand[id]) field(id).value = ''; });
+        trFx.key = key;
+        trFx.rateHand = false;
+    }
+    field('trRateWrap').classList.toggle('hidden', !pair);
+    if (!pair) { rateEl.value = ''; return; }
+
+    const { buy, cur, inrId, curId } = pair;
+    const general = trGeneralRate(cur);
+    field('trRateLabel').textContent = `Курс, ₹ за 1 ${FinUtils.symbol(cur)}`;
+    field('trRateHint').textContent = general
+        ? `Общий курс ${Number(general.rate).toLocaleString('ru-RU', { maximumFractionDigits: 4 })} от ${DateUtils.formatShort(DateUtils.parseDate(general.effective_date))}` : '';
+
+    const val = id => Number(field(id).value) || 0;
+    if (changed === 'trRate') {
+        trFx.rateHand = rateEl.value !== '';
+        if (!val('trRate')) return;
+        if (trFx.hand[curId]) trFx.hand[inrId] = false;
+    } else if (trFx.hand[inrId] && trFx.hand[curId]) {
+        rateEl.value = val(inrId) && val(curId) ? Math.round(val(inrId) / val(curId) * 10000) / 10000 : '';
+        trFx.rateHand = false;
+        return;
+    } else if (!trFx.rateHand) {
+        rateEl.value = buy && general ? Number(general.rate) : '';
+    }
+    // Введённую сумму стёрли — стираем и посчитанную по ней
+    if (!trFx.hand[inrId] && !trFx.hand[curId]) { field(inrId).value = field(curId).value = ''; return; }
+    const rate = val('trRate');
+    if (trFx.hand[inrId]) field(curId).value = rate && val(inrId) ? Math.round(val(inrId) / rate * 100) / 100 : '';
+    else field(inrId).value = rate && val(curId) ? trRoundInr(val(curId) * rate) : '';
 }
 
 // Живое резюме перевода: «₹ 5 000 · Касса → Ашиш» (снимает страх ошибки)
@@ -2435,8 +2510,12 @@ async function init() {
         if (att) FinUtils.openAttachment(att.dataset.attachmentPath);
     });
     document.getElementById('incIsDonation').addEventListener('change', updateIncomeCategoryList);
-    document.getElementById('trSource').addEventListener('change', () => { rebuildTransferTarget(); updateTransferCurrency(); updateTransferRecap(); syncTransferHolder(); });
-    document.getElementById('trTarget').addEventListener('change', () => { updateTransferCurrency(); updateTransferRecap(); syncTransferHolder(); });
+    document.getElementById('trSource').addEventListener('change', () => { rebuildTransferTarget(); updateTransferCurrency(); syncTrFx(); updateTransferRecap(); syncTransferHolder(); });
+    document.getElementById('trTarget').addEventListener('change', () => { updateTransferCurrency(); syncTrFx(); updateTransferRecap(); syncTransferHolder(); });
+    // Сначала курс, потом резюме и выплата — они читают уже пересчитанные суммы
+    ['trAmount', 'trTargetAmount'].forEach(id => document.getElementById(id).addEventListener('input', () => syncTrFx(id)));
+    document.getElementById('trRate').addEventListener('input', () => { syncTrFx('trRate'); updateTransferRecap(); syncTrPayAmount(); });
+    document.getElementById('trDate').addEventListener('change', () => { syncTrFx(); updateTransferRecap(); syncTrPayAmount(); });
     document.getElementById('trAmount').addEventListener('input', updateTransferRecap);
     document.getElementById('trTargetAmount').addEventListener('input', updateTransferRecap);
     document.getElementById('trSpent').addEventListener('change', toggleTransferSpent);
@@ -2590,6 +2669,11 @@ async function repeat(opId, accountId) {
         set(document.getElementById('trTarget'), inn?.account_id);
         document.getElementById('trAmount').value = Math.abs(Number(out?.signed_amount || 0)) || '';
         document.getElementById('trAmount').dispatchEvent(new Event('input', { bubbles: true }));
+        // Обмен повторяем с той же суммой получения, а не с подсказкой по курсу
+        if (inn && inn.currency_code !== out?.currency_code) {
+            document.getElementById('trTargetAmount').value = Number(inn.signed_amount);
+            document.getElementById('trTargetAmount').dispatchEvent(new Event('input', { bubbles: true }));
+        }
         document.getElementById('trComment').value = op.comment || '';
     } else {
         await repeatOperation(opId);
@@ -2598,6 +2682,7 @@ async function repeat(opId, accountId) {
     // Ошибка найдена позже — правильная запись встаёт на дату самой операции
     const date = document.getElementById({ transfer: 'trDate', expense: 'expDate' }[op?.type] || 'incDate');
     date.value = op.occurred_on;
+    if (op.type === 'transfer') syncTrFx();   // общий курс — на дату операции
 }
 
 window.FinDds = { loadOp, repeat, openLaborMonth, openExpense, openIncome, openTransfer, addExpenseRow, addIncomeRow,addPayeeRow, openReversal, openRealloc, addReallocRow, openAnalytics, attachFile, updateRecap: () => { updateExpenseRecap(); syncExpensePay(); }, repeatOperation };
