@@ -267,10 +267,17 @@ const Visas = (() => {
         ${dateLines(x.r).length ? `<button class="btn btn-sm ${x.alarm.entry || x.alarm.reg || x.tour ? 'btn-outline' : 'vz-solid'}" data-act="date-msg" data-vid="${x.vid}">Скопировать сообщение</button>` : ''}</div></div>`;
 
 
+    // Билет есть, даты возвращения нет, а живёт у нас дальше: без ответа Form III не выпишет (ВГ 02.01, Ирина Зяблова)
+    const askRun = r => !!r && !r.return_on && !r.away_since && !!r.flight_on && !!r.check_out && r.entry_on <= today() && left(r.check_out) - left(r.flight_on) >= 2;
+    const askRunHtml = x => { const was = x.r.issues.includes('left_check'), vid = `data-vid="${x.vid}"`;
+        return `<div class="vz-alarm"><div class="flex-1 min-w-0"><strong>Это визаран?</strong><span>${was ? 'Билет был на' : 'Улетает'} ${day(x.r.flight_on)}, а живёт у нас до ${day(x.r.check_out)}. ${was ? '' : 'Если уезжает совсем, исправьте дату выезда в шахматке'}</span></div>
+        <div class="flex flex-wrap gap-2"><button class="btn btn-sm vz-solid" data-act="run" ${vid}>Да, визаран</button>${was ? `<button class="btn btn-sm btn-outline" data-act="left-yes" ${vid}>Улетел совсем</button><button class="btn btn-sm btn-outline" data-act="left-no" ${vid}>Не улетел</button>`
+            : '<a class="btn btn-sm btn-outline" href="../placement/timeline.html">Открыть шахматку</a>'}</div></div>`; };
+
     function listHtml() {
         const every = items(), all = every.filter(x => !x.archived), old = every.length - all.length;
         const q = S.search.toLowerCase(), frro = S.kind === 'registration';
-        const isIn = (x, k) => k === 'nostamp' ? x.noStamp : k === 'ticket' ? x.tour && !!x.r?.issues.includes('no_ticket') : k === 'novisa' ? x.noVisa : k === 'fly' ? !!x.r?.issues.includes('fly_soon') : x.stage === k,
+        const isIn = (x, k) => k === 'nostamp' ? x.noStamp : k === 'ticket' ? x.tour && !!x.r?.issues.includes('no_ticket') : k === 'novisa' ? x.noVisa : k === 'fly' ? !!x.r?.issues.includes('fly_soon') : k === 'askrun' ? askRun(x.r) : x.stage === k,
             tiles = S.kind === 'tour' ? Object.entries(TOUR_TILES) : Object.entries(STAGES).filter(([k]) => !(['none', 'coming'].includes(k) && S.filter !== k && !all.some(x => x.stage === k)) && !['tour', 'nostamp', 'soon', ...(frro ? ['has'] : [])].includes(k)),
             elsewhere = x => S.kind === 'tour' ? x.stage === 'none' : x.stage === 'tour', count = k => all.filter(x => isIn(x, k)).length;
         const toCheck = frro ? all.filter(x => dueCheck(x.reg)).length : 0;
@@ -284,8 +291,8 @@ const Visas = (() => {
         const by = {
             stage: (a, b) => (order.indexOf(a.stage) - order.indexOf(b.stage)) || (due(b) - due(a)) || byLimit(a, b), limit: byLimit,
             check: (a, b) => checked(a).localeCompare(checked(b)) || byLimit(a, b), name: (a, b) => a.name.localeCompare(b.name) }[S.sort];
-        const rows = (S.filter === 'archive' ? every.filter(x => x.archived) : q ? every : ['fly', 'novisa'].includes(S.filter) ? all : all.filter(x => !elsewhere(x))).filter(hit).sort((a, b) => (rank(a) - rank(b)) || by(a, b));
-        const flying = all.filter(x => isIn(x, 'fly')), blank = count('nostamp'), undated = count('novisa');
+        const rows = (S.filter === 'archive' ? every.filter(x => x.archived) : q ? every : ['fly', 'novisa', 'askrun'].includes(S.filter) ? all : all.filter(x => !elsewhere(x))).filter(hit).sort((a, b) => (rank(a) - rank(b)) || by(a, b));
+        const flying = all.filter(x => isIn(x, 'fly')), asks = all.filter(x => askRun(x.r)), blank = count('nostamp'), undated = count('novisa');
         const strip = (k, c, icon, text, act = 'filter') => `<button class="vz-check vz-${c} ${S.filter === k ? 'vz-on' : ''}" data-act="${act}" data-to="${k}" aria-pressed="${S.filter === k}">${ico(icon, 'w-5 h-5')}<span>${text}</span></button>`;
         return `${over.length ? `<div class="vz-sos" role="alert">${ico('M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z', 'w-8 h-8')}
                 <div class="flex-1 min-w-0"><strong>Срок прошёл: ${plural(over.length, 'человек', 'человека', 'человек')}</strong><span>${over.map(x => `${e(x.name)} (${days(x.alarm.days)})`).join(', ')}. Действовать сегодня</span></div>
@@ -295,6 +302,7 @@ const Visas = (() => {
                 <span class="vz-num">${count(k)}</span><span>${k === 'none' ? stageName(k) : ru}</span></button>`).join('')}</div>
             <div class="vz-strips">${undated ? strip('novisa', 'red', 'M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z', `<b>Не внесён срок визы: ${plural(undated, 'человек', 'человека', 'человек')}.</b><span class="vz-hint"> Уточните, до какого числа действует виза</span>`) : ''}
                 ${blank && S.kind !== 'tour' ? strip('tour', 'amber', 'M15 9h3.75M15 12h3.75M15 15h3.75M4.5 19.5h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5zm6-10.125a1.875 1.875 0 11-3.75 0 1.875 1.875 0 013.75 0zm1.294 6.336a6.721 6.721 0 01-3.17.789 6.721 6.721 0 01-3.168-.789 3.376 3.376 0 016.338 0z', `<b>Нет штампа о въезде: ${plural(blank, 'человек', 'человека', 'человек')}.</b><span class="vz-hint"> Туристы, срок посчитать не от чего</span>`, 'kind') : ''}
+                ${asks.length ? strip('askrun', 'orange', 'M9.879 7.519c1.171-1.025 3.071-1.025 4.242 0 1.172 1.025 1.172 2.687 0 3.712-.203.179-.43.326-.67.442-.745.361-1.45.999-1.45 1.827v.75M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-9 5.25h.008v.008H12v-.008z', `<b>Это визаран? ${asks.map(x => `${e(x.name)} ${day(x.r.flight_on)}`).join(', ')}.</b><span class="vz-hint"> Билет есть, а живёт у нас дальше</span>`) : ''}
                 ${flying.length ? strip('fly', 'blue', 'M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5', `<b>Скоро улетают: ${flying.map(x => `${e(x.name)} ${day(flyOn(x.r))}`).join(', ')}.</b><span class="vz-hint"> Напомните о вылете</span>`) : ''}
                 ${toCheck ? strip('check', 'amber', 'M12 6v6l4 2m5-2a9 9 0 11-18 0 9 9 0 0118 0z', `<b>Пора проверить портал: ${plural(toCheck, 'человек', 'человека', 'человек')}.</b><span class="vz-hint"> Не смотрели ${days(CHECK_DAYS)} или дольше</span>`) : ''}
                 ${toRenew ? strip('renew', 'blue', 'M16.023 9.348h4.992V4.356M2.985 19.644v-4.992h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182', `<b>Пора думать о продлении визы: ${plural(toRenew, 'человек', 'человека', 'человек')}.</b><span class="vz-hint"> Подать не позже чем за месяц до конца визы</span>`) : ''}</div>
@@ -377,6 +385,7 @@ const Visas = (() => {
         if (x.archived) return ['', btn('unarchive', 'Вернуть в список', `data-id="${p.id}"`)];
         if (p?.archived_at) return ['Вернулся: проверьте паспорт и визу', btn('unarchive', 'Проверено', `data-id="${p.id}"`)];
         const vid = `data-vid="${x.vid}"`, stamp = btn('trips', 'Штамп о въезде', vid), ticket = btn('ticket', 'Есть билет', vid), msg = r && dateLines(r).length ? btn('date-msg', 'Скопировать сообщение', vid) : '';
+        if (r?.issues.includes('left_check') && askRun(r)) return ['', ''];   // спрашиваем крупно ниже
         if (r?.issues.includes('left_check')) return [`Билет был на ${day(r.flight_on)}. Улетел?`, btn('left-yes', 'Да, улетел', vid, 'btn-primary') + btn('left-no', 'Нет, не улетел', vid)];
         if (r?.away_since) return r.return_on ? ['', r.issues.includes('run_back') ? '' : btn('run', 'Изменить визаран', vid)] : ['Вернулся? Впишите новый штамп', stamp];
         const frro = S.kind === 'registration', a = S.kind === 'tour' ? null : x.app;
@@ -434,7 +443,7 @@ const Visas = (() => {
                 <div class="vz-apps">${statusHtml(x)}</div>
                 <div class="vz-limit text-sm">${limitHtml(x)}</div>
                 <div class="vz-next"><span class="text-sm">${e(text)}</span>${button}</div>
-            </div>${x.alarm ? alarmHtml(x) : ''}${on ? treeHtml(x) : ''}</section>`;
+            </div>${x.alarm ? alarmHtml(x) : ''}${askRun(x.r) ? askRunHtml(x) : ''}${on ? treeHtml(x) : ''}</section>`;
     }
 
     // ---------- Ветки ----------
@@ -1537,6 +1546,7 @@ ${formUrl(kind)}
         if (S.filter === 'nostamp') S.kind = 'tour';
         if (['check', 'draft', 'renew'].includes(S.filter)) S.kind = 'registration';
         render();
+        if (S.dates.some(r => r.vaishnava_id === q.get('run'))) openRun(q.get('run'));   // из «Выписки»: «Да, визаран»
     }
 
     return { init };

@@ -26,6 +26,7 @@ const Form3Checkout = (() => {
 
     let items = [];     // все заезды иностранцев, пересекающие [сегодня − 30 дней, сегодня]
     let staysByV = new Map();   // vaishnava_id → все заезды из шахматки (для подсказки даты прошлого приезда)
+    let askRuns = [];   // есть билет, даты возвращения нет, а живёт дальше: «Это визаран?» (ВГ 02.01)
     let outside = [];   // анкеты людей, которые живут не у нас, а регистрацию держим мы (ВГ 16.12)
     const DATA_START = '2026-01-01';   // с этой даты в ШРСК шахматка; заезд «с 01.01.2026» = приехал раньше
     let query = '';
@@ -99,15 +100,16 @@ const Form3Checkout = (() => {
         const permit = new Set((own || []).map(x => x.vaishnava_id));
 
         const none = { data: [], error: null };
-        const [vs, allRes, docs, entries, runs] = !ids.length ? [none, none, none, none, { data: new Map(), error: null }] : await Promise.all([
+        const [vs, allRes, docs, entries, runs, trips] = !ids.length ? [none, none, none, none, { data: new Map(), error: null }, none] : await Promise.all([
             Layout.db.from('vaishnavas').select('id, spiritual_name, first_name, last_name, citizenship, form3_photo_path, is_draft').in('id', ids)
                 .or('citizenship.is.null,citizenship.neq.IND'),   // без гражданства — только для сверки с порталом
             Layout.db.from('residents').select(cols).in('vaishnava_id', ids).neq('status', 'cancelled').order('check_in'),
             Layout.db.from('vaishnava_documents').select('vaishnava_id, passport_number, passport_surname, passport_given_name').in('vaishnava_id', ids),
             Layout.db.from('form3_entries').select('*').in('vaishnava_id', ids),
-            Form3.loadRuns(ids)   // визаран: выписка в день вылета (993)
+            Form3.loadRuns(ids),   // визаран: выписка в день вылета (993)
+            Layout.db.from('visa_trips').select('vaishnava_id, entered_on, ticket_on, left_on, return_on').in('vaishnava_id', ids).order('entered_on')
         ]);
-        for (const r of [vs, allRes, docs, entries, runs]) if (r.error) { Layout.handleError(r.error, 'Выписка'); return; }
+        for (const r of [vs, allRes, docs, entries, runs, trips]) if (r.error) { Layout.handleError(r.error, 'Выписка'); return; }
 
         const docByV = new Map(docs.data.map(d => [d.vaishnava_id, d]));
         // строки проживания родителя — как проживание ребёнка
@@ -126,6 +128,16 @@ const Form3Checkout = (() => {
         });
 
         staysByV = new Map(vs.data.map(v => [v.id, Form3.splitRuns(Form3.mergeStays(resByV.get(v.id) || []), runs.data.get(v.id))]));
+        // Вылет не дальше 3 дней вперёд, в шахматке живёт ещё 2 дня и больше; новый въезд или анкета после вылета — уже вернулся
+        const soon = DateUtils.toISO(new Date(Date.now() + 3 * DAY)), lastTrip = new Map(trips.data.map(t => [t.vaishnava_id, t]));
+        askRuns = vs.data.map(v => {
+            const t = lastTrip.get(v.id), out = t && !t.return_on && (t.left_on || t.ticket_on);
+            if (!out || out < from || out > soon || permit.has(v.id)) return null;
+            const stay = staysByV.get(v.id).find(s => s.check_in <= out && DateUtils.parseDate(s.check_out) - DateUtils.parseDate(out) > 1.5 * DAY);
+            if (!stay || stay.rows.some(r => r.form3_skip_checkout)) return null;
+            const back = entries.data.some(en => en.vaishnava_id === v.id && ((en.india_entry_on || '') > out || (en.arrival_date || '') > out));
+            return back ? null : { v, out, until: stay.check_out, left: !!t.left_on };
+        }).filter(Boolean);
         items = [];
         for (const v of vs.data) {
             for (const stay of staysByV.get(v.id)) {
@@ -256,6 +268,16 @@ const Form3Checkout = (() => {
         const state = x.out ? ` <span class="badge badge-success badge-sm">выезд вписан ${fmtDate(x.en.checkout_at.slice(0, 10))} — уйдёт на портал при сверке</span>`
             : x.snoozed ? ` <span class="badge badge-ghost badge-sm">оставили, напомнить ${fmtDate(x.en.outside_remind_on)}</span>` : '';
         return `<b>${e(labelOf(x.v))}</b> <span class="font-mono text-xs opacity-70">${e(x.en.form3_id)}</span>${x.en.lives_outside ? '' : ' <span class="text-xs opacity-70">«не выписывать» в шахматке</span>'} — ${term}${state}`;
+    }
+    function askRunPanel() {
+        if (!askRuns.length) return '';
+        const today = DateUtils.toISO(new Date());
+        return `<div class="rounded-lg p-3 mb-3 border-2 border-warning bg-warning/10">
+            <div class="font-semibold">⚠ Это визаран? (${askRuns.length})</div>
+            <div class="text-sm">Билет из Индии есть, а в шахматке человек живёт дальше. Пока не ответите, в очередь на выписку он не попадёт.</div>
+            ${askRuns.map(x => `<div class="mt-2 text-sm flex flex-wrap items-center gap-2"><span><b>${e(labelOf(x.v))}</b>: ${x.left ? 'улетел(а)' : x.out < today ? 'билет был на' : 'улетает'} ${fmtDate(x.out)}, живёт у нас до ${fmtDate(x.until)}</span>
+                ${x.left ? '' : `<a class="btn btn-xs btn-primary" href="../settings/visas.html?run=${e(x.v.id)}">Да, визаран</a>`}
+                <a class="btn btn-xs" href="../placement/timeline.html">${x.left ? 'Исправить выезд в шахматке' : 'Нет, исправить выезд в шахматке'}</a></div>`).join('')}</div>`;
     }
     function outsidePanel() {
         if (!outside.length) return '';
@@ -432,6 +454,7 @@ const Form3Checkout = (() => {
 
         // ВГ 16.12: напоминание о 180 днях — плашкой во вкладке «Выписка», без Телеграма и других мест
         box.innerHTML = `
+            ${askRunPanel()}
             ${outsidePanel()}
             ${portalPanel(nReady)}
             <div class="flex flex-wrap items-center gap-2 mb-3">
