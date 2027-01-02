@@ -16,6 +16,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="../css/common.css?v=33">
     <link rel="stylesheet" href="../css/fin.css?v=3">
+    <link rel="stylesheet" href="../css/money-flow.css?v=1">
 </head>
 <body class="fin-page bg-base-200 min-h-screen flex flex-col">
 
@@ -49,6 +50,9 @@
 
     <!-- Выручка магазина ждёт казначея (ВГ 15.11) -->
     <div id="shopHandoverBanner" class="hidden mb-4"></div>
+
+    <!-- Новый вид «Движение денег»: рисует js/pages/money-flow.js, пока только по ссылке ?flow=1 -->
+    <div id="moneyFlow" hidden></div>
 
     <!-- Фильтры -->
     <div class="card bg-base-100 shadow-sm mb-4">
@@ -648,7 +652,8 @@
 <script src="../js/fin-utils.js?v=29"></script>
 <script src="../js/shop-treasurer-banner.js?v=1"></script>
 <script src="../js/cash-calc.js?v=4"></script>
-<script src="../js/pages/fin-dds.js?v=73"></script>
+<script src="../js/pages/money-flow.js?v=1"></script>
+<script src="../js/pages/fin-dds.js?v=74"></script>
 
 </body>
 </html>

@@ -274,6 +274,7 @@ async function pairTransfers(list) {
 const pairMark = x => x._paired ? `<span class="opacity-50" title="${e(t('dacc_paired_hint'))}">↳ </span>` : '';
 
 async function loadTable(append = false) {
+    if (window.MoneyFlow?.active) return MoneyFlow.reload();   // новый вид: те же формы, свой показ
     const f = filterValues();
     syncFiltersToUrl();
     const head = document.getElementById('ddsHead');
@@ -604,6 +605,7 @@ async function attachFile(input, opId) {
     input.disabled = false;
     input.value = '';
     if (FinUtils.handleResult(res)) {
+        if (window.MoneyFlow?.active) return MoneyFlow.reload();
         // В режиме счёта разворот привязан к проводке — ключ берём с самой строки
         const ключ = document.querySelector(`tr[data-op="${opId}"]`)?.dataset.key || opId;
         const row = document.getElementById('det-' + ключ);
@@ -2517,10 +2519,13 @@ async function init() {
         if (row) { ev.preventDefault(); toggleDetails(row.dataset.op, row.dataset.key || row.dataset.op); }
     });
 
-    await loadTable();
+    // Новый вид «Движение денег» — пока по ссылке ?flow=1 (ВГ 02.01.2027); старый журнал остаётся у остальных
+    const newView = new URLSearchParams(window.location.search);
+    if (newView.get('flow') === '1') await MoneyFlow.mount(document.getElementById('moneyFlow'), FinDds);
+    else await loadTable();
 
     // Переход со страницы «Счета»: ?action=transfer&source=<id>
-    const params = new URLSearchParams(window.location.search);
+    const params = newView;
     if (params.get('action') === 'transfer') openTransfer(params.get('source') || undefined);
     // Быстрые действия с главной: ?new=expense|income|transfer
     const openForm = { expense: openExpense, income: openIncome, transfer: openTransfer };
@@ -2529,7 +2534,7 @@ async function init() {
 
     // Deep-link на операцию: ?op=<id> — разворот + подсветка + автоскролл (общий режим)
     const opId = params.get('op');
-    if (opId) {
+    if (opId && !window.MoneyFlow?.active) {
         const row = document.querySelector(`tr[data-op="${opId}"]`);
         if (row) {
             row.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -2549,6 +2554,53 @@ window.CashCalc = Object.assign(window.CashCalc || {}, {
     }
 });
 
-window.FinDds = { openLaborMonth, openExpense, openIncome, openTransfer, addExpenseRow, addIncomeRow,addPayeeRow, openReversal, openRealloc, addReallocRow, openAnalytics, attachFile, updateRecap: () => { updateExpenseRecap(); syncExpensePay(); }, repeatOperation };
+// Для карточки нового вида: запись со строками, чеками и действиями, которых там нет своих
+async function loadOp(opId) {
+    const [{ data: ops }, { data: rows }, { data: atts }] = await Promise.all([
+        Layout.db.from('fin_v_operations').select('*').eq('operation_id', opId).limit(1),
+        Layout.db.from('fin_v_account_ledger').select('*').eq('operation_id', opId).order('ledger_seq'),
+        Layout.db.from('fin_v_attachments').select('*').eq('parent_type', 'operation').eq('parent_id', opId)
+    ]);
+    const op = ops?.[0];
+    if (!op) return null;
+    opsById[opId] = op;
+    postingsById = { ...postingsById, ...Object.fromEntries((rows || []).map(p => [p.posting_id, p])) };
+    const btn = (label, action) => `<button class="btn btn-ghost btn-xs" onclick="${action}">${label}</button>`;
+    const live = !op.is_reversed && op.type !== 'reversal';
+    // Несколько строк или оплата участника: статья правится у каждой строки отдельно
+    const byRow = live && !['refund', 'transfer', 'opening', 'reconciliation_adjustment'].includes(op.type) && (rows.length > 1 || op.type === 'payment');
+    return {
+        lines: byRow ? `<p class="s" style="margin-top:8px">Статья и ретрит: ${rows.map(p =>
+            `<button class="pen" onclick="FinDds.openAnalytics('${p.posting_id}')">${e(p.category_name || p.account_name)}, ${FinUtils.fmtMoney(Math.abs(p.signed_amount), p.currency_code)}</button>`).join(' ')}</p>` : '',
+        atts: FinUtils.attachmentsHtml(atts),
+        buttons: `<label class="btn btn-ghost btn-xs">${t('fin_attach_file')}<input type="file" class="hidden" accept="image/jpeg,image/png,image/webp,application/pdf" onchange="FinDds.attachFile(this, '${opId}')"></label>`
+            + (live && ['expense', 'income', 'donation'].includes(op.type) ? btn(t('fin_repeat'), `FinDds.repeatOperation('${opId}')`) : '')
+            + laborMonthButtonHtml(op, rows)
+            + (live && op.type === 'payment' ? btn(t('fin_realloc_action'), `FinDds.openRealloc('${opId}')`) : '')
+    };
+}
+
+// «Внести правильную» вместо отменённой: форма по образцу, при ошибке в валюте — сразу другой счёт
+async function repeat(opId, accountId) {
+    const op = opsById[opId];
+    const set = (el, id) => { if (!id) return; setSel(el, id); el.dispatchEvent(new Event('change', { bubbles: true })); };
+    if (op?.type === 'transfer') {
+        const rows = Object.values(postingsById).filter(p => p.operation_id === opId);
+        const out = rows.find(p => Number(p.signed_amount) < 0), inn = rows.find(p => Number(p.signed_amount) > 0);
+        openTransfer(out?.account_id);
+        set(document.getElementById('trTarget'), inn?.account_id);
+        document.getElementById('trAmount').value = Math.abs(Number(out?.signed_amount || 0)) || '';
+        document.getElementById('trAmount').dispatchEvent(new Event('input', { bubbles: true }));
+        document.getElementById('trComment').value = op.comment || '';
+    } else {
+        await repeatOperation(opId);
+        set(op?.type === 'expense' ? document.querySelector('#expRows .exp-account') : document.getElementById('incAccount'), accountId);
+    }
+    // Ошибка найдена позже — правильная запись встаёт на дату самой операции
+    const date = document.getElementById({ transfer: 'trDate', expense: 'expDate' }[op?.type] || 'incDate');
+    date.value = op.occurred_on;
+}
+
+window.FinDds = { loadOp, repeat, openLaborMonth, openExpense, openIncome, openTransfer, addExpenseRow, addIncomeRow,addPayeeRow, openReversal, openRealloc, addReallocRow, openAnalytics, attachFile, updateRecap: () => { updateExpenseRecap(); syncExpensePay(); }, repeatOperation };
 init();
 })();
