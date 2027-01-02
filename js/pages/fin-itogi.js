@@ -623,6 +623,10 @@ async function init() {
     const cm = curMonth();
     // по умолчанию — прошлый, законченный месяц (лист уходит в начале месяца)
     st.month = months.length > 1 && months.at(-1) === cm ? months.at(-2) : months.at(-1);
+    // с главной: ?month=…&tab=dept&dept=…
+    const link = new URLSearchParams(location.search);
+    if (months.includes(link.get('month'))) st.month = link.get('month');
+    st.dept = link.get('dept');
     const sel = document.getElementById('monthSelect');
     sel.innerHTML = months.slice().reverse().map(m => `<option value="${m}" ${m === st.month ? 'selected' : ''}>${mLabel(m)}${m === cm ? ' (идёт)' : ''}</option>`).join('');
 
@@ -643,6 +647,7 @@ async function init() {
     document.getElementById('sheetBtn').onclick = () => show('sheet');
     let tab = 'month';
     try { tab = localStorage.getItem('itogi_tab') || 'month'; } catch (_) { /* нет хранилища */ }
+    tab = link.get('tab') || tab;
     show(renders[tab] ? tab : 'month');
 }
 

@@ -1,0 +1,128 @@
+/* Главная финансов (js/pages/fin-home.js). Всё под .fh, в цветах «Движения денег» */
+.fh { --c:#33796e; --cl:#e8f3f1; --t:#1f2937; --s:#5b6472; --l:#e5e7eb; --out:#8a2f3e; --in:#14713f; --w:#fff4dc; --wt:#7a4a00; color:var(--t); font-size:15px; line-height:1.45; font-variant-numeric:tabular-nums }
+.fh * { box-sizing:border-box }
+.fh button { font:inherit; color:inherit; cursor:pointer }
+.fh a { color:inherit; text-decoration:none }
+.fh :focus-visible { outline:2px solid var(--c); outline-offset:-2px }
+.fh .s { color:var(--s); font-size:13.5px }
+.fh h2 { font-size:16px !important; margin:0; font-weight:600 }
+.fh .late { color:var(--wt) }
+.fh .ok { color:var(--in); font-size:14px; white-space:nowrap }
+.fh .plus { color:var(--in) }
+.fh .n { background:var(--w); color:var(--wt); border-radius:20px; padding:1px 10px; font-size:14px; font-weight:600 }
+.fh .box { display:block; background:#fff; border:1px solid var(--l); border-radius:14px }
+.fh .red { background:#fdf3f2; border-color:#b3261e; color:#8c1d18; padding:12px 18px; margin-bottom:12px }
+/* итог */
+.fh .sumbox { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:32px; padding:24px 26px; margin-bottom:16px }
+.fh .sum { font-size:44px; font-weight:700; letter-spacing:-.025em; line-height:1.15; margin:4px 0 2px; white-space:nowrap }
+.fh .fact { display:flex; justify-content:space-between; gap:12px; padding:10px 0; margin-top:16px; border-top:1px solid var(--l) }
+.fh .fact b { font-weight:600; white-space:nowrap }
+.fh .fact:hover { color:var(--c) }
+.fh .mon { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:9px 12px; align-items:center; margin-top:12px; font-size:14px }
+.fh .mon i { display:block; height:14px; border-radius:0 4px 4px 0; background:#b9d5d0 }
+.fh .mon i.now { background:var(--c) }
+.fh .mon span:nth-child(3n) { text-align:right; white-space:nowrap }
+/* где эти деньги */
+.fh .cols { display:grid; grid-template-columns:minmax(0,1fr) 318px; gap:16px; align-items:start }
+.fh .hd { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:12px 20px 8px }
+.fh .hd button { border:0; background:none; color:var(--c); font-size:14px; min-height:40px }
+.fh .g { display:grid; grid-template-columns:minmax(0,1fr) 100px 122px 88px 92px 126px; gap:8px; align-items:center; width:100%; padding:12px 20px; border:0; background:none; text-align:right; white-space:nowrap; font-size:14.5px }
+.fh .g>:first-child { text-align:left; white-space:normal; overflow-wrap:anywhere }
+.fh .g.h { color:var(--s); font-size:13px; padding:6px 20px; border-top:1px solid var(--l) }
+.fh a.g { padding-top:9px; padding-bottom:9px }
+.fh a.g:hover, .fh a.q:hover { background:#f7faf9 }
+.fh .dep summary b { font-weight:600; text-decoration:underline; text-decoration-color:#c3cad2; text-decoration-thickness:1px; text-underline-offset:4px }
+.fh .g .tt { color:var(--s); font-size:13.5px }
+.fh .nat { display:none }
+.fh .dep[open] { background:var(--cl); box-shadow:inset 4px 0 0 var(--c) }
+.fh .dep[open] summary b { font-size:18px; color:#1f5a51; text-decoration:none }
+.fh .in { background:#fff; border:1px solid var(--l); border-radius:10px; margin:0 12px 2px; overflow:hidden }
+.fh .in a.g { padding-left:10px; padding-right:8px }
+.fh .in a.g+a.g { border-top:1px solid var(--l) }
+/* карточки: цвет по смыслу — наши деньги, на руках, в долг, долг ШРСК */
+.fh .card { --k:#33796e; --kl:#e8f3f1 }
+.fh .k-hands { --k:#a86a12; --kl:#fdf3e0 }
+.fh .k-lent { --k:#4a6fa5; --kl:#eaf0f8 }
+.fh .k-owe { --k:#a8485a; --kl:#faecee }
+.fh .tiles { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; padding:4px 14px 12px }
+.fh .card { display:flex; flex-direction:column; min-width:0; border:1px solid var(--l); border-radius:14px; background:#fff; overflow:hidden }
+.fh .card:hover, .fh .card.on { background:var(--kl) }
+.fh .card.on { grid-column:1/-1; border-color:var(--k); padding-bottom:10px }
+.fh .tile { display:flex; flex-direction:column; flex:1; gap:5px; width:100%; text-align:left; border:0; background:none; padding:15px; scroll-margin:90px }
+.fh .tile .nm { display:flex; gap:10px; align-items:center }
+.fh .tile .nm b { font-size:16px; font-weight:600 }
+.fh .ic { display:grid; place-items:center; width:42px; height:42px; border-radius:12px; background:var(--kl); color:var(--k); flex:none }
+.fh .card:hover .ic, .fh .card.on .ic { background:#fff }
+.fh .ic svg { width:23px; height:23px }
+.fh .big { font-size:23px; font-weight:700; margin-top:6px; white-space:nowrap }
+.fh .big small { font-size:16px; font-weight:400; color:var(--s) }
+.fh .k-owe .big { color:var(--k) }
+.fh .cur { font-size:14px }
+.fh .bar { display:block; height:5px; border-radius:5px; background:var(--kl); overflow:hidden; margin-top:auto }
+.fh .tile .s { margin-bottom:8px }
+.fh .card:hover .bar { background:#fff }
+.fh .card.on .bar { display:none }
+.fh .card.on .nm b { font-size:18px; color:var(--k) }
+.fh .bar i { display:block; height:100%; background:var(--k); border-radius:5px }
+.fh .card .g.h { border:0; padding:0 20px 8px 22px }
+.fh .allcur { display:flex; flex-wrap:wrap; justify-content:space-between; gap:6px 18px; margin:0 14px 14px; padding:13px 15px; background:#eef1f4; border-radius:12px; font-size:14.5px }
+.fh .allcur b { font-weight:600; white-space:nowrap }
+/* справа */
+.fh aside { display:grid; gap:16px }
+.fh aside>div:empty { display:none }
+.fh aside .box { padding:16px 18px }
+.fh .top, .fh .row { display:flex; justify-content:space-between; align-items:center; gap:10px }
+.fh .top { margin-bottom:8px }
+.fh .it { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 0; border-top:1px solid var(--l) }
+.fh .it b { display:block; font-weight:500 }
+.fh .it .s { display:block }
+.fh a.it:hover b { color:var(--c) }
+.fh .go { border:1px solid #cbd0d6; border-radius:8px; padding:8px 11px; font-size:14px; white-space:nowrap }
+.fh .go:hover { border-color:var(--c); color:var(--c) }
+.fh summary { list-style:none; cursor:pointer }
+.fh summary::-webkit-details-marker { display:none }
+.fh aside .calm { background:#eef2f6; border-color:#dfe5ec }
+.fh .calm summary b { display:block; font-weight:600; text-decoration:underline; text-decoration-color:#b5c0cc; text-decoration-thickness:1px; text-underline-offset:4px }
+.fh .calm p { margin:12px 0 8px }
+/* месяц по департаментам и хранение */
+.fh .fold { margin-top:16px; overflow:hidden }
+.fh .fold summary { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px 14px; padding:15px 20px }
+.fh .fold summary b { font-weight:600 }
+.fh .fold>.it { margin:0 20px }
+.fh .fold>p { margin:10px 20px 14px }
+.fh .res { font-weight:600; white-space:nowrap }
+.fh .dep[open] .res { font-size:17px; font-weight:700 }
+.fh .dep .in { margin-bottom:10px }
+.fh .q { display:grid; grid-template-columns:minmax(0,1fr) 110px 110px 120px; gap:8px; padding:9px 10px; font-size:14px; text-align:right; border-top:1px solid var(--l); white-space:nowrap }
+.fh .q:first-child { border:0; color:var(--s); font-size:13px }
+.fh .q>:first-child { text-align:left; white-space:normal }
+.fh .q>:last-child { font-weight:600 }
+.fh .q small { display:none }
+.fh .q em { display:block; font-style:normal; color:var(--s); font-size:13px }
+/* открытые — первыми; шапка в одну строку: слева чьё, справа сколько */
+@media(min-width:761px) {
+    .fh .card.on { order:-1 }
+    .fh .card.on .tile { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 20px; align-items:center }
+    .fh .card.on .nm { grid-row:1/3 }
+    .fh .card.on .big { margin:0; text-align:right }
+    .fh .card.on .cur { text-align:right; grid-column:2 }
+    .fh .card.on .tile .s { display:none }
+}
+@media(max-width:1120px) { .fh .cols { grid-template-columns:minmax(0,1fr) } }
+@media(max-width:760px) {
+    .fh .sumbox { grid-template-columns:minmax(0,1fr); gap:22px; padding:18px 16px }
+    .fh .sum { font-size:35px }
+    .fh .g { grid-template-columns:minmax(0,1fr) auto; padding-left:14px; padding-right:14px }
+    .fh .g>:not(:first-child):not(:last-child) { display:none }
+    .fh .tiles { grid-template-columns:minmax(0,1fr) }
+    .fh .card .g.h { display:none }
+    .fh .allcur { justify-content:flex-start }
+    .fh .allcur span { width:100% }
+    .fh .hd { padding:12px 14px 8px }
+    .fh .nat { display:block; font-weight:600; font-size:14px }
+    .fh .in { margin:0 8px 2px }
+    .fh .in a.g { padding-left:8px; padding-right:6px }
+    .fh .q { grid-template-columns:minmax(0,1fr) auto }
+    .fh .q>:nth-child(2), .fh .q>:nth-child(3), .fh .q:first-child { display:none }
+    .fh .q small { display:block; color:var(--s); font-size:13px }
+}
