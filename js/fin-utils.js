@@ -54,7 +54,14 @@ document.addEventListener('change', ev => {
     sel.showPicker?.();
 }, true);
 
-const refs = { loaded: false, currencies: [], accounts: [], categories: [], costCenters: [], objects: [], contractors: [] };
+const refs = { loaded: false, currencies: [], accounts: [], debtorAccounts: [], categories: [], costCenters: [], objects: [], contractors: [] };
+
+// «Должники» (1022) — служебная строка, не касса: отдельно, чтобы не попадала в списки счетов и остатки
+function setAccounts(data) {
+    const all = FinUtils.sortAccounts(data || []);
+    refs.accounts = all.filter(a => !a.is_debtors);
+    refs.debtorAccounts = all.filter(a => a.is_debtors);
+}
 
 // Кэш дат ретритов для подсказки «ближайший ретрит» (касса кафе, сен 2026)
 let retreatRanges = null;
@@ -228,7 +235,7 @@ const FinUtils = {
             Layout.db.from('retreat_fact_end').select('retreat_id, fact_end')
         ]);
         refs.currencies = cur.data || [];
-        refs.accounts = this.sortAccounts(acc.data || []);
+        setAccounts(acc.data);
         refs.categories = cat.data || [];
         refs.costCenters = cc.data || [];
         // Даты ретрита — в подпись объекта: два «Ретрита Художников» иначе не различить
@@ -247,7 +254,7 @@ const FinUtils = {
 
     async reloadAccounts() {
         const { data } = await Layout.db.from('fin_v_account_balances').select('*').order('name');
-        refs.accounts = this.sortAccounts(data || []);
+        setAccounts(data);
         return refs.accounts;
     },
 
@@ -330,6 +337,9 @@ const FinUtils = {
         const e = s => Layout.escapeHtml(s);
         const opt = a => `<option value="${a.account_id}" data-currency="${e(a.currency_code)}" ${a.account_id === selectedId ? 'selected' : ''}>${e(a.name)} (${this.fmtMoney(a.balance, a.currency_code)})</option>`;
         const active = refs.accounts.filter(a => a.is_active && (!filter || filter(a)));
+        // правка записи о долге: её счёт обязан остаться в списке, иначе подставится первый попавшийся
+        const debtor = selectedId && refs.debtorAccounts.find(a => a.account_id === selectedId);
+        if (debtor) active.push(debtor);
         if (prefer) active.sort((a, b) => Number(prefer(b)) - Number(prefer(a)));
         const real = active.filter(a => a.kind === 'real');
         const custodial = active.filter(a => a.kind === 'custodial');
@@ -578,8 +588,10 @@ const FinUtils = {
         if (!query || query.length < 2) return [];
         let q = Layout.db.from('vaishnavas')
             .select('id, user_id, spiritual_name, first_name, last_name')
-            .or(`spiritual_name.ilike.%${query}%,first_name.ilike.%${query}%,last_name.ilike.%${query}%`)
+            .not('is_deleted', 'is', true)
             .limit(10);
+        // «Имя Фамилия»: каждое слово ищем отдельно
+        query.split(/\s+/).forEach(w => { q = q.or(`spiritual_name.ilike.%${w}%,first_name.ilike.%${w}%,last_name.ilike.%${w}%`); });
         if (onlyWithUser) q = q.not('user_id', 'is', null);
         const { data } = await q;
         return (data || []).map(v => ({

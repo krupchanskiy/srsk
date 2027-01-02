@@ -301,6 +301,18 @@ async function loadPersonDeals(personId) {
     const res = await Promise.all(ids.map(rid =>
         Layout.db.rpc('fin_get_participant_balance', { p_participant: personId, p_retreat: rid })));
     res.forEach((r, i) => { if (!r.error && r.data) retreatBalances[ids[i]] = r.data; });
+    await loadPersonLoan(personId);
+}
+
+// Взято в долг у ШРСК и ещё не возвращено (1022) — «Счета → Должники»
+async function loadPersonLoan(personId) {
+    const { data } = await Layout.db.rpc('fin_debtors', { p_person: personId });
+    const sums = {};
+    (data || []).forEach(r => { sums[r.currency_code] = Math.round(((sums[r.currency_code] || 0) + Number(r.amount)) * 100) / 100; });
+    const debt = Object.entries(sums).filter(([, v]) => v > 0).map(([c, v]) => formatDealMoney(v, c)).join(' · ');
+    const el = document.getElementById('loanBanner');
+    el.classList.toggle('hidden', !debt);
+    el.textContent = debt ? `Взято в долг у ШРСК, ещё не возвращено: ${debt}` : '';
 }
 
 function formatDealMoney(amount, currency) {

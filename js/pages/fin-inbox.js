@@ -896,10 +896,14 @@ function outCategoryOptions(selected) {
         .join('');
 }
 
+// «В долг человеку» в списке департаментов: не расход, а долг на имя — «Счета → Должники» (1022)
+const SPLIT_DEBT = 'debt';
+function rowIsDebt(row) { return row.querySelector('[data-split-dept]').value === SPLIT_DEBT; }
+
 // Департаменты, кроме автора заявки: передавать самому себе нечего, сервер
 // такую строку и не примет.
 function deptOptions(selected) {
-    return `<option value="">${t('fin_split_dept_own')}</option>` + departments
+    return `<option value="">${t('fin_split_dept_own')}</option><option value="${SPLIT_DEBT}">В долг человеку…</option>` + departments
         .filter(d => d.id !== splitDraft?.department_id)
         .map(d => `<option value="${d.id}" ${d.id === selected ? 'selected' : ''}>${e(d.name)}</option>`)
         .join('');
@@ -916,6 +920,10 @@ function splitRowHtml(amount, categoryId, objectId, deptId) {
                     aria-label="${t('delete')}">✕</button>
         </div>
         <div class="flex items-center gap-2 pl-1 min-w-0">
+            <label class="input input-bordered input-sm flex items-center gap-1 w-24 shrink-0 px-2 ${splitByShares ? '' : 'hidden'}" data-split-share-box>
+                <input type="number" class="w-full min-w-0 font-mono" step="1" min="1" value="1" data-split-share aria-label="Сколько долей">
+                <span class="text-xs opacity-70">долей</span>
+            </label>
             <select class="select select-bordered select-sm flex-1 min-w-0" data-split-dept
                     title="${t('fin_split_dept_hint')}">${deptOptions(deptId)}</select>
             <!-- Галочку показываем всегда: раньше она возникала из ниоткуда при
@@ -930,6 +938,11 @@ function splitRowHtml(amount, categoryId, objectId, deptId) {
             <select class="select select-bordered select-sm flex-1 min-w-0 hidden" data-split-month
                     title="За какой месяц оплата труда"></select>
         </div>
+        <div class="hidden pl-1" data-split-debtor>
+            <div><input type="text" class="input input-bordered input-sm w-full" placeholder="Кто должен вернуть: начните вводить имя"
+                aria-label="Кто должен вернуть" autocomplete="off" data-split-person><input type="hidden" data-split-debtor-id></div>
+            <div class="text-xs opacity-70 mt-1">Не расход: сумма повиснет на человеке в «Счета → Должники», пока не вернёт.</div>
+        </div>
         <div class="text-xs text-warning hidden" data-split-warn>⚠️ ${t('fin_split_no_expense_warn')}</div>
         <div class="text-xs text-warning hidden" data-split-debt></div>
         <div class="text-xs bg-amber-50 border border-amber-300 text-amber-900 rounded px-2 py-1 hidden" data-retreat-note></div>
@@ -942,6 +955,24 @@ function syncRowState(row) {
     const dept = row.querySelector('[data-split-dept]').value;
     const box = row.querySelector('[data-split-expense-box]');
     const asExpense = row.querySelector('[data-split-as-expense]');
+    // В долг: вместо статьи и ретрита — человек
+    const loan = rowIsDebt(row);
+    const cat = row.querySelector('[data-split-cat]');
+    row.classList.toggle('split-loan', loan);
+    cat.required = !loan;
+    [cat, row.querySelector('[data-split-object]'), box].forEach(x => x.classList.toggle('hidden', loan));
+    const debtor = row.querySelector('[data-split-debtor]');
+    debtor.classList.toggle('hidden', !loan);
+    if (loan && !debtor.dataset.ready) {
+        debtor.dataset.ready = '1';
+        FinUtils.attachPersonSearch(debtor.querySelector('[data-split-person]'), debtor.querySelector('[data-split-debtor-id]'));
+    }
+    if (loan) {
+        row.querySelector('[data-split-warn]').classList.add('hidden');
+        row.querySelector('[data-split-debt]').classList.add('hidden');
+        hideRetreatNote(row);
+        return;
+    }
     // без департамента галочка бессмысленна — гасим, но не прячем
     box.classList.toggle('opacity-40', !dept);
     asExpense.disabled = !dept;
@@ -962,7 +993,7 @@ function debtGen(name) { return name === 'Завод' ? 'завода' : 'стр
 async function syncSplitPayrollField(row) {
     const sel = row.querySelector('[data-split-payroll]');
     const catId = row.querySelector('[data-split-cat]').value;
-    const show = isLaborCategory(catId);
+    const show = isLaborCategory(catId) && !rowIsDebt(row);
     sel.classList.toggle('hidden', !show);
     if (show) {
         const deptId = row.querySelector('[data-split-dept]').value || splitDraft?.department_id;
@@ -977,6 +1008,7 @@ async function syncSplitPayrollField(row) {
 function splitEvenly() {
     const rows = [...document.querySelectorAll('[data-split-row]')];
     if (!rows.length) return;
+    setSplitByShares(false);
     const total = Math.round(splitTotal());
     const base = Math.floor(total / rows.length);
     rows.forEach((r, i) => {
@@ -984,6 +1016,34 @@ function splitEvenly() {
         r.querySelector('[data-split-amount]').value = amount;
     });
     renderRemainder();
+}
+
+// По долям (ВГ, 02.01.2027): 4 билета — Кафе 2 доли, ретрит 1, ещё кому-то 1;
+// суммы считаются сами. Вписали сумму руками — доли выключаются.
+let splitByShares = false;
+function setSplitByShares(on) {
+    splitByShares = on;
+    document.querySelectorAll('[data-split-share-box]').forEach(b => b.classList.toggle('hidden', !on));
+    document.getElementById('splitShares').classList.toggle('btn-active', on);
+}
+function splitShareOf(row) {
+    return Math.max(0, Math.floor(Number(row.querySelector('[data-split-share]').value) || 0));
+}
+// Целые рупии, остаток — последней строке с долей (то же правило, что в «Поровну»)
+function applyShares() {
+    if (!splitByShares) return;
+    const rows = [...document.querySelectorAll('[data-split-row]')];
+    const total = splitTotal();
+    const withShare = rows.filter(r => splitShareOf(r) > 0);
+    const all = withShare.reduce((n, r) => n + splitShareOf(r), 0);
+    let left = total;
+    rows.forEach(r => {
+        const share = splitShareOf(r);
+        const amount = !share ? '' : r === withShare[withShare.length - 1]
+            ? Math.round(left * 100) / 100 : Math.floor(total * share / all);
+        left -= Number(amount);
+        r.querySelector('[data-split-amount]').value = amount;
+    });
 }
 
 // Сумма заявки в окне «Статьи расхода» — её можно заменить на любую (ВГ, 11.12.2026)
@@ -1008,6 +1068,7 @@ function renderSplitTotalWas() {
 }
 
 function renderRemainder() {
+    applyShares();
     const total = splitTotal();
     const amounts = [...document.querySelectorAll('[data-split-amount]')].map(i => Number(i.value) || 0);
     const sum = amounts.reduce((acc, n) => acc + n, 0);
@@ -1020,6 +1081,8 @@ function renderRemainder() {
         ? `<span class="text-success">${t('fin_split_ok')}</span>`
         : `<span class="text-error">${t('fin_split_left')}: ${FinUtils.fmtMoney(left, splitDraft.currency)}</span>`
           + (one ? ` <button type="button" class="btn btn-outline btn-xs ml-2" data-split-set-total="${one}">Сделать суммой заявки ${FinUtils.fmtMoney(one, splitDraft.currency)}</button>` : '');
+    const shares = splitByShares ? [...document.querySelectorAll('[data-split-row]')].reduce((n, r) => n + splitShareOf(r), 0) : 0;
+    if (shares) el.innerHTML += `<div class="opacity-70">Всего долей: ${shares}, одна доля — ${FinUtils.fmtMoney(Math.round(total / shares * 100) / 100, splitDraft.currency)}</div>`;
     document.getElementById('splitSubmit').disabled = !ok;
     renderSplitTotalWas();
 }
@@ -1120,7 +1183,7 @@ function rowIsCafe(row) {
 }
 
 async function maybeSuggestSplitObject(row) {
-    if (!row || !splitDraft) return;
+    if (!row || !splitDraft || rowIsDebt(row)) return;
     if (await suggestRetreatByWord(row, splitDraft, '[data-split-object]')) return;
     if (row.dataset.objectAuto === '0' || !rowIsCafe(row)) return;
     const dateStr = (splitDraft.created_at || '').slice(0, 10);
@@ -1148,6 +1211,7 @@ function openSplit(id) {
         FinUtils.accountOptions(splitDraft.source_account_id,
                                 a => a.currency_code === splitDraft.currency
                                      && a.account_id !== ownAcc?.account_id);
+    setSplitByShares(false);
     // Стартуем с одной строки на всю сумму: самый частый случай — просто
     // поправить статью, а не делить.
     document.getElementById('splitRows').innerHTML =
@@ -1179,6 +1243,12 @@ async function submitSplit(ev) {
     // Сумму поставил человек — переспрашивать «верна ли сумма» незачем
     if (!splitTotalChanged() && !confirmDraftAmount(splitDraft)) return;
     if (!confirmSimilar(splitDraft)) return;
+    const noName = [...document.querySelectorAll('[data-split-row]')].find(r => rowIsDebt(r) && !r.querySelector('[data-split-debtor-id]').value);
+    if (noName) {
+        Layout.showNotification('Выберите из списка, кто должен вернуть деньги', 'error');
+        noName.querySelector('[data-split-person]').focus();
+        return;
+    }
     // Завод/Стройка с «уже потрачено» — ещё раз спрашиваем перед проведением
     const debtSpent = [...document.querySelectorAll('[data-split-row]')]
         .map(r => r.querySelector('[data-split-as-expense]').checked && debtDeptName(r.querySelector('[data-split-dept]').value))
@@ -1186,8 +1256,12 @@ async function submitSplit(ev) {
     for (const name of new Set(debtSpent)) {
         if (!confirm(`Провести как расход «${name}»?\n\nДолг ${debtGen(name)} перед ШРСК на эту сумму НЕ появится.`)) return;
     }
-    if (!await FinUtils.checkFutureObject([...document.querySelectorAll('[data-split-object]')], draftDay(splitDraft))) return;
+    if (!await FinUtils.checkFutureObject([...document.querySelectorAll('[data-split-row]:not(.split-loan) [data-split-object]')], draftDay(splitDraft))) return;
     const rows = [...document.querySelectorAll('[data-split-row]')].map(r => {
+        if (rowIsDebt(r)) return {
+            amount: Number(r.querySelector('[data-split-amount]').value),
+            debtor_id: r.querySelector('[data-split-debtor-id]').value
+        };
         const dept = r.querySelector('[data-split-dept]').value || null;
         return {
             amount: Number(r.querySelector('[data-split-amount]').value),
@@ -1665,6 +1739,10 @@ async function init() {
         renderRefineRemainder();
     });
     document.getElementById('splitEven').addEventListener('click', splitEvenly);
+    document.getElementById('splitShares').addEventListener('click', () => {
+        setSplitByShares(!splitByShares);
+        renderRemainder();
+    });
     document.getElementById('splitAddRow').addEventListener('click', () => {
         // Новая строка наследует статью последней: разбивка — это одна трата,
         // и статья у неё почти всегда общая (ВГ, 21.09.2026). Раньше подставлялась
@@ -1676,7 +1754,10 @@ async function init() {
         maybeSuggestSplitObject(row);
         syncSplitPayrollField(row);
     });
-    document.getElementById('splitRows').addEventListener('input', renderRemainder);
+    document.getElementById('splitRows').addEventListener('input', ev => {
+        if (ev.target.matches('[data-split-amount]')) setSplitByShares(false);
+        renderRemainder();
+    });
     // Новая сумма заявки: одна строка идёт следом, несколько — делят сами
     document.getElementById('splitTotal').addEventListener('input', () => {
         const rows = document.querySelectorAll('[data-split-amount]');

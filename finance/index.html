@@ -92,6 +92,20 @@
         </div></div>
     </div>
 
+    <!-- 1022: выдано в долг людям — деньги ШРСК, но не в кассе -->
+    <a href="accounts.html?tab=debtors" class="card bg-base-100 mb-6 hidden" id="debtorsCard"><div class="card-body py-4">
+        <div class="flex items-start gap-3">
+            <div class="fin-icon-chip">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.7" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3"/></svg>
+            </div>
+            <div class="min-w-0 flex-1">
+                <div class="fin-kpi-label">Должники — выдано в долг</div>
+                <p class="text-xs opacity-70">Должны вернуть; в остатки касс не входит</p>
+                <div id="debtorsList" class="text-sm mt-2 space-y-0.5"></div>
+            </div>
+        </div>
+    </div></a>
+
     <!-- 923: чужие деньги на хранении — не деньги ШРСК, видят только суперпользователи -->
     <a href="accounts.html?tab=safekeeping" class="card bg-base-100 mb-6 hidden" id="safekeepingCard"><div class="card-body py-4">
         <div class="flex items-start gap-3">
@@ -245,9 +259,9 @@
 <script src="../js/utils.js?v=23"></script>
 <script src="../js/layout.js?v=168"></script>
 <script src="../js/date-utils.js?v=5"></script>
-<script src="../js/fin-utils.js?v=31"></script>
+<script src="../js/fin-utils.js?v=32"></script>
 <script src="../js/shop-treasurer-banner.js?v=1"></script>
-<script src="../js/pages/fin-index.js?v=26"></script>
+<script src="../js/pages/fin-index.js?v=27"></script>
 
 </body>
 </html>

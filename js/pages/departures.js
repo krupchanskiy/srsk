@@ -419,6 +419,10 @@ async function markCheckedOut(residentId) {
         const { data: hasDebt } = await Layout.db.rpc('fin_has_debt', { p_participant: acc.vaishnavaId, p_retreat: retreatId });
         if (hasDebt === true && !confirm(t('timeline_debt_warning'))) return;
     }
+    if (acc?.vaishnavaId) {
+        const { data: loans } = await Layout.db.rpc('fin_has_loan', { p_people: [acc.vaishnavaId] });
+        if (loans?.length && !confirm('Человек брал у ШРСК в долг и ещё не вернул. Сумма — в «Финансы → Счета → Должники». Всё равно отметить выезд?')) return;
+    }
     if (!confirm(t('stay_check_out_confirm'))) return;
     const { error } = await Layout.db.from('residents')
         .update({ status: 'checked_out' })

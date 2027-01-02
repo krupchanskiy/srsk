@@ -75,6 +75,7 @@ async function loadDashboard() {
 
     renderSyncAge(accounts);
     loadSafekeeping();
+    loadDebtors();
 
     // Плитка «Входящие» считает ВСЁ, что ждёт разбора: непроверенные операции,
     // заявки из чатов и неразнесённые платежи. Замечание ВГ от 26.07.2026:
@@ -141,6 +142,22 @@ async function loadDashboard() {
 }
 
 // 923: чужие деньги на хранении — кто, сколько, на что (только суперпользователям)
+// 1022: кто взял в долг и сколько ещё не вернул
+async function loadDebtors() {
+    const { data } = await Layout.db.rpc('fin_debtors');
+    const people = {};
+    (data || []).forEach(r => {
+        const p = people[r.person_id] ||= { name: r.person_name, sums: {} };
+        p.sums[r.currency_code] = Math.round(((p.sums[r.currency_code] || 0) + Number(r.amount)) * 100) / 100;
+    });
+    const list = Object.values(people)
+        .map(p => ({ ...p, sums: Object.fromEntries(Object.entries(p.sums).filter(([, v]) => v)) }))
+        .filter(p => Object.keys(p.sums).length);
+    document.getElementById('debtorsList').innerHTML = list.map(p =>
+        `<div><b>${e(p.name || '')}</b>: ${FinUtils.fmtAmountsByCurrency(p.sums)}</div>`).join('');
+    document.getElementById('debtorsCard').classList.toggle('hidden', !list.length);
+}
+
 async function loadSafekeeping() {
     if (!window.currentUser?.is_superuser) return;
     const { data } = await Layout.db.from('fin_v_safekeeping').select('*').neq('balance', 0).order('owner_name');

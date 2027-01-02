@@ -4082,6 +4082,13 @@ async function checkoutResident() {
         const { data: флаги } = await Layout.db.rpc('fin_no_event_debt_flags', { p_participant: res.vaishnava_id });
         if (флаги?.some(f => f.is_debt) && !confirm(t('timeline_debt_warning'))) return;
     }
+    // Взято в долг у ШРСК и не возвращено (1022) — у самого гостя и у выселяемых вместе
+    const leaving = [res, ...mates].filter(r => r.vaishnava_id);
+    const { data: loans } = await Layout.db.rpc('fin_has_loan', { p_people: leaving.map(r => r.vaishnava_id) });
+    if (loans?.length) {
+        const who = leaving.filter(r => loans.includes(r.vaishnava_id)).map(selfSeatName).join(', ');
+        if (!confirm(`${who}: брали у ШРСК в долг и ещё не вернули. Сумма — в «Финансы → Счета → Должники». Всё равно выписать?`)) return;
+    }
     // Долги у выселяемых вместе — одним вопросом, с именами
     const debtors = [];
     for (const m of mates) {

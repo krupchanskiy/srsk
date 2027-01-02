@@ -433,6 +433,14 @@ function renderCardBail() {
 // регистрация, и её отмена убирает его из события (ВГ 16.12)
 async function renderCardPerson(p, el = document.getElementById('cardPerson')) {
     el.innerHTML = `<a class="link link-primary" href="../vaishnavas/person.html?id=${e(p.participant_id)}" target="_blank" rel="noopener">Карточка человека →</a>`;
+    // Взято в долг у ШРСК (1022) — не часть расчёта за ретрит, но напомнить надо здесь же
+    Layout.db.rpc('fin_debtors', { p_person: p.participant_id }).then(({ data }) => {
+        const sums = {};
+        (data || []).forEach(r => { sums[r.currency_code] = Math.round(((sums[r.currency_code] || 0) + Number(r.amount)) * 100) / 100; });
+        Object.keys(sums).forEach(c => { if (sums[c] <= 0) delete sums[c]; });
+        if (!Object.keys(sums).length || !el.isConnected || el.querySelector('[data-loan]') || card.id !== p.participant_id) return;
+        el.insertAdjacentHTML('beforeend', `<a class="link link-error ml-3" data-loan href="accounts.html?tab=debtors">Взято в долг: ${FinUtils.fmtAmountsByCurrency(sums)}</a>`);
+    });
     if (noEventMode || !window.hasPermission?.('fin_admin')) return;
     const b = p.balance || {};
     const начислено = BLOCKS.reduce((a, k) => a + Math.abs(Number(b.blocks?.[k]?.charged) || 0), 0);
