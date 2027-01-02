@@ -24,7 +24,7 @@
 
 <main class="container mx-auto px-4 py-6 flex-1">
     <!-- прежний журнал не мелькает, пока грузится основной вид (то же условие — MoneyFlow.wanted) -->
-    <script>if (!/[?&]old=1/.test(location.search) && (localStorage.getItem('srsk_lang') || 'ru') === 'ru') document.currentScript.parentElement.classList.add('mf-on');</script>
+    <script>if (!/[?&]old=1/.test(location.search)) document.currentScript.parentElement.classList.add('mf-on');</script>
     <div class="flex flex-wrap justify-between items-center gap-3 mb-6">
         <div>
             <h1 class="text-2xl font-bold" data-i18n="nav_fin_dds">ДДС</h1>
@@ -654,7 +654,8 @@
 <script src="../js/fin-utils.js?v=29"></script>
 <script src="../js/shop-treasurer-banner.js?v=1"></script>
 <script src="../js/cash-calc.js?v=4"></script>
-<script src="../js/pages/money-flow.js?v=2"></script>
+<script src="../js/pages/money-flow-i18n.js?v=1"></script>
+<script src="../js/pages/money-flow.js?v=3"></script>
 <script src="../js/pages/fin-dds.js?v=75"></script>
 
 </body>

@@ -977,7 +977,7 @@ async function init(options) {
     flow = accounts.length > 0 && MoneyFlow.wanted();
     if (flow) {   // до загрузки данных — без прежних плашек и ленты
         ['daccPeriod', 'daccOps'].forEach(id => $(id).classList.add('hidden'));
-        document.querySelector('[data-dacc-view="ops"]').textContent = 'Операции';
+        document.querySelector('[data-dacc-view="ops"]').textContent = tr('dacc_view_ops', 'Операции');
         $('daccViewTabs').classList.add('max-w-full', 'overflow-x-auto');
     }
     $('daccContent').classList.remove('hidden');
