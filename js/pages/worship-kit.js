@@ -13,6 +13,7 @@ const WorshipKit = (() => {
     const $ = s => document.querySelector(s);
     const e = str => Layout.escapeHtml(str ?? '');
     const можноПисать = () => !!window.hasPermission?.('worship_write');
+    const можноУтверждать = () => !!window.hasPermission?.('worship_approve');
 
     const id = new URLSearchParams(location.search).get('id');
     let подборка = null, пункты = [], выдачи = [], имена = {};
@@ -119,6 +120,10 @@ const WorshipKit = (() => {
                 упорядочиваем ? 'Готово' : 'Упорядочить'}</button>`);
             редкие.push(`<li><button id="включение">${
                 подборка.is_active ? 'Отключить' : 'Включить'}</button></li>`);
+        }
+        // удаляет старший — как стандарты, материалы и снимки
+        if (можноУтверждать()) {
+            редкие.push('<li><button id="удалить" class="text-error">Удалить подборку</button></li>');
         }
         кнопки.push(`
             <div class="dropdown dropdown-end no-print">
@@ -544,6 +549,17 @@ const WorshipKit = (() => {
                     .update({ is_active: !подборка.is_active, updated_at: new Date().toISOString(),
                               updated_by: window.currentUser?.id || null }).eq('id', id), 'Подборка');
                 if (ок) return перечитать();
+                return;
+            }
+            if (b.id === 'удалить') {
+                if (!await спросить(`Удалить подборку «${подборка.title}»?`,
+                    (выдачи.length ? 'Она сейчас выдана — у тех, кто её получил, доступ закроется сразу. ' : '')
+                    + 'Сами стандарты, материалы и снимки останутся. Вернуть подборку будет нельзя; '
+                    + 'чтобы только спрятать её, нажмите «Отключить».')) return;
+                const { error } = await Layout.db.rpc('worship_kit_delete', { p_kit: id });
+                if (error) return Layout.handleError(error, 'Удаление подборки');
+                Layout.showNotification('Подборка удалена', 'success');
+                location.href = 'kits.html';
                 return;
             }
             if (b.id === 'правка') return правитьПодборку();

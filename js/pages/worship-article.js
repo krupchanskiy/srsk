@@ -269,8 +269,8 @@ const WorshipArticle = (() => {
             редкие.push(наУтверждении
                 ? `<li><button id="archiveBlocked"
                            title="Сначала решите по правке: утвердите или верните автору"
-                           >Вывести из действия</button></li>`
-                : '<li><button id="archive">Вывести из действия</button></li>');
+                           >Вывести из действия или удалить</button></li>`
+                : '<li><button id="archive">Вывести из действия или удалить</button></li>');
         }
         if (можноУтверждать() && статья.status === 'archived') {
             редкие.push('<li><button id="unarchive">Вернуть из архива</button></li>');
@@ -799,7 +799,8 @@ const WorshipArticle = (() => {
                     p_replaced_by: $('#archiveReplacement').value || null });
                 if (error) return Layout.handleError(error, 'Архивация');
                 $('#archiveModal').close();
-                Layout.showNotification('Стандарт отменён', 'success');
+                // удаление — второй шаг, и без подсказки его не находили
+                Layout.showNotification('Стандарт отменён. Удалить навсегда можно в меню «⋮»', 'success');
                 return перечитать();
             }
             if (b.id === 'unarchive') {
