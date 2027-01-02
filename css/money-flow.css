@@ -198,6 +198,14 @@ main.mf-on > :not(#moneyFlow):not(#shopHandoverBanner) { display: none !importan
     .mf .mf-sc, .mf .mf-per { flex: 1 1 0; min-width: 0; padding-left: 8px; }
 }
 
+/* Где эти деньги: кассы, на руках, долги */
+.mf .pl { margin: -4px 0 12px; overflow: hidden; }
+.mf .plb { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; width: 100%; padding: 11px 16px; border: 0; background: none; text-align: left; }
+.mf .plb b { font-weight: 600; }
+.mf .plg { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 6px 22px; padding: 0 10px 12px; }
+.mf .tt { font-weight: 650; font-size: 15px; border-bottom: 1px solid var(--l); border-radius: 0; }
+.mf .gh { font-weight: 600; margin-top: 8px; }
+.mf .gh ~ button.ln { padding-left: 18px; }
 .mf .zf { margin: 0 0 8px; padding: 11px 16px; border: 1px solid var(--l); background: #fff; border-radius: 12px; }
 @media (min-width: 861px) and (max-width: 1200px) { .mf .cur { padding: 11px 12px; gap: 6px; font-size: 13px; } .mf .cur[aria-pressed=true] b { font-size: 15px; } }
 @media (min-width: 861px) and (max-width: 1200px) { .mf .st.al { display: block; } .mf .st.al .seg { margin-bottom: 8px; } .mf .mx td { font-size: 14px; } .mf .mx td, .mf .mx th { padding-left: 8px; } }

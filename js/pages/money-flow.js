@@ -341,9 +341,22 @@ function drawHead() {
     };
     const single = Object.keys(q.ac).length === 1, hs = Object.entries(q.hd).filter(h => Math.abs(h[1]) > .004).sort((a, b) => b[1] - a[1]);
     const rest = R2(q.e - hs.reduce((a, h) => a + h[1], 0));
+    // Остаток = кассы + выданное, за что ещё не отчитались − долги ШРСК (ВГ 02.01.2027)
+    const split = scope === 'all' && !dept;
+    const group = i => { const a = A[i], id = a.id; return FinUtils.refs.debtorAccounts?.some(x => x.account_id === id) ? 3 : (FinUtils.refs.accounts.find(x => x.account_id === id)?.kind || (a.d ? 'custodial' : 'real')) === 'real' ? 0 : r[a.c].ac[i] < 0 ? 2 : 1; };
+    const GN = [T('В кассах и на счетах'), T('На руках, ещё не отчитались'), T('ШРСК должен'), T('Дали в долг')];
+    const acLines = (c, L) => L.sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).map(x => `<button class="ln" data-a="${A[x[0]].id}"><span>${esc(A[x[0]].s)}</span><span>${pl(x[1], c)}</span></button>`).join('');
+    const groups = c => { const L = Object.entries(r[c].ac).filter(x => Math.abs(x[1]) > .004); return GN.map((n, g) => [n, L.filter(x => group(x[0]) === g)]).filter(z => z[1].length).map(([n, z]) => `<div class="ln gh"><span>${n}</span><span>${pl(R2(z.reduce((a, x) => a + x[1], 0)), c)}</span></div>${acLines(c, z)}`).join(''); };
+    const places = () => {
+        if (!split) return '';
+        const cash = c => R2(Object.entries(r[c].ac).filter(x => group(x[0]) === 0).reduce((a, x) => a + x[1], 0));
+        const C0 = mix() ? act : [cur];
+        return `<div class="box pl"><button class="plb" data-e="where" aria-expanded="${!!exp.where}"><b>${T('Где эти деньги')} ${exp.where ? '▴' : '▾'}</b><span class="s">${T('В кассах и на счетах')}: ${C0.map(c => pl(cash(c), c)).join(', ')}</span></button>${
+            exp.where ? `<div class="plg">${C0.map(c => `<section><div class="ln tt"><span>${CN[c]}</span><span>${pl(r[c].e, c)}</span></div>${groups(c)}</section>`).join('')}</div>` : ''}</div>`;
+    };
     const where = single && hs.length
         ? [...hs, ...(Math.abs(rest) > .01 ? [[T('Не указано'), rest]] : [])].map(h => `<div class="ln"><span>${esc(h[0])}</span><span>${pl(h[1])}</span></div>`).join('')
-        : Object.entries(q.ac).filter(x => Math.abs(x[1]) > .004).sort((a, b) => b[1] - a[1]).map(x => `<button class="ln" data-a="${A[x[0]].id}"><span>${esc(A[x[0]].s)}</span><span>${pl(x[1])}</span></button>`).join('');
+        : split ? groups(cur) : Object.entries(q.ac).filter(x => Math.abs(x[1]) > .004).sort((a, b) => b[1] - a[1]).map(x => `<button class="ln" data-a="${A[x[0]].id}"><span>${esc(A[x[0]].s)}</span><span>${pl(x[1])}</span></button>`).join('');
 
     $('per').hidden = view === 'cmp';
     $('dts').hidden = view === 'cmp' || !!$('per').value;
@@ -355,9 +368,9 @@ function drawHead() {
     else if (view === 'list' && mix()) h = `<div class="box st al">${seg}<table class="mx"><tr><th></th><th class="nom">${was}</th><th>${T('Пришло')}</th><th>${T('Ушло')}</th>${ex ? `<th class="nom">${T('Обмен валют')}</th>` : ''}${of ? `<th class="nom">${T('Зачёт спонсора')}</th>` : ''}<th>${T('Осталось')}<span class="nom"> ${endLabel()}</span></th></tr>${act.map(c => {
         const z = r[c];
         return `<tr><td>${CN[c]}</td><td class="nom">${pl(z.b, c)}</td><td class="in">${z.in ? sg(z.in, c) : fm(0, c)}</td><td class="ou">${z.out ? sg(-z.out, c) : fm(0, c)}</td>${ex ? `<td class="nom">${z.ex ? sg(z.ex, c) : fm(0, c)}</td>` : ''}${of ? `<td class="nom">${z.of ? sg(z.of, c) : fm(0, c)}</td>` : ''}<td>${pl(z.e, c)}</td></tr>`;
-    }).join('')}</table></div>`;
+    }).join('')}</table></div>${places()}`;
     else if (view === 'list') h = `<div class="box st">${seg}<span class="nom"><small class="s">${was}</small><b>${pl(q.b)}</b></span><span><small class="s">${T('Пришло')}</small><b class="in">${q.in ? sg(q.in) : fm(0)}</b></span><span><small class="s">${T('Ушло')}</small><b class="ou">${q.out ? sg(-q.out) : fm(0)}</b></span>${
-        Math.abs(q.ex) > .004 ? `<span class="nom"><small class="s">${T('Обмен валют')}</small><b>${sg(q.ex)}</b></span>` : ''}${Math.abs(q.of) > .004 ? `<span class="nom"><small class="s">${T('Зачёт спонсора')}</small><b>${sg(q.of)}</b></span>` : ''}<span><small class="s">${T('Осталось')} ${endLabel()}</small><b>${pl(q.e)}</b></span></div>`;
+        Math.abs(q.ex) > .004 ? `<span class="nom"><small class="s">${T('Обмен валют')}</small><b>${sg(q.ex)}</b></span>` : ''}${Math.abs(q.of) > .004 ? `<span class="nom"><small class="s">${T('Зачёт спонсора')}</small><b>${sg(q.of)}</b></span>` : ''}<span><small class="s">${T('Осталось')} ${endLabel()}</small><b>${pl(q.e)}</b></span></div>${places()}`;
     else if (view === 'sum') h = `<div class="box" style="margin:12px 0;overflow:hidden"><div class="cur ch" ${cols}><span>${esc(scopeName())}</span><span>${was}</span><span>${T('Пришло')}</span><span>${T('Ушло')}</span>${ex ? `<span>${T('Обмен валют')}</span>` : ''}${of ? `<span>${T('Зачёт спонсора')}</span>` : ''}<span>${T('Осталось')} ${endLabel()}</span></div>${act.map(c => {
         const z = r[c], zero = '0 ' + SY[c];
         return `<button class="cur" ${cols} data-cur="${c}" aria-pressed="${c === cur}"><b>${CN[c]}</b><span><small>${T('Было')}</small><b>${pl(z.b, c)}</b></span><span><small>${T('Пришло')}</small><b class="in">${z.in ? sg(z.in, c) : zero}</b></span><span><small>${T('Ушло')}</small><b class="ou">${z.out ? sg(-z.out, c) : zero}</b></span>${
@@ -564,7 +577,8 @@ function drawFix() {
             <div class="l"><b>${esc(e.c)}</b><b>${e.x ? '' : amt(e.l)}</b></div><div class="s">${day(e.d)}, ${esc(accName(e))}</div>${e.x ? chain(e.x, e) + (ro || !page || !warn ? '' : `<div class="r" style="margin-top:12px">${loneButtons(e)}</div>`)
             : e.h.map(h => chain(h, e)).join('') + `<div class="l"><span>${dm(e.cr)}. ${T('Внесли правильную, действует')}</span><span>${amt(e.l)}</span></div>`}</div>`;
     };
-    $('body').innerHTML = `<p style="margin:14px 0">${dept ? '' : `${T('Без замены')}: <b>${l.length}</b>. `}${T('Исправлено')}: <b>${f.length}</b>. ${dept ? T('Отменено') : T('Отменено насовсем')}: <b>${g.length}</b>.</p>${[...l, ...f, ...g].map(box).join('') || `<p class="s">${T('Исправлений за этот период не было.')}</p>`}`;
+    const S = inS(), far = E.filter(e => needFix(e) && (e.d < from || e.d > to) && e.l.some(l => l[1].some(p => S(p[0])))).length;
+    $('body').innerHTML = `<p style="margin:14px 0">${dept ? '' : `${T('Без замены')}: <b>${l.length}</b>. `}${T('Исправлено')}: <b>${f.length}</b>. ${dept ? T('Отменено') : T('Отменено насовсем')}: <b>${g.length}</b>.</p>${far || back ? `<p class="r" style="margin:0 0 14px">${far ? `<button class="bt" data-alltime>⚠ ${T('Без замены в других месяцах: {0}, показать', far)}</button>` : ''}${back ? `<button class="bt" data-back>← ${esc(perName(...back))}</button>` : ''}</p>` : ''}${[...l, ...f, ...g].map(box).join('') || `<p class="s">${T('Исправлений за этот период не было.')}</p>`}`;
 }
 
 // ==================== ОБЩАЯ ПЕРЕРИСОВКА ====================
@@ -581,7 +595,8 @@ function draw() {
     }
     $('sc').value = scope;
     drawHead();
-    const n = C.L.filter(x => needFix(x.e)).length;
+    // Незакрытые отмены видны в любом месяце, иначе в новом они пропадают из виду
+    const S = inS(), n = E.filter(e => needFix(e) && e.l.some(l => l[1].some(p => S(p[0])))).length;
     $('views').innerHTML = [['list', T('Лента')], ['sum', T('Сводка')], ['cmp', T('Сравнение')], ['fix', T('Исправления') + (n ? `<span class="bd1">⚠ ${n}</span>` : '')]].map(x => `<button data-v="${x[0]}" aria-pressed="${view === x[0]}">${x[1]}</button>`).join('');
     drawWaiting();
     ({ list: drawList, sum: drawSum, cmp: drawCmp, fix: drawFix })[view]();
