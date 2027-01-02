@@ -96,7 +96,7 @@ async function loadDebtors() {
     const { data } = await Layout.db.rpc('fin_debtors');
     const by = {};
     (data || []).forEach(r => {
-        const p = by[r.person_id] ||= { name: r.person_name || T('Не указано'), sums: {}, extra: '', href: 'accounts.html?tab=debtors' };
+        const p = by[r.person_id] ||= { name: r.person_name || T('Не указано'), sums: {}, extra: '', href: 'debtors.html' };
         p.sums[r.currency_code] = (p.sums[r.currency_code] || 0) + Number(r.amount);
     });
     return Object.values(by).filter(p => Object.values(p.sums).some(v => Math.abs(v) > 0.004));
@@ -229,7 +229,7 @@ async function safeHtml() {
     const by = {};
     data.forEach(r => { const o = by[r.owner_name] ||= {}; o[r.currency_code] = (o[r.currency_code] || 0) + Number(r.balance); });
     return `<details class="box fold"><summary><span><b>${T('На хранении, чужие деньги')}</b><br><span class="s">${T('В деньги ШРСК не входят')}</span></span><span>${native(add(Object.values(by)))}</span></summary>${
-        Object.entries(by).map(([n, m]) => `<a class="it" href="accounts.html?tab=safekeeping"><span>${e(n)}</span><span>${native(m)}</span></a>`).join('')}</details>`;
+        Object.entries(by).map(([n, m]) => `<a class="it" href="safekeeping.html"><span>${e(n)}</span><span>${native(m)}</span></a>`).join('')}</details>`;
 }
 
 // ==================== показ ====================

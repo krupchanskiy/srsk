@@ -439,7 +439,7 @@ async function renderCardPerson(p, el = document.getElementById('cardPerson')) {
         (data || []).forEach(r => { sums[r.currency_code] = Math.round(((sums[r.currency_code] || 0) + Number(r.amount)) * 100) / 100; });
         Object.keys(sums).forEach(c => { if (sums[c] <= 0) delete sums[c]; });
         if (!Object.keys(sums).length || !el.isConnected || el.querySelector('[data-loan]') || card.id !== p.participant_id) return;
-        el.insertAdjacentHTML('beforeend', `<a class="link link-error ml-3" data-loan href="accounts.html?tab=debtors">Взято в долг: ${FinUtils.fmtAmountsByCurrency(sums)}</a>`);
+        el.insertAdjacentHTML('beforeend', `<a class="link link-error ml-3" data-loan href="debtors.html">Взято в долг: ${FinUtils.fmtAmountsByCurrency(sums)}</a>`);
     });
     if (noEventMode || !window.hasPermission?.('fin_admin')) return;
     const b = p.balance || {};

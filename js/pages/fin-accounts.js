@@ -66,16 +66,6 @@ function renderSummary(accounts) {
 }
 
 function render() {
-    // 923: вкладка «На хранении» — свой раздел (fin-safekeeping.js), счета скрыты
-    const sk = currentKind === 'safekeeping';
-    document.getElementById('skSection')?.classList.toggle('hidden', !sk);
-    // 1022: вкладка «Должники» — fin-debtors.js
-    const debtors = currentKind === 'debtors';
-    document.getElementById('dbSection').classList.toggle('hidden', !debtors);
-    document.getElementById('accountsSummary').classList.toggle('hidden', sk || debtors);
-    document.getElementById('accountsCard').classList.toggle('hidden', sk || debtors);
-    if (sk) { window.FinSafekeeping?.load(); return; }
-    if (debtors) { FinDebtors.load(); return; }
     const isAdmin = window.hasPermission?.('fin_admin') || window.currentUser?.is_superuser;
     const accounts = FinUtils.refs.accounts.filter(a => a.kind === currentKind);
     renderSummary(accounts);
@@ -321,13 +311,13 @@ async function refresh() {
 }
 
 async function init() {
+    // «На хранении» и «Должники» — теперь отдельные страницы; старые ссылки ?tab=… ведут туда
+    const tabParam = new URLSearchParams(location.search).get('tab') || '';
+    if (['safekeeping', 'debtors'].includes(tabParam)) { location.replace(`${tabParam}.html`); return; }
     await Layout.init({ module: 'finance', menuId: 'fin_accounts', itemId: 'fin_accounts' });
     await FinUtils.loadRefs();
     await loadResponsibleNames();
-    // «На хранении» — только суперпользователям, «Должники» — у кого финансы целиком; ?tab=… открывает сразу
-    if (window.currentUser?.is_superuser) document.getElementById('skTab').classList.remove('hidden');
-    if (['fin_admin', 'fin_observer'].some(c => window.hasPermission?.(c))) document.getElementById('dbTab').classList.remove('hidden');
-    const wanted = document.querySelector(`[role="tab"][data-kind="${CSS.escape(new URLSearchParams(location.search).get('tab') || '')}"]:not(.hidden)`);
+    const wanted = document.querySelector(`[role="tab"][data-kind="${CSS.escape(tabParam)}"]`);
     if (wanted) {
         currentKind = wanted.dataset.kind;
         document.querySelectorAll('[role="tab"]').forEach(x => x.classList.toggle('tab-active', x === wanted));

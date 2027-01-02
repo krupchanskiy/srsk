@@ -139,6 +139,8 @@ const modules = {
             { id: 'fin_accounts_group', items: [
                 { id: 'fin_accounts', href: 'finance/accounts.html' },
                 { id: 'fin_reconciliation', href: 'finance/reconciliation.html' },
+                { id: 'fin_safekeeping', href: 'finance/safekeeping.html' },
+                { id: 'fin_debtors', href: 'finance/debtors.html' },
                 { id: 'fin_dictionaries', href: 'finance/dictionaries.html' }
             ]},
             { id: 'fin_reports', items: [
@@ -370,6 +372,8 @@ const pagePermissions = {
     'finance/participants.html': ['fin_admin', 'fin_observer'],
     'finance/accounts.html': ['fin_admin', 'fin_observer', 'fin_account_user', 'fin_dept_viewer'],
     'finance/reconciliation.html': ['fin_admin', 'fin_observer'],
+    'finance/safekeeping.html': 'superuser_only_safekeeping', // права ни у кого нет → видят только суперпользователи
+    'finance/debtors.html': ['fin_admin', 'fin_observer'],
     'finance/analytics.html': ['fin_admin', 'fin_observer', 'fin_dept_viewer'],
     'finance/itogi.html': 'superuser_only_itogi', // права ни у кого нет → видят только суперпользователи (ВГ 26.11)
     'finance/dictionaries.html': 'fin_admin',
@@ -651,7 +655,7 @@ async function loadTranslations(retried = false) {
     // бампается номер в имени ключа ниже — и кэш сбрасывается сам
     const СУТКИ = 24 * 60 * 60 * 1000;
 
-    const data = await Cache.getOrLoad('translations_v95', async () => {
+    const data = await Cache.getOrLoad('translations_v96', async () => {
         // Одним запросом, а не страницами по тысяче: PostgREST больше тысячи
         // строк за раз не отдаёт, и клиент ходил пять раз подряд, каждый раз
         // ожидая предыдущий ответ — это секунды до первой отрисовки
@@ -687,7 +691,7 @@ async function loadTranslations(retried = false) {
 
     if (!hasAllKeys && !retried) {
         // Кэш устарел, инвалидируем и перезагружаем (только 1 раз)
-        Cache.invalidate('translations_v95');
+        Cache.invalidate('translations_v96');
         return loadTranslations(true);
     }
 
