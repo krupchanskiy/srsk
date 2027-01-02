@@ -2282,6 +2282,7 @@ function updateTransferCurrency() {
 // Курс обмена, ₹ за единицу валюты (ВГ, 02.01.2027). Покупаем валюту — стоит общий курс
 // на дату операции, продаём — курс договорной, вводят сами. Введённые руками суммы
 // не меняем: обе введены — курс считается по ним. Новый курс пересчитывает рупии.
+// Посчитанная сумма — с копейками, в обе стороны; округляет человек сам.
 let trRates = [];   // общие курсы, свежие сверху
 let trFx = { key: '', hand: {}, rateHand: false };
 
@@ -2302,12 +2303,6 @@ function trFxPair() {
 function trGeneralRate(cur) {
     const date = document.getElementById('trDate').value || FinUtils.todayISO();
     return trRates.find(r => r.from_currency === cur && r.effective_date <= date);
-}
-
-// Рупии — вниз до 10 ₹ (мелочь меньше 10 ₹ — как есть)
-function trRoundInr(v) {
-    const r = Math.floor(v / 10 + 1e-6) * 10;
-    return r || Math.round(v * 100) / 100;
 }
 
 // changed: 'trAmount' | 'trTargetAmount' | 'trRate' — что ввели; без него — сменились счета или дата
@@ -2347,7 +2342,7 @@ function syncTrFx(changed) {
     if (!trFx.hand[inrId] && !trFx.hand[curId]) { field(inrId).value = field(curId).value = ''; return; }
     const rate = val('trRate');
     if (trFx.hand[inrId]) field(curId).value = rate && val(inrId) ? Math.round(val(inrId) / rate * 100) / 100 : '';
-    else field(inrId).value = rate && val(curId) ? trRoundInr(val(curId) * rate) : '';
+    else field(inrId).value = rate && val(curId) ? Math.round(val(curId) * rate * 100) / 100 : '';
 }
 
 // Живое резюме перевода: «₹ 5 000 · Касса → Ашиш» (снимает страх ошибки)
