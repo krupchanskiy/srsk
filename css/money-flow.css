@@ -37,8 +37,7 @@ main.mf-on > :not(#moneyFlow):not(#shopHandoverBanner) { display: none !importan
 .mf .seg button { border:0; background:none; padding:8px 14px; min-height:40px }
 .mf .seg [aria-pressed=true] { background:var(--c); color:#fff }
 .mf .g2 { display:grid; grid-template-columns:minmax(0,1fr) 350px; gap:16px; align-items:start; margin-top:10px }
-.mf .o, .mf .h { display:grid; grid-template-columns:56px minmax(0,1fr) auto 112px; gap:12px; width:100%; text-align:left; border:0; border-bottom:1px solid var(--l); background:none; padding:10px 16px }
-.mf .nob .o, .mf .nob .h { grid-template-columns:56px minmax(0,1fr) auto }
+.mf .o, .mf .h { display:grid; grid-template-columns:56px minmax(0,1fr) auto 150px; gap:12px; width:100%; text-align:left; border:0; border-bottom:1px solid var(--l); background:none; padding:10px 16px }
 .mf .o { overflow-wrap:anywhere }
 .mf .o:hover { background:#fafbfb }
 .mf .o[aria-pressed=true] { background:var(--cl) }
@@ -46,6 +45,9 @@ main.mf-on > :not(#moneyFlow):not(#shopHandoverBanner) { display: none !importan
 .mf .h button[aria-pressed=true] { color:var(--t); font-weight:600 }
 .mf .n { text-align:right!important; white-space:nowrap; font-weight:600; overflow-wrap:normal }
 .mf .bal { text-align:right; white-space:nowrap; color:var(--s); overflow-wrap:normal }
+.mf .bal small, .mf .bal span { display:block }
+.mf .bal small { font-size:12.5px; white-space:normal }
+.mf .bal span + small { margin-top:4px }
 .mf .gr { display:flex; justify-content:space-between; gap:10px; width:100%; border:0; border-bottom:1px solid #cbd0d6; background:#fafbfb; padding:12px 16px; font-weight:600; text-align:left }
 .mf .gr span:last-child { white-space:nowrap }
 .mf .t { display:inline-block; background:#eceef1; border-radius:5px; padding:0 7px; font-size:12.5px; margin-right:4px }
@@ -82,7 +84,7 @@ main.mf-on > :not(#moneyFlow):not(#shopHandoverBanner) { display: none !importan
     .mf .why section:not(.op) .bd { display:none }
     .mf .why h2 { margin:0; cursor:pointer }
     .mf .g2 { grid-template-columns:minmax(0,1fr) }
-    .mf .o, .mf .h, .mf .nob .o, .mf .nob .h { grid-template-columns:44px minmax(0,1fr) auto; gap:8px; padding:10px }
+    .mf .o, .mf .h { grid-template-columns:44px minmax(0,1fr) auto; gap:8px; padding:10px }
     .mf .bal { display:none }
     .mf .back { display:inline-block; margin-bottom:14px }
     .mf .mf-card { position:fixed; inset:0; overflow:auto; border-radius:0; border:0; z-index:5 }
@@ -202,10 +204,16 @@ main.mf-on > :not(#moneyFlow):not(#shopHandoverBanner) { display: none !importan
 .mf .pl { margin: -4px 0 12px; overflow: hidden; }
 .mf .plb { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; width: 100%; padding: 11px 16px; border: 0; background: none; text-align: left; }
 .mf .plb b { font-weight: 600; }
-.mf .plg { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 6px 22px; padding: 0 10px 12px; }
+.mf .plg { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 18px 22px; padding: 0 10px 12px; }
 .mf .tt { font-weight: 650; font-size: 15px; border-bottom: 1px solid var(--l); border-radius: 0; }
-.mf .gh { font-weight: 600; margin-top: 8px; }
-.mf .gh ~ button.ln { padding-left: 18px; }
+.mf .gc { border: 1px solid var(--gl); border-radius: 10px; overflow: hidden; margin-top: 10px; padding-bottom: 4px; }
+.mf .gc .ln { padding: 5px 12px; border-radius: 0; }
+.mf .gc .gh { background: var(--gb); color: var(--gt); font-weight: 600; padding: 8px 12px; margin-bottom: 4px; }
+.mf .gc :focus-visible { outline-offset: -2px; }
+.mf .gc.q0 { --gb: #e3f4e8; --gt: #14532d; --gl: #b9dfc5; }
+.mf .gc.q1 { --gb: #fff4dc; --gt: #7a4a00; --gl: #efd9a7; }
+.mf .gc.q2 { --gb: #fde8e6; --gt: #8c1d18; --gl: #f2c4c0; }
+.mf .gc.q3 { --gb: #e4effb; --gt: #1e4976; --gl: #bcd5ef; }
 .mf .zf { margin: 0 0 8px; padding: 11px 16px; border: 1px solid var(--l); background: #fff; border-radius: 12px; }
 @media (min-width: 861px) and (max-width: 1200px) { .mf .cur { padding: 11px 12px; gap: 6px; font-size: 13px; } .mf .cur[aria-pressed=true] b { font-size: 15px; } }
 @media (min-width: 861px) and (max-width: 1200px) { .mf .st.al { display: block; } .mf .st.al .seg { margin-bottom: 8px; } .mf .mx td { font-size: 14px; } .mf .mx td, .mf .mx th { padding-left: 8px; } }

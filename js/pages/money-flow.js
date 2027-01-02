@@ -238,7 +238,11 @@ function calc(a = from, b = to) {
             else if (p.k === 'ex') q.ex += p.v;
             else if (p.k === 'of') { q.of += p.v; q.kf[p.key] = (q.kf[p.key] || 0) + p.v; }
         });
-        L.push({ e, by });
+        // Остаток после операции — по каждому задействованному счёту (ВГ 02.01.2027); нетронутые в итоге — только если других нет
+        const dl = {};
+        for (const l of e.l) for (const p of l[1]) if (S(p[0])) dl[p[0]] = R2((dl[p[0]] || 0) + p[1]);
+        const ab = gone ? [] : Object.entries(dl).map(([i, v]) => ({ i, v, b: R2(r[A[i].c].ac[i]) })).sort((a, b) => a.v - b.v);
+        L.push({ e, by, ab: ab.some(z => z.v) ? ab.filter(z => z.v) : ab });
     }
     CO.forEach(c => r[c].e = R2(r[c].b + r[c].in - r[c].out + r[c].ex + r[c].of));
     return { r, L };
@@ -346,7 +350,7 @@ function drawHead() {
     const group = i => { const a = A[i], id = a.id; return FinUtils.refs.debtorAccounts?.some(x => x.account_id === id) ? 3 : (FinUtils.refs.accounts.find(x => x.account_id === id)?.kind || (a.d ? 'custodial' : 'real')) === 'real' ? 0 : r[a.c].ac[i] < 0 ? 2 : 1; };
     const GN = [T('В кассах и на счетах'), T('На руках, ещё не отчитались'), T('ШРСК должен'), T('Дали в долг')];
     const acLines = (c, L) => L.sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).map(x => `<button class="ln" data-a="${A[x[0]].id}"><span>${esc(A[x[0]].s)}</span><span>${pl(x[1], c)}</span></button>`).join('');
-    const groups = c => { const L = Object.entries(r[c].ac).filter(x => Math.abs(x[1]) > .004); return GN.map((n, g) => [n, L.filter(x => group(x[0]) === g)]).filter(z => z[1].length).map(([n, z]) => `<div class="ln gh"><span>${n}</span><span>${pl(R2(z.reduce((a, x) => a + x[1], 0)), c)}</span></div>${acLines(c, z)}`).join(''); };
+    const groups = c => { const L = Object.entries(r[c].ac).filter(x => Math.abs(x[1]) > .004); return GN.map((n, g) => [n, L.filter(x => group(x[0]) === g), g]).filter(z => z[1].length).map(([n, z, g]) => `<div class="gc q${g}"><div class="ln gh"><span>${n}</span><span>${pl(R2(z.reduce((a, x) => a + x[1], 0)), c)}</span></div>${acLines(c, z)}</div>`).join(''); };
     const places = () => {
         if (!split) return '';
         const cash = c => R2(Object.entries(r[c].ac).filter(x => group(x[0]) === 0).reduce((a, x) => a + x[1], 0));
@@ -456,9 +460,7 @@ function drawList() {
     const F = C.L.filter(x => (mi || x.by[cur]) && (!x.e.x || (tab === 'all' && !flt)));
     const okc = (x, c) => { const z = x.by[c]; return flt ? z.ks.some(fits) : tab === 'all' || (tab === 'in' ? z.i : tab === 'out' ? z.o : z.m || z.x || z.f); };
     const M = F.filter(x => cs(x).some(c => okc(x, c)) && cs(x).some(c => match(x.e, q, q2, c)));
-    const bal = tab === 'all' && !so && dir < 0 && !grp && !q && !flt, B = {};
-    CO.forEach(c => B[c] = C.r[c].b);
-    F.forEach(x => { x.b = {}; cs(x).forEach(c => { const z = x.by[c]; if (!x.e.x) B[c] = R2(B[c] + z.i - z.o + z.x + z.f); x.b[c] = B[c]; }); });
+    const S = inS(), named = new Set(A.filter(a => S(a.i)).map(a => a.s)).size > 1;
     M.forEach((x, i) => x.k = i);
     const c0 = x => cs(x)[0], ci = x => mi ? ACT.indexOf(c0(x)) : 0;
     M.sort((a, b) => so === 2 && ci(a) - ci(b) || (so === 0 ? a.e.d.localeCompare(b.e.d) || a.k - b.k : so === 2 ? Math.abs(val(a, c0(a))) - Math.abs(val(b, c0(b))) : a.e.c.localeCompare(b.e.c, 'ru')) * dir);
@@ -473,9 +475,9 @@ function drawList() {
             ${p && !oneAcc() && p.d !== (dept?.name || scope) ? `<span class="t">${p.d ? T('оплатил {0}', esc(p.s)) : T('из общей кассы')}</span>` : ''}${(e.h || []).length ? `<span class="t y">${w ? `${T('валюта исправлена')}: ` + amt(w.l).replace('−', '') + ' → ' + amt(e.l).replace('−', '') : T('исправлено')}</span>` : ''}${
             e.x ? `<span class="t ${needFix(e) ? 'y' : ''}">${e.x.final ? T('отменено насовсем') : T('отменено')}</span>` : ''}${e.back ? `<span class="t y">${T('деньги вернулись')}</span>` : ''}${e.rd ? `<span class="t y">${T('в тексте')}: ${e.rd}</span>` : ''}${e.att ? `<span class="t">${T('есть чек')}</span>` : ''}${K.some(c => x.by[c].f) ? `<span class="t">${T('зачёт, без денег')}</span>` : ''}</span>
             <span class="n">${K.map(c => { const v = val(x, c), n = neutral(x, c); return `<span class="${!n && !e.x && v > 0 && (tab !== 'mv' || x.by[c].x) ? 'in' : !n && !e.x && v < 0 ? 'ou' : ''}">${e.x ? '<s>' + fm(v, c) + '</s>' : n || tab === 'mv' && !x.by[c].x ? fm(v, c) : sg(v, c)}</span>`; }).join('<br>')}</span>
-            ${bal ? `<span class="bal">${K.map(c => pl(x.b[c], c)).join('<br>')}</span>` : ''}</button>`;
+            <span class="bal">${x.ab.filter(z => K.includes(A[z.i].c)).map(z => `${named ? `<small>${esc(A[z.i].s)}</small>` : ''}<span>${pl(z.b, A[z.i].c)}</span>`).join('')}</span></button>`;
     };
-    let h = `<div class="h">${[[0, T('Дата')], [1, T('Что')], [2, T('Сумма')]].map(x => `<button class="${x[0] === 2 ? 'n' : ''}" data-s="${x[0]}" aria-pressed="${so === x[0]}">${x[1]}${so === x[0] ? (dir < 0 ? ' ↓' : ' ↑') : ''}</button>`).join('')}${bal ? `<span class="bal s">${T('Остаток')}</span>` : ''}</div>`;
+    let h = `<div class="h">${[[0, T('Дата')], [1, T('Что')], [2, T('Сумма')]].map(x => `<button class="${x[0] === 2 ? 'n' : ''}" data-s="${x[0]}" aria-pressed="${so === x[0]}">${x[1]}${so === x[0] ? (dir < 0 ? ' ↓' : ' ↑') : ''}</button>`).join('')}<span class="bal s">${T('Остаток')}</span></div>`;
     const live = M.filter(x => !x.e.x);
     if (!grp) h += M.slice(0, lim).map(row).join('') + (M.length > lim ? `<button class="bt" data-more style="margin:12px 16px">${T('Показать ещё, осталось {0}', M.length - lim)}</button>` : '');
     else {
@@ -496,7 +498,7 @@ function drawList() {
     const count = T('Показано {0}', live.length) + (!live.length ? '' : flt ? ': ' + fltSum() : tab === 'mv' || mi && !q && tab === 'all' ? '' : ': ' + [tab !== 'out' ? total('i', T('пришло')) : '', tab !== 'in' ? total('o', T('ушло')) : ''].filter(Boolean).join('; '));
     const oth = q && !mi ? CO.filter(c => c !== cur).map(c => [c, C.L.filter(x => x.by[c] && match(x.e, q, q2, c)).length]).filter(x => x[1]) : [];
     // Ищем в выбранном сроке, но о найденном вне его говорим сразу
-    const S = inS(), out = q ? E.filter(e => (e.d < from || e.d > to) && e.l.some(l => l[1].some(p => S(p[0]))) && match(e, q, q2)).length : 0;
+    const out = q ? E.filter(e => (e.d < from || e.d > to) && e.l.some(l => l[1].some(p => S(p[0]))) && match(e, q, q2)).length : 0;
     const hasMv = F.some(x => cs(x).some(c => x.by[c].m || x.by[c].x || x.by[c].f));
     const graphs = () => mi ? ACT.map(c => { const o = cur; cur = c; const X = live.filter(x => x.by[c] && (x.by[c].i || x.by[c].o)), g = X.length ? graph(X) : ''; cur = o; return g; }).join('') : graph(live);
     $('body').innerHTML = `<div class="r" style="margin-top:12px"><span class="seg">${[['all', T('Всё')], ['in', T('Пришло')], ['out', T('Ушло')], ...(hasMv || tab === 'mv' ? [['mv', T('Перемещения')]] : [])].map(x => `<button data-t="${x[0]}" aria-pressed="${!flt && tab === x[0]}">${x[1]}</button>`).join('')}</span>
@@ -504,7 +506,7 @@ function drawList() {
         ${flt ? `<button class="bt" data-clr>${esc(flt.key)} ×</button>` : ''}${back ? `<button class="bt" data-back>← ${esc(perName(...back))}</button>` : ''}${src === 'sum' ? `<button class="bt" data-v="sum">← ${T('К сводке')}</button>` : src === 'cmp' ? `<button class="bt" data-v="cmp">← ${T('К сравнению')}</button>` : ''}
         <button class="bt" data-gr aria-pressed="${gr}">${T('График')}</button><button class="bt nom" data-csv>${T('Выгрузить')}</button><span class="s" style="flex-basis:100%">${count}</span>
         ${oth.map(x => `<button class="bt" data-cur="${x[0]}">${T('{0}: найдено {1}', CN[x[0]], x[1])}</button>`).join('')}${out ? `<button class="bt" data-alltime>${T('В другие месяцы: найдено {0}, показать', out)}</button>` : ''}</div>
-        ${gr && from !== to ? graphs() : ''}<div class="g2"><div class="box ${bal ? '' : 'nob'}" style="overflow:hidden">${M.length ? h : `<p style="padding:16px">${q ? T('Ничего не найдено. Попробуйте слово короче или другой период.') : T('За этот период операций нет.')}</p>`}</div><aside class="box mf-card sticky"></aside></div>`;
+        ${gr && from !== to ? graphs() : ''}<div class="g2"><div class="box" style="overflow:hidden">${M.length ? h : `<p style="padding:16px">${q ? T('Ничего не найдено. Попробуйте слово короче или другой период.') : T('За этот период операций нет.')}</p>`}</div><aside class="box mf-card sticky"></aside></div>`;
     drawCard();
     root.querySelector('#mfGroup').onchange = ev => { grp = ev.target.value; op.clear(); if (['c', 'a'].includes(grp) && tab === 'all' && !flt) tab = 'out'; draw(); };
 }
