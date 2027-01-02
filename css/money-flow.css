@@ -47,6 +47,7 @@ main.mf-on > :not(#moneyFlow):not(#shopHandoverBanner) { display: none !importan
 .mf .bal { text-align:right; white-space:nowrap; color:var(--s); overflow-wrap:normal }
 .mf .bal small, .mf .bal span { display:block }
 .mf .bal small { font-size:12.5px; white-space:normal }
+.mf .bal i { display:none; font-style:normal }
 .mf .bal span + small { margin-top:4px }
 .mf .gr { display:flex; justify-content:space-between; gap:10px; width:100%; border:0; border-bottom:1px solid #cbd0d6; background:#fafbfb; padding:12px 16px; font-weight:600; text-align:left }
 .mf .gr span:last-child { white-space:nowrap }
@@ -85,7 +86,13 @@ main.mf-on > :not(#moneyFlow):not(#shopHandoverBanner) { display: none !importan
     .mf .why h2 { margin:0; cursor:pointer }
     .mf .g2 { grid-template-columns:minmax(0,1fr) }
     .mf .o, .mf .h { grid-template-columns:44px minmax(0,1fr) auto; gap:8px; padding:10px }
-    .mf .bal { display:none }
+    /* Телефон: остаток — одной мелкой строкой под операцией */
+    .mf .h .bal, .mf .bal:empty { display:none }
+    .mf .o .bal { grid-column:2/-1; margin-top:-4px; text-align:left; white-space:normal; font-size:12.5px }
+    .mf .bal i, .mf .bal small, .mf .bal span { display:inline; margin:0 }
+    .mf .bal span { white-space:nowrap }
+    .mf .bal small::after { content:" " }
+    .mf .bal span + small::before { content:", " }
     .mf .back { display:inline-block; margin-bottom:14px }
     .mf .mf-card { position:fixed; inset:0; overflow:auto; border-radius:0; border:0; z-index:5 }
     .mf .mf-card:has(.hint) { display:none }
