@@ -395,6 +395,8 @@ async function buildLines(data) {
         const дог = договор(l, 'people');
         if (дог) l.people = Number(дог.value);
     }
+    // кто на доп. кровати (отметка из шахматки), платит за неё сам: номер делят остальные (ВГ 02.01)
+    for (const l of места) if (!договор(l, 'people') && (l.isNew || l.changed)) l.people = делительРасчёт(l);
     removed = [...saved.keys()].filter(k => !ключи.has(k)).length;
     if (removed || lines.some(l => l.changed)) dirty = true;
 }
@@ -592,7 +594,7 @@ function freshAll(list) {
             if (l.depTime !== l.depTimeSaved) { l.depTime = l.depTimeSaved; питаниеДняВыезда(l); }
         }
         l.nights = l.fresh.nights;
-        l.people = договор(l, 'people') ? Number(договор(l, 'people').value) : l.fresh.people;   // договорённость остаётся
+        l.people = договор(l, 'people') ? Number(договор(l, 'people').value) : l.place ? делительРасчёт(l) : l.fresh.people;   // договорённость остаётся
         l.meals = l.fresh.meals.map(m => ({ ...m }));
         l.changed = false;
     }
