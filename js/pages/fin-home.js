@@ -187,15 +187,15 @@ async function inboxHtml() {
 }
 
 // Вопросы о людях, а не о деньгах: их ведёт менеджер CRM, здесь — спокойная справка (ВГ 02.01.2027)
-const STATE = { open: 'У менеджера в работе', answered: 'Менеджер ответил', closed: 'Задача закрыта без ответа', none: 'Сделки нет, задачу поставить не на кого' };
+const STATE = { open: 'У менеджера в работе', wait: 'Ждёт новой заявки или брони' };
 async function crmHtml() {
     const [{ data: logins }, { data: drift }] = await Promise.all([
         Layout.db.rpc('fin_shared_logins'), Layout.db.rpc('fin_get_integrity_details', { p_check: 'registration_dates_drift' })]);
     const L = logins || [], D = drift?.ok ? drift.result : [];
     if (!L.length && !D.length) return '';
     return `<details class="box calm"><summary><b>${T('Карточки людей уточняет CRM')}: ${L.length + D.length}</b><span class="s">${T('На деньги не влияет')}</span></summary>${
-        L.length ? `<p class="s">${T('На один вход в портал записаны разные люди. Решение: в карточке человека, «Возможно, одно лицо».')}</p>` : ''}${
-        L.map(x => `<a class="it" href="../vaishnavas/person.html?id=${e(x.person)}"><span><b>${e(x.names)}</b><span class="s ${x.state === 'open' ? '' : 'late'}">${T(STATE[x.state])}${x.answer ? `: ${e(x.answer)}` : ''}</span></span></a>`).join('')}${
+        L.length ? `<p class="s">${T('На один вход в портал записаны разные люди. Менеджер спросит, когда человек снова соберётся к нам.')}</p>` : ''}${
+        L.map(x => `<a class="it" href="../vaishnavas/person.html?id=${e(x.person)}"><span><b>${e(x.names)}</b><span class="s">${T(STATE[x.state])}${x.answer ? `. ${T('Прошлый ответ')}: ${e(x.answer)}` : ''}</span></span></a>`).join('')}${
         D.length ? `<p class="s">${T('Даты в регистрации разошлись со сделкой')}</p>` : ''}${
         D.map(x => `<a class="it" href="${e(x.link)}"><span><b>${e(x.title)}</b><span class="s">${e(x.detail || '')}</span></span></a>`).join('')}</details>`;
 }

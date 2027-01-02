@@ -186,6 +186,7 @@
 <script src="../js/layout.js?v=168"></script>
 <script src="../js/crm-utils.js?v=7"></script>
 <script src="../js/date-utils.js?v=5"></script>
+<script src="../js/crm-shared-login.js?v=1"></script>
 
 <script>
 const t = key => Layout.t(key);
@@ -288,7 +289,7 @@ async function loadTasks() {
     return query.range(от, до);
     };
 
-    const { data, error } = await Utils.fetchAll(запрос);
+    const [{ data, error }] = await Promise.all([Utils.fetchAll(запрос), CrmSharedLogin.load()]);
     if (моё !== поколениеЗадач) return;
 
     if (error) {
@@ -448,6 +449,7 @@ function renderTaskCard(task) {
                         </div>
 
                         ${task.description ? `<div class="text-sm text-base-content/60 mt-1 whitespace-pre-line">${e(task.description)}</div>` : ''}
+                        ${CrmSharedLogin.button(task.id)}
 
                         <div class="flex flex-wrap items-center gap-3 mt-2 text-xs">
                             ${task.due_date ? `
@@ -574,7 +576,11 @@ async function reopenTask(taskId) {
 }
 
 function toggleTask(taskId, completed) {
-    if (completed) {
+    if (completed && CrmSharedLogin.has(taskId)) {
+        // общий вход закрывается только ответом «кто кем»
+        applyFilters();
+        CrmSharedLogin.ask(taskId);
+    } else if (completed) {
         // Открываем модалку для подтверждения
         openCompleteModal(taskId);
     } else {
@@ -649,6 +655,7 @@ async function init() {
 
     await waitForAuth();
     initIcons();
+    CrmSharedLogin.onDone(async () => { await loadTasks(); Layout.refreshTasksBadge?.(); });
     await loadManagers();
     await loadTasks();
     subscribeToChanges();

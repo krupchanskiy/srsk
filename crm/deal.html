@@ -671,6 +671,7 @@
 <script src="../js/utils.js?v=23"></script>
 <script src="../js/layout.js?v=168"></script>
 <script src="../js/date-utils.js?v=5"></script>
+<script src="../js/crm-shared-login.js?v=1"></script>
 <script src="../js/retreat-select.js?v=2"></script>
 <script src="../js/crm-utils.js?v=7"></script>
 <script src="../js/crm-cancel-reason.js?v=1"></script>
@@ -895,11 +896,11 @@ async function loadPrepaymentOperations() {
 }
 
 async function loadTasks() {
-    const { data } = await Layout.db
+    const [{ data }] = await Promise.all([Layout.db
         .from('crm_tasks')
         .select('*, assignee:assignee_id(spiritual_name, first_name)')
         .eq('deal_id', dealId)
-        .order('due_date', { nullsFirst: false });
+        .order('due_date', { nullsFirst: false }), CrmSharedLogin.load()]);
     tasks = data || [];
 }
 
@@ -1845,6 +1846,7 @@ function renderTasksTab() {
                             <div class="flex-1 ${isDone ? 'line-through' : ''}">
                                 <div class="font-medium">${e(task.title)}</div>
                                 ${task.due_date ? `<div class="text-xs ${isOverdue ? 'text-error' : 'text-base-content/50'}">${CrmUtils.formatDate(task.due_date)}</div>` : ''}
+                                ${CrmSharedLogin.button(task.id)}
                             </div>
                             <span class="badge badge-sm" style="${Utils.badgeStyle(CrmUtils.PRIORITY_COLORS[task.priority])}">
                                 ${t('crm_priority_' + task.priority) || task.priority}
@@ -2464,6 +2466,8 @@ async function saveTask(event) {
 }
 
 async function toggleTask(id, completed) {
+    // общий вход закрывается только ответом «кто кем»
+    if (completed && CrmSharedLogin.has(id)) { renderTab(); CrmSharedLogin.ask(id); return; }
     const { error } = await Layout.db.from('crm_tasks')
         .update({ completed_at: completed ? new Date().toISOString() : null })
         .eq('id', id);
@@ -3957,6 +3961,12 @@ async function init() {
     });
 
     initIcons();
+    CrmSharedLogin.onDone(async () => {
+        await loadTasks();
+        counts.tasks = Math.max(0, counts.tasks - 1);
+        updateTabCounts();
+        renderTab();
+    });
     await loadReferenceData();
     await loadDeal();
 }
